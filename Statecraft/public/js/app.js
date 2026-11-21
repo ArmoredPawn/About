@@ -2,7 +2,7 @@
 
 import { openDecision } from './ui/decisions.js';
 import { $, h, flag, money, pct, nationName, regionName, colorOf, RES_COLORS, RES_LETTERS } from './ui/dom.js';
-import { RemoteLink, LocalLink, hasSavedRoom, loadSolo, clearSolo, serverBase } from './net.js';
+import { RemoteLink, LocalLink, hasSavedRoom, savedRoomCode, loadSolo, clearSolo, serverBase } from './net.js';
 import { WorldMap, INDEX, CAPITALS } from './ui/map.js';
 import { renderHud, liveDate } from './ui/hud.js';
 import { Chat } from './ui/chat.js';
@@ -327,10 +327,22 @@ function onStatus(status) {
   if (status === 'reconnecting' && app.screen === 'game') toast('Connection lost. Reconnecting…', 'warn');
 }
 
+// The room goes in the address so a reload or a copied link comes back to it. On the website the game sits in
+// a frame, so the page around it gets the room too
+function setAddress(code) {
+  const query = code ? `?room=${code}` : '';
+  history.replaceState(null, '', query || location.pathname);
+  try {
+    if (window.parent !== window && window.parent.location.origin === location.origin) {
+      window.parent.history.replaceState(null, '', `${window.parent.location.pathname}${query}`);
+    }
+  } catch { /* a page on another site */ }
+}
+
 function onMessage(msg) {
   switch (msg.type) {
     case 'joined':
-      if (!msg.solo) history.replaceState(null, '', `?room=${msg.code}`);
+      if (!msg.solo) setAddress(msg.code);
       break;
     case 'lobby':
       app.lobby = msg;
@@ -563,6 +575,13 @@ function renderPanel(force = false) {
   panel.addEventListener('focusout', idle);
 }
 
+// The legend sits just under the map's toolbar, however many rows the toolbar wraps to
+function placeLegend() {
+  const tools = $('map-tools');
+  $('legend').style.top = `${tools.offsetTop + tools.offsetHeight + 8}px`;
+}
+if (typeof ResizeObserver === 'function') new ResizeObserver(placeLegend).observe($('map-tools'));
+
 function renderMapTools() {
   const mode = app.ui.mapMode ?? 'political';
   const res = app.ui.resource ?? 'oil';
@@ -588,11 +607,12 @@ function renderMapTools() {
     onclick: () => { app.ui.view = k; map.setView(k); renderMapTools(); },
   }, label)));
   $('map-tools').replaceChildren(views, seg, sel ?? '', layers);
+  placeLegend();
   const legend = [];
   const item = (color, text, hatch) => h('div.row', h('span.swatch', { style: { background: hatch ? `repeating-linear-gradient(45deg, ${color} 0 2px, transparent 2px 4px)` : color } }), text);
   if (mode === 'political') legend.push(item('#e5e7ef', 'Land is coloured by who holds it now'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px dashed #ffffff' } }), 'Front line: who holds which side of a contested province'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px solid #ff3b3b' } }), 'Countries at war with you'), item('#6f5a6e', 'Muted colours: the 150 smaller nations, always run by the computer'));
   if (mode === 'political' && app.ui.layers.trade) legend.push(h('div.row', h('span.swatch', { style: { background: 'repeating-linear-gradient(90deg, #d89a3a 0 4px, transparent 4px 7px)' } }), 'Sea lanes: the world’s main trade, coloured by what it carries (thicker = more). Dots are cargoes at sea'));
-  if (close) legend.push(h('div.row', h('b', 'City close-up'), ' (zoom out for the strategic map)'), h('div.row', h('span.swatch', { style: { background: '#e5e7ef', borderRadius: '50%' } }), 'Cities, sized by population, coloured by who holds them; gold figures are yearly output. Diamonds are capitals. Hover one for its share of the national economy'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px dashed #ff5a5a', borderRadius: '50%' } }), 'Taken in fighting still under way: the front has passed it'));
+  if (close) legend.push(h('div', h('b', 'City close-up'), ' (zoom out for the strategic map)'), h('div.row', h('span.swatch', { style: { background: '#e5e7ef', borderRadius: '50%' } }), 'Cities, sized by population, coloured by who holds them; gold figures are yearly output. Diamonds are capitals. Hover one for its share of the national economy'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px dashed #ff5a5a', borderRadius: '50%' } }), 'Taken in fighting still under way: the front has passed it'));
   if (mode === 'alliances') legend.push(item('#8f95ff', 'You'), item('#4f8fe0', 'Military allies'), item('#3f9e7a', 'Trade partners / friendly'), item('#e5484d', 'At war with you'), item('#b0444a', 'Hostile'));
   if (mode === 'resources') legend.push(h('div.row', h('span.res-dot', { style: { background: RES_COLORS[res], width: '14px', height: '14px', fontSize: '7px' } }, RES_LETTERS[res]), `${RESOURCE_INFO[res].name} (${RESOURCE_INFO[res].unit}). Brighter = more`), h('div.faint', 'Hollow circles: untapped reserves to develop'));
   if (mode === 'economy') legend.push(item('#7fb6ff', 'Economic output per area'));
@@ -653,7 +673,7 @@ async function leave() {
   }
   app.net?.leave?.();
   app.net = null;
-  history.replaceState(null, '', location.pathname);
+  setAddress(null);
   closeModal();
   ctx.endTarget();
   closeSelection();
@@ -722,7 +742,7 @@ $('final-again').addEventListener('click', () => {
   if (app.solo) { clearSolo(); $('solo').click(); return; }
   app.net.send({ type: 'again' });
 });
-$('final-menu').addEventListener('click', () => { app.net?.leave?.(); app.net = null; history.replaceState(null, '', location.pathname); menu(); });
+$('final-menu').addEventListener('click', () => { app.net?.leave?.(); app.net = null; setAddress(null); menu(); });
 
 $('zoom').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -749,7 +769,9 @@ setInterval(() => {
 
 /* ---------- Start ---------- */
 
-const invite = new URLSearchParams(location.search).get('room');
+// A room in the address, or the one this tab was playing in (the address can be lost when the page around
+// the game is reloaded)
+const invite = new URLSearchParams(location.search).get('room') ?? savedRoomCode();
 menu();
 if (window.matchMedia('(max-width: 900px)').matches) $('game').classList.add('panel-closed');
 if (invite) {

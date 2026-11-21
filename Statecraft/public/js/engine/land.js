@@ -413,7 +413,7 @@ const CAPITAL_OF = new Map(PROVINCES.filter((p) => p.capital).map((p) => [p.coun
 export const capitalOf = (id) => CAPITAL_OF.get(id) ?? id;
 
 // For one country at war: how far (in cells) every cell its side holds is from the heartland over its side's
-// ground, and the stretches cut off from it entirely. Sources are the capital's cells (and allies' capitals);
+// ground (and, as .depth, how far beyond home soil), and the stretches cut off from it entirely. Sources are the capital's cells (and allies' capitals);
 // with the capital lost, the largest stretch of home soil.
 export function supplyMap(s, holder) {
   const sides = (h) => h === holder || friendlyGround(s, holder, h);
@@ -463,6 +463,25 @@ export function supplyMap(s, holder) {
       queue.push(j);
     }
   }
+  // How deep each cell is beyond our side's own home soil. Being connected to the capital is what keeps a front
+  // supplied at all; how short it runs depends on how far the trucks go from the nearest depot on home ground,
+  // not on the distance back to the capital
+  const depth = new Map();
+  const front = [];
+  for (const i of dist.keys()) {
+    const h = holderAt(s, i);
+    if (s.regions[regionAt(i)]?.owner === h) { depth.set(i, 0); front.push(i); }
+  }
+  for (let qi = 0; qi < front.length; qi++) {
+    const i = front[qi];
+    const d = depth.get(i) + 1;
+    for (const j of neighbours4(i)) {
+      if (depth.has(j) || !dist.has(j)) continue;
+      depth.set(j, d);
+      front.push(j);
+    }
+  }
+  dist.depth = depth;
   return dist;
 }
 

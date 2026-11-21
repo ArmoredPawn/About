@@ -22,7 +22,7 @@ export const INTEL = {
 };
 
 export function covertOp(s, c, op, target, regionId) {
-  const def = INTEL[op];
+  const def = Object.hasOwn(INTEL, op ?? '') ? INTEL[op] : null;
   const t = s.countries[target];
   if (!def || !t || target === c.id || !alive(s, target)) return 'Pick an operation and a country.';
   if (op === 'spy') return plant(s, c, target, 3);
@@ -57,10 +57,6 @@ export function covertOp(s, c, op, target, regionId) {
   let result = '';
   if (success) {
     switch (op) {
-      case 'spy':
-        c.intel[target] = s.week + 26;
-        result = `Our agents have penetrated ${t.name}'s government. Full intelligence for six months.`;
-        break;
       case 'sabotage': {
         const reg = s.regions[regionId];
         reg.dmg = Math.min(0.9, reg.dmg + 0.15);

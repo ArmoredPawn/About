@@ -67,7 +67,7 @@ function race(ctx) {
   if (!rows.length) return null;
   const cell = (c, kind) => (c.space.done[kind] != null ? h('td', { class: 'good' }, '✓') : c.space.prog[kind] ? h('td.muted', `${c.space.prog[kind].left} wk`) : h('td.faint', '—'));
   return h('div.section', h('h3', 'The space race'),
-    h('table.tbl', h('thead', h('tr', h('th', 'Country'), ...Object.values(PROGRAMMES).map((d) => h('th', d.name.split(' ')[0])), h('th.num', 'Satellites'))),
+    h('table.tbl', h('thead', h('tr', h('th', 'Country'), ...Object.values(PROGRAMMES).map((d) => h('th', d.name.split(' ')[0])), h('th.num', { title: 'Satellites in orbit' }, 'In orbit'))),
       h('tbody', rows.map(([id, c]) => h('tr', { class: id === s.me ? 'me' : '' },
         h('td', h('span.row.gap', flag(id), nationName(s, id))),
         ...Object.keys(PROGRAMMES).map((k) => cell(c, k)),

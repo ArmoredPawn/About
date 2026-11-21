@@ -210,7 +210,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; paddin
 .kpi span { display: block; font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.05em; }
 .kpi b { display: block; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kpi small { font-size: 11px; color: var(--ink-soft); }
-.list { display: grid; gap: 6px; }
+.list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .item { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px; }
 .item.clickable { cursor: pointer; }
 .pick-list { display: grid; gap: 6px; }
@@ -239,8 +239,13 @@ input[type="checkbox"], input[type="radio"] { width: auto; min-height: 0; paddin
 .relbar::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--line-strong); }
 
 table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.tbl th { text-align: left; color: var(--ink-faint); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 6px; border-bottom: 1px solid var(--line); }
-.tbl td { padding: 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tbl th { text-align: left; color: var(--ink-faint); font-weight: 600; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 4px; border-bottom: 1px solid var(--line); }
+.tbl td { padding: 6px 4px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+/* Figures stay on one line; words (names, notes) wrap so a table fits the side panel */
+.tbl td:not(.num) { white-space: normal; }
+/* The panel's own padding frames the table: its outer cells needn't add more */
+.tbl th:first-child, .tbl td:first-child { padding-left: 2px; }
+.tbl th:last-child, .tbl td:last-child { padding-right: 2px; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl .num { text-align: right; font-variant-numeric: tabular-nums; }
 .tbl tr.me td { background: var(--accent-soft); }
@@ -326,6 +331,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 
 .map-tools { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; flex-wrap: wrap; max-width: calc(100% - 90px); }
 .map-tools .seg { background: rgb(15 20 32 / 0.92); backdrop-filter: blur(6px); }
+/* Each button keeps its label on one line; when the map is narrow the groups wrap instead of squashing it */
+.map-tools .seg button { flex: none; white-space: nowrap; }
 .map-tools select { width: auto; min-height: 30px; padding: 2px 8px; font-size: 12px; background: rgb(15 20 32 / 0.92); }
 .legend { position: absolute; left: 12px; top: 56px; background: rgb(15 20 32 / 0.92); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 11.5px; color: var(--ink-soft); display: grid; gap: 3px; max-width: 260px; }
 .legend:empty { display: none; }
@@ -562,7 +569,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .doctrine-head .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .doctrine-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 10px; }
 .doctrine-cell { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); }
-.pick-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; margin-top: 6px; }
+.pick-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 6px; margin-top: 6px; }
+.pick-row > * { min-width: 0; }
+.doc-opt .fx { white-space: normal; }
 .doc-opt { display: grid; gap: 4px; align-content: start; text-align: left; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-2); color: inherit; cursor: pointer; font: inherit; }
 .doc-opt:hover { border-color: var(--line-strong); }
 .doc-opt.current { border-style: dashed; }

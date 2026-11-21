@@ -2,7 +2,7 @@
 // blueprint that covers the map. Save and name a design, then order the factories to build it.
 
 import { h, svg, money } from './dom.js';
-import { DESIGN_KINDS, designStats, defaultParts, MAX_DESIGNS } from '../engine/designs.js';
+import { DESIGN_KINDS, designStats, defaultParts, MAX_DESIGNS, designFixed } from '../engine/designs.js';
 import { BUILD, lineProblem, hasLine, LINE_SETUP } from '../engine/economy.js';
 import { TECH_FIELDS } from '../engine/data/world.js';
 import { GEO, ORDER } from '../engine/data/geo.js';
@@ -56,7 +56,7 @@ export function designCard(ctx, d, { compact = false, current = false, onEdit } 
     blueprintFrame(d.kind, d.parts, { small: true }),
     h('div.dc-body',
       h('div.dc-head', kindIcon(d.kind), h('b.dc-name', { title: d.name }, d.name), ratingChip(f.st.edge)),
-      h('div.dc-meta', `${DESIGN_KINDS[d.kind].name} · ${d.built ? `${d.built.toLocaleString('en')} built` : 'not built yet'}`),
+      h('div.dc-meta', `${DESIGN_KINDS[d.kind].name} · ${d.built ? `${d.built.toLocaleString('en')} built` : designFixed(me, d) ? 'on order' : 'not built yet'}`),
       compact ? null : h('div.dc-axes', axisRows(d.kind, f.st.axes, { compact: true })),
       compact ? null : h('div.dc-figs',
         h('span', h('b', money(f.each)), ' an order'),
@@ -64,7 +64,7 @@ export function designCard(ctx, d, { compact = false, current = false, onEdit } 
         h('span', h('b', `${f.b.batch}`), ` ${f.b.unit}`)),
       h('div.dc-actions',
         h('button.btn.small.primary', { disabled: Boolean(f.st.locked.length), title: f.st.locked.length ? `Not yet: ${f.st.locked.join('; ')}` : null, onclick: () => orderDialog(ctx, d) }, 'Build…'),
-        h('button.btn.small', { onclick: edit }, d.built ? 'Improve' : 'Edit'),
+        h('button.btn.small', { onclick: edit }, designFixed(me, d) ? 'Improve' : 'Edit'),
         h('button.btn.small.ghost.dc-delete', { 'aria-label': `Delete ${d.name}`, title: 'Delete', onclick: async () => {
           if (await confirmBox(`Delete ${d.name}?`, 'Units already built stay in service.', { ok: 'Delete' })) await ctx.send({ type: 'designDelete', id: d.id });
         } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M4 7h16 M9 7V4.5h6V7 M6.5 7l1 13h9l1-13 M10 11v6 M14 11v6' }))))));
@@ -87,7 +87,10 @@ export function openDesigner(ctx, { kind = 'tanks', design = null } = {}) {
   const root = document.getElementById('game');
   document.querySelector('.design-studio')?.remove();
   const fresh = (k) => ({ kind: k, parts: startingParts(k, ctx.state.you.tech), name: '', id: null, from: null });
-  const load = (d) => ({ kind: d.kind, parts: { ...d.parts }, name: d.built ? `${d.name} II` : d.name, id: d.built ? null : d.id, from: d.id });
+  const load = (d) => {
+    const fixed = designFixed(ctx.state.you, d);
+    return { kind: d.kind, parts: { ...d.parts }, name: fixed ? `${d.name} II` : d.name, id: fixed ? null : d.id, from: d.id };
+  };
   let st = design ? load(design) : fresh(kind);
   const el = h('div.design-studio', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Design bureau' });
   const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
@@ -121,12 +124,12 @@ export function openDesigner(ctx, { kind = 'tanks', design = null } = {}) {
       if (err) return;
       ctx.toast(`${st.name.trim()} saved${st.id ? '' : ' to our designs'}.`, 'good');
       const saved = Object.values(ctx.state.you.designs ?? {}).find((d) => d.name.toLowerCase() === st.name.trim().toLowerCase());
-      if (saved) { st.id = saved.built > 0 ? null : saved.id; st.from = saved.id; }
+      if (saved) { st.id = designFixed(ctx.state.you, saved) ? null : saved.id; st.from = saved.id; }
       if (order && saved) orderDialog(ctx, saved);
       render();
     };
     const spec = blueprintSpec(st.kind, st.parts);
-    const status = editing ? 'Saved · not built yet' : st.from && me.designs?.[st.from]?.built ? `Improving ${me.designs[st.from].name}` : 'Draft';
+    const status = editing ? 'Saved · not built yet' : st.from && designFixed(me, me.designs?.[st.from]) ? `Improving ${me.designs[st.from].name}` : 'Draft';
 
     el.replaceChildren(
       h('header.ds-head',

@@ -94,6 +94,11 @@ export function hasSavedRoom() {
   return Boolean(loadRoom());
 }
 
+// The room this tab was last playing in, so a reload can go straight back to it
+export function savedRoomCode() {
+  return loadRoom()?.code ?? null;
+}
+
 function loadRoom() {
   try { return JSON.parse(sessionStorage.getItem(ROOM_KEY) ?? 'null'); } catch { return null; }
 }

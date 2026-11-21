@@ -339,7 +339,7 @@ export function formArmy(ctx, region) {
       label: 'Form army', kind: 'primary', onClick: async () => {
         const err = await ctx.send({ type: 'armyCreate', region: where.input.value, troops: Number(t.input.value), tanks: Number(k.input.value), name: name.value });
         if (err) return false;
-        ctx.toast(`Army formed in ${regionName(where.input.value)}. Press Attack on it to send it in.`, 'good');
+        ctx.toast(`Army formed in ${regionName(where.input.value)}. Press Send… on it to send it in.`, 'good');
         return true;
       },
     }],

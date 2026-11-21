@@ -244,12 +244,22 @@ export function doctrineTick(s) {
       grow(d.picks.supply, (f.attack ?? 0) * 0.5, false);
       c.fought = null;
     }
-    // Peacetime exercises keep skills from rusting away, and slowly build them
-    if (!enemiesOf(s, c.id).size) for (const k of AXIS_KEYS) d.mastery[d.picks[k]] = Math.min(0.45, (d.mastery[d.picks[k]] ?? 0) + 0.002);
+    // Peacetime exercises keep skills from rusting away, and slowly build them, though never as far as a new
+    // way of war: that takes real fighting. Skill learned in war is kept, not trimmed back to the exercise level
+    if (!enemiesOf(s, c.id).size) {
+      for (const k of AXIS_KEYS) {
+        const m = d.mastery[d.picks[k]] ?? 0;
+        if (m < DRILL_CAP) d.mastery[d.picks[k]] = Math.min(DRILL_CAP, m + 0.002);
+      }
+    }
     if (changed) d.rev = (d.rev ?? 0) + 1;
     innovate(s, c);
   }
 }
+
+// How far peacetime exercises take a concept, and the skill at which fitting concepts become a new way of war
+const DRILL_CAP = 0.38;
+const INNOVATE_AT = 0.42;
 
 // A doctrine whose pieces fit together and have been practised long enough becomes a new way of war
 function innovate(s, c) {
@@ -257,7 +267,7 @@ function innovate(s, c) {
   for (const syn of SYNERGIES) {
     if (c.innovations[syn.id] != null || !hasAll(d.picks, syn.needs)) continue;
     const skill = Object.values(syn.needs).reduce((t, pick) => t + (d.mastery[pick] ?? 0), 0) / Object.keys(syn.needs).length;
-    if (skill < 0.42 || !chance(s, 0.25)) continue;
+    if (skill < INNOVATE_AT || !chance(s, 0.25)) continue;
     c.innovations[syn.id] = s.week;
     const first = !Object.values(s.countries).some((o) => o.id !== c.id && o.innovations?.[syn.id] != null);
     if (first) c.innovations[`${syn.id}:pioneer`] = true;

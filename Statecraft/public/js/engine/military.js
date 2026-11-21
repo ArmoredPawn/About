@@ -686,7 +686,8 @@ export function reinforceArmy(s, c, army, { troops = 0, tanks = 0 }) {
 }
 
 export function mergeArmies(s, c, ids) {
-  const list = ids.map((id) => s.armies[id]).filter((a) => a && a.owner === c.id && !a.sea);
+  // Each army once: the same one twice would be merged into itself and deleted
+  const list = [...new Set(ids)].map((id) => s.armies[id]).filter((a) => a && a.owner === c.id && !a.sea);
   if (list.length < 2) return 'Pick two or more of your armies.';
   if (new Set(list.map((a) => a.region)).size > 1) return 'Armies must be in the same province to merge.';
   const [keep, ...rest] = list;
@@ -719,10 +720,12 @@ export function missileStrike(s, c, target, count, aim = 'industry') {
   const reg = s.regions[target];
   if (!reg) return 'Pick a province.';
   if (!atWar(s, c.id, reg.ctrl)) return `You are not at war with ${nameOf(s, reg.ctrl)}.`;
-  if (!MISSILE_AIMS[aim]) aim = 'industry';
+  aim ??= 'industry';
+  if (!Object.hasOwn(MISSILE_AIMS, aim)) return 'Pick what the missiles aim at.';
   const far = rangeProblem(s, c, target, 'missile');
   if (far) return far;
-  count = Math.floor(Number(count));
+  count = Number(count);
+  if (!Number.isInteger(count)) return 'Fire a whole number of missiles.';
   if (!(count > 0) || count > c.missiles) return `You have ${c.missiles} missiles.`;
   const def = s.countries[reg.ctrl];
   const intercept = interceptRate(s, c, reg.ctrl);
@@ -856,7 +859,8 @@ function answerNuclearStrike(s, attacker, victim) {
 
 export function setAirCampaign(s, c, target, aircraft, mission = 'strategic') {
   aircraft = Math.floor(Number(aircraft) || 0);
-  if (!AIR_MISSIONS[mission]) mission = 'strategic';
+  mission ??= 'strategic';
+  if (!Object.hasOwn(AIR_MISSIONS, mission)) return 'Pick a mission for the aircraft.';
   const was = c.airOps.find((o) => o.region === target);
   c.airOps = c.airOps.filter((o) => o.region !== target);
   if (aircraft <= 0) return null;
@@ -1883,8 +1887,12 @@ function supplyOf(s, owner) {
 // How far an army is from home over friendly ground, in old-style province hops (about 400 km each), or null if
 // it is cut off
 export function hopsHome(s, a) {
-  const d = supplyOf(s, a.owner).get(cellAt(a.x, a.y));
-  return d == null ? null : d / 8;
+  const map = supplyOf(s, a.owner);
+  const cell = cellAt(a.x, a.y);
+  if (!map.has(cell)) return null;
+  // Measured from the nearest home soil our side holds (see land.js), so the first province over the border
+  // is a short haul whichever end of the country the capital is at
+  return (map.depth?.get(cell) ?? map.get(cell)) / 8;
 }
 
 function supplyAll(s) {

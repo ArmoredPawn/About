@@ -48,12 +48,26 @@ export function runCommand(s, cid, cmd) {
   if (!c || !cmd || typeof cmd.type !== 'string') return 'Unknown command.';
   if (s.over) return 'The game is over.';
   if (!alive(s, cid)) return 'Your government is in exile.';
-  const handler = HANDLERS[cmd.type];
+  // Own handlers only: a type like "constructor" must not reach the object's built-in properties
+  const handler = Object.hasOwn(HANDLERS, cmd.type) ? HANDLERS[cmd.type] : null;
   if (!handler) return 'Unknown command.';
   // A blank or half-typed number box arrives as NaN: one of those in the books turns every figure to NaN
   if (!finiteThroughout(cmd)) return 'Enter a valid number.';
+  // Commands look things up by the names they carry (a resource, a part, a satellite): a built-in name such
+  // as "constructor" or "__proto__" would find the object's machinery instead of nothing
+  if (!plainThroughout(cmd)) return 'Unknown command.';
   const result = handler(s, c, cmd);
-  return result ?? null;
+  return typeof result === 'string' ? result : null;
+}
+
+const BUILT_IN = new Set(Object.getOwnPropertyNames(Object.prototype));
+// Names people type in themselves can be anything
+const FREE_TEXT = new Set(['name', 'text']);
+
+function plainThroughout(v, depth = 0) {
+  if (typeof v === 'string') return !BUILT_IN.has(v);
+  if (!v || typeof v !== 'object' || depth > 6) return true;
+  return Object.entries(v).every(([k, x]) => !BUILT_IN.has(k) && (FREE_TEXT.has(k) && typeof x === 'string' || plainThroughout(x, depth + 1)));
 }
 
 function finiteThroughout(v, depth = 0) {
@@ -117,6 +131,7 @@ const HANDLERS = {
   },
 
   develop(s, c, { region, res }) {
+    if (!RESOURCES.includes(res)) return 'Pick a resource.';
     const reg = s.regions[region];
     if (!reg || reg.owner !== c.id || reg.ctrl !== c.id) return 'You can only develop provinces you own and hold.';
     const r = reg.res[res];
@@ -163,7 +178,10 @@ const HANDLERS = {
     const p = c.projects.find((x) => x.id === id);
     if (!p) return 'No such project.';
     c.projects = c.projects.filter((x) => x !== p);
-    c.treasury += (p.cost ?? 0) * 0.5 * (p.left / p.total);
+    const refund = (p.cost ?? 0) * 0.5 * (p.left / p.total);
+    // Fortifications were paid for from defence funds first, so that's where their refund goes
+    if (p.kind === 'fort') c.milFunds += refund;
+    else c.treasury += refund;
     return null;
   },
 

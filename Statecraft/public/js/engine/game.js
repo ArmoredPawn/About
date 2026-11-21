@@ -181,7 +181,8 @@ export class Game {
     }
     this.heal();
     this.cache = null;
-    return err;
+    // Only ever a message goes back to the sender, never a piece of the world
+    return err == null ? null : typeof err === 'string' ? err : 'That order could not be carried out.';
   }
 
   drain() {

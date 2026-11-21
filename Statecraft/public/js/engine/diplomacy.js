@@ -202,7 +202,9 @@ export function makePeace(s, a, b, terms = {}) {
 /* ---------- Proposals ---------- */
 
 export function propose(s, from, to, kind, terms = {}, system = false) {
-  if (!PROPOSALS[kind]) return 'Unknown proposal.';
+  if (!Object.hasOwn(PROPOSALS, kind)) return 'Unknown proposal.';
+  // A call to arms is sent by the game itself when an ally is attacked; a leader asks for help with joinWar
+  if (kind === 'callToArms' && !system) return 'Ask for help with a request to join the war.';
   if (!alive(s, to) || !s.countries[to]) return 'You can only make proposals to a country with a government.';
   if (from === to) return 'Pick another country.';
   const dup = Object.values(s.proposals).find((p) => p.from === from && p.to === to && p.kind === kind && JSON.stringify(p.terms) === JSON.stringify(terms));
@@ -283,6 +285,10 @@ function validate(s, from, to, kind, t) {
       if (t.regime != null && ![from, to].includes(t.regime)) return 'A new government can only be installed on one side of the war.';
       return null;
     }
+    case 'callToArms':
+      if (t.ally !== from || !atWar(s, from, t.enemy)) return `${nameOf(s, from)} is no longer at war with ${nameOf(s, t.enemy)}.`;
+      if (atWar(s, to, t.enemy)) return `${b.name} is already at war with them.`;
+      return null;
     case 'joinWar':
       if (!atWar(s, from, t.enemy)) return `You are not at war with ${nameOf(s, t.enemy)}.`;
       if (atWar(s, to, t.enemy)) return `${b.name} is already at war with them.`;
@@ -353,7 +359,8 @@ export function respond(s, cid, id, accept, { price } = {}) {
     return null;
   }
   delete s.proposals[id];
-  const err = accept && p.kind !== 'callToArms' ? validate(s, p.from, p.to, p.kind, p.terms) : null;
+  // A call to arms that no longer stands (the war is over) can't be honoured, nor is refusing it a betrayal
+  const err = accept || p.kind === 'callToArms' ? validate(s, p.from, p.to, p.kind, p.terms) : null;
   if (err) {
     alert(s, cid, `The proposal can no longer go ahead: ${err}`, 'warn');
     return null;

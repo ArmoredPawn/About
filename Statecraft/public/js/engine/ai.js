@@ -234,11 +234,17 @@ function judgePeace(s, c, p) {
   const giving = (t.cede ?? []).filter((x) => x.to !== c.id);
   const getting = (t.cede ?? []).filter((x) => x.to === c.id);
   const paying = t.reparations?.from === c.id ? Number(t.reparations.amount) : 0;
+  // A bigger army on paper only frightens a country once the war is actually going badly for it: ground lost,
+  // or clearly more men lost in battle than the enemy. Otherwise a strong country could declare war, fight
+  // nothing, and collect reparations
+  const myLoss = war.a === c.id ? war.lossA : war.lossB;
+  const theirLoss = war.a === c.id ? war.lossB : war.lossA;
+  const pressed = iLost >= 0.03 || (myLoss >= 3 && myLoss > theirLoss * 1.3) || c.civilWar;
   // Letting the enemy's troops through is a concession only the losing side makes
-  if (t.access && !(lostShare(s, c.id) >= 0.08 || ratio < 0.7)) return false;
+  if (t.access && !(iLost >= 0.08 || (ratio < 0.7 && pressed))) return false;
   // A new government imposed from outside: only when beaten
   if (t.regime === c.id) {
-    if (!(iLost >= 0.35 || ratio < 0.3 || c.civilWar)) return false;
+    if (!(iLost >= 0.35 || (ratio < 0.3 && pressed) || c.civilWar)) return false;
     if (!giving.length && !paying) return true;
   }
   if (!giving.length && !paying) {
@@ -248,8 +254,8 @@ function judgePeace(s, c, p) {
   }
   if (age < 6 && !c.civilWar) return false;
   const occupied = giving.every((x) => s.regions[x.region]?.ctrl === x.to);
-  const desperate = iLost >= 0.3 || ratio < 0.35 || c.civilWar || c.stability < 20;
-  const losing = iLost >= 0.12 || ratio < 0.6;
+  const desperate = iLost >= 0.3 || (ratio < 0.35 && pressed) || c.civilWar || (c.stability < 20 && pressed);
+  const losing = iLost >= 0.12 || (ratio < 0.6 && pressed);
   if (paying > c.gdp * 0.03 && !desperate) return false;
   return (occupied && losing) || desperate;
 }
@@ -760,7 +766,10 @@ function targetScore(s, c, t) {
   if (minor && (minor.puppetOf || minor.capitulated || minor.guarantor === c.id)) return 0;
   if (s.treaties.some((x) => ['nap', 'access', 'armistice'].includes(x.kind) && ((x.a === c.id && x.b === t) || (x.b === c.id && x.a === t)))) return 0;
   if (Object.values(s.alliances).some((al) => al.members.includes(c.id) && al.members.includes(t))) return 0;
-  if (s.countries[t] && rel(s, c.id, t) > -25) return 0;
+  // Games start with no feuds, so a rival needn't be hated already: friends are safe, anyone else is fair game
+  // for an ambitious government, and one it has fallen out with more so
+  const r = s.countries[t] ? rel(s, c.id, t) : 0;
+  if (r > 10) return 0;
   // Who would fight for them
   let theirs = militaryPower(s, t);
   for (const al of alliancesOf(s, t, 'military')) for (const m of al.members) if (m !== t && m !== c.id) theirs += militaryPower(s, m) * 0.6;
@@ -774,9 +783,10 @@ function targetScore(s, c, t) {
     if (c.claims.includes(reg.id)) prize += 2;
     if (GEO[reg.id].adj.some((x) => s.regions[x]?.ctrl === c.id)) prize += Object.keys(reg.res).length * 0.5;
   }
-  if (s.countries[t] && rel(s, c.id, t) < -60) prize += 1;
+  if (r < -60) prize += 1;
   if (prize < 1) return 0;
-  return prize * (AGGRESSIVE[c.gov] ?? 0.3) * Math.min(2, mine / (theirs * 2.5));
+  const hostility = r < -25 ? 1.5 : r < 0 ? 1 : 0.5;
+  return prize * hostility * (AGGRESSIVE[c.gov] ?? 0.3) * Math.min(2, mine / (theirs * 2.5));
 }
 
 /* ---------- Standing in the world: trade, friends, spies and science ---------- */

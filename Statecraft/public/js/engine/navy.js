@@ -411,7 +411,8 @@ export function reinforceFleet(s, c, { id, ships = 0, carriers = 0 }) {
 }
 
 export function mergeFleets(s, c, ids) {
-  const list = (Array.isArray(ids) ? ids : []).map((id) => s.fleets?.[id]).filter((f) => f && f.owner === c.id);
+  // Each fleet once: the same one twice would be merged into itself and deleted
+  const list = [...new Set(Array.isArray(ids) ? ids : [])].map((id) => s.fleets?.[id]).filter((f) => f && f.owner === c.id);
   if (list.length < 2) return 'Pick two or more of your fleets.';
   const [keep, ...rest] = list;
   if (list.some((f) => moving(f) || mapDistance(f.x, f.y, keep.x, keep.y) > IN_PORT)) return 'Fleets must be together, and stopped, to merge.';
@@ -582,7 +583,7 @@ function sail(s, f, dt) {
   if (!f.route.length) {
     f.retreating = false;
     f.status = statusOf(s, f);
-    if (f.mission !== 'hold' && !(f.mission === 'raid' && f.target)) alert(s, f.owner, `${f.name} is in position: ${f.status.toLowerCase()}.`, 'info', { front: true });
+    if (f.mission !== 'hold' && !(f.mission === 'raid' && f.target)) alert(s, f.owner, `${f.name} is in position: ${f.status.charAt(0).toLowerCase()}${f.status.slice(1)}.`, 'info', { front: true });
     return true;
   }
   return crossed;

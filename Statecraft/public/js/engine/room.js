@@ -430,6 +430,13 @@ export function countryChanges(player, game, countries) {
       last[k] = json;
       (diff ??= {})[k] = v ?? null;
     }
+    // A field that has gone (spies recalled or caught take their intel with them) is sent as null, or the
+    // leader would go on seeing the last report frozen in place
+    for (const k of Object.keys(last)) {
+      if (k in c || last[k] === 'null') continue;
+      last[k] = 'null';
+      (diff ??= {})[k] = null;
+    }
     if (diff) out[id] = diff;
   }
   return out;

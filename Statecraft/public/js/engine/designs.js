@@ -148,7 +148,7 @@ export function designStats(kind, parts, tech = null) {
   let weeks = 1;
   const locked = [];
   for (const [slot, def] of Object.entries(k.slots)) {
-    const o = def.options[parts?.[slot]] ?? def.options[Object.keys(def.options)[1] ?? Object.keys(def.options)[0]];
+    const o = (Object.hasOwn(def.options, parts?.[slot] ?? '') ? def.options[parts[slot]] : null) ?? def.options[Object.keys(def.options)[1] ?? Object.keys(def.options)[0]];
     o.axes.forEach((v, i) => { axes[i] += v; });
     cost *= o.cost;
     weeks *= o.weeks;
@@ -170,6 +170,9 @@ export function defaultParts(kind) {
   }));
 }
 
+// Once a design has been built or ordered its parts are fixed: improvements are saved as a new design
+export const designFixed = (c, d) => (d?.built ?? 0) > 0 || (c?.queue ?? []).some((o) => o.design === d?.id);
+
 export function saveDesign(s, c, { kind, name, parts, id }) {
   const k = DESIGN_KINDS[kind];
   if (!k) return 'Pick what to design.';
@@ -177,7 +180,7 @@ export function saveDesign(s, c, { kind, name, parts, id }) {
   if (!name) return 'Give the design a name.';
   const clean = {};
   for (const [slot, def] of Object.entries(k.slots)) {
-    if (!def.options[parts?.[slot]]) return `Pick a ${def.name.toLowerCase()}.`;
+    if (typeof parts?.[slot] !== 'string' || !Object.hasOwn(def.options, parts[slot])) return `Pick a ${def.name.toLowerCase()}.`;
     clean[slot] = parts[slot];
   }
   const st = designStats(kind, clean, c.tech);
@@ -186,7 +189,8 @@ export function saveDesign(s, c, { kind, name, parts, id }) {
   if (id) {
     const d = c.designs[id];
     if (!d) return 'That design is gone.';
-    if (d.built > 0) return 'Factories are already building that design: save your changes as a new one.';
+    // Orders already placed were priced on these parts: changing them now would deliver better kit at the old price
+    if (designFixed(c, d)) return 'Factories are already building that design: save your changes as a new one.';
     Object.assign(d, { name, parts: clean, kind });
     return null;
   }
