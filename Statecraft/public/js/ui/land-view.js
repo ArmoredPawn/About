@@ -2,7 +2,7 @@
 // it), the occupied ground as shapes to fill, and the front lines between countries at war as smooth curves.
 // Worked out again only when the ground changes hands (the state's occRev) or a war starts or ends.
 
-import { REG, GW, GH, CELL, isLand } from '../engine/land.js';
+import { REG, GW, GH, CELL } from '../engine/land.js';
 
 export class LandView {
   constructor() {
@@ -31,26 +31,46 @@ export class LandView {
   }
 
   // { fills: Map holder -> path data of the cells it occupies, regions: provinces with occupied ground,
-  //   fronts: [[x, y]...] smoothed lines where countries at war meet, lines: the same as { a, b, pts } with the
-  //   two countries either side }
+  //   fronts: [[x, y]...] smoothed lines where countries at war meet }
+  // In a war the ground changes hands every real-time step, so this runs every second or so: it works on a grid
+  // of small numbers (who holds each cell) rather than looking every cell up by name.
   geometry(s) {
-    const wars = new Set(s.wars.flatMap((w) => [`${w.a}|${w.b}`, `${w.b}|${w.a}`]));
-    const key = `${this.rev}|${[...wars].join(',')}|${s.regions.map((r) => r[1]).join(',')}`;
+    const key = `${this.rev}|${s.wars.map((w) => `${w.a}|${w.b}`).join(',')}|${s.regions.map((r) => r[1]).join(',')}`;
     if (key === this.geomKey) return this.geom;
     this.geomKey = key;
-    // Occupied ground: one rectangle per run of cells along a row
-    const fills = new Map();
+    // Who holds each cell: -1 sea, 0 no one, otherwise an index into names
+    const names = [null];
+    const ids = new Map();
+    const idOf = (h) => {
+      if (h == null) return 0;
+      let n = ids.get(h);
+      if (n === undefined) { n = names.length; names.push(h); ids.set(h, n); }
+      return n;
+    };
+    const ctrl = s.regions.map((r) => idOf(r?.[1]));
+    const hold = new Int32Array(GW * GH);
+    for (let i = 0; i < hold.length; i++) hold[i] = REG[i] >= 0 ? ctrl[REG[i]] ?? 0 : -1;
     const regions = new Set();
     const rows = new Map();
     for (const [i, h] of this.occ) {
+      const n = idOf(h);
+      hold[i] = n;
       regions.add(REG[i]);
-      const list = rows.get(h) ?? rows.set(h, []).get(h);
-      list.push(i);
+      (rows.get(n) ?? rows.set(n, []).get(n)).push(i);
+    }
+    // Which holders are at war with which
+    const N = names.length;
+    const foe = new Uint8Array(N * N);
+    for (const w of s.wars) {
+      const a = ids.get(w.a);
+      const b = ids.get(w.b);
+      if (a !== undefined && b !== undefined) foe[a * N + b] = foe[b * N + a] = 1;
     }
     // Occupied ground: smooth shapes rather than 50 km squares, so they meet the (equally smoothed) front line. Each
     // holder's cells are grown by one into the sea and into ground it already holds, so the rounding never leaves
     // a gap at the coast or the old border (the fill is clipped to the land of the provinces anyway).
-    for (const [h, cells] of rows) {
+    const fills = new Map();
+    for (const [n, cells] of rows) {
       const shape = new Set(cells);
       for (const i of cells) {
         const gx = i % GW;
@@ -60,69 +80,71 @@ export class LandView {
           const y = gy + dy;
           if (x < 0 || x >= GW || y < 0 || y >= GH) continue;
           const j = y * GW + x;
-          if (!isLand(j) || this.holder(s, j) === h) shape.add(j);
+          if (hold[j] < 0 || hold[j] === n) shape.add(j);
         }
       }
-      fills.set(h, outline(shape).map((loop) => {
+      fills.set(names[n], outline(shape).map((loop) => {
         const pts = smoothLoop(loop, 3);
         return `M${pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`;
       }).join(''));
     }
-    // Fronts: every edge between two cells held by countries at war with each other, kept apart by the pair of
-    // countries either side, so each stretch of front knows who faces whom
+    // Fronts: every edge between two cells held by countries at war with each other, as pairs of grid corners, kept
+    // apart by the pair of countries either side so each stretch of front is smoothed on its own
+    const V = GW + 1;
     const pairs = new Map();
-    const hostile = (a, b) => a && b && a !== b && wars.has(`${a}|${b}`);
-    const edge = (a, b, seg) => {
-      const key = a < b ? `${a}|${b}` : `${b}|${a}`;
-      (pairs.get(key) ?? pairs.set(key, []).get(key)).push(seg);
+    const edge = (a, b, c0, c1) => {
+      const k = a < b ? a * N + b : b * N + a;
+      let list = pairs.get(k);
+      if (!list) pairs.set(k, (list = []));
+      list.push(c0, c1);
     };
     for (let gy = 0; gy < GH; gy++) {
       for (let gx = 0; gx < GW; gx++) {
         const i = gy * GW + gx;
-        if (!isLand(i)) continue;
-        const h = this.holder(s, i);
-        if (gx + 1 < GW && isLand(i + 1)) { const o = this.holder(s, i + 1); if (hostile(h, o)) edge(h, o, [(gx + 1) * CELL, gy * CELL, (gx + 1) * CELL, (gy + 1) * CELL]); }
-        if (gy + 1 < GH && isLand(i + GW)) { const o = this.holder(s, i + GW); if (hostile(h, o)) edge(h, o, [gx * CELL, (gy + 1) * CELL, (gx + 1) * CELL, (gy + 1) * CELL]); }
+        const h = hold[i];
+        if (h <= 0) continue;
+        if (gx + 1 < GW) { const o = hold[i + 1]; if (o > 0 && o !== h && foe[h * N + o]) edge(h, o, gy * V + gx + 1, (gy + 1) * V + gx + 1); }
+        if (gy + 1 < GH) { const o = hold[i + GW]; if (o > 0 && o !== h && foe[h * N + o]) edge(h, o, (gy + 1) * V + gx, (gy + 1) * V + gx + 1); }
       }
     }
-    const lines = [];
-    for (const [key, segs] of pairs) {
-      const [a, b] = key.split('|');
-      for (const line of chain(segs)) lines.push({ a, b, pts: smooth(line, 3) });
+    const fronts = [];
+    for (const segs of pairs.values()) {
+      for (const line of chain(segs)) fronts.push(smooth(line.map((c) => [(c % V) * CELL, Math.floor(c / V) * CELL]), 3));
     }
-    this.geom = { fills, regions, fronts: lines.map((l) => l.pts), lines };
+    this.geom = { fills, regions, fronts };
     return this.geom;
   }
 }
 
-// Joins edge segments end to end into lines
+// Joins edge segments (a flat list of grid corner pairs) end to end into lines of corners
 function chain(segs) {
-  const key = (x, y) => `${Math.round(x * 10)},${Math.round(y * 10)}`;
+  const n = segs.length / 2;
   const at = new Map();
-  segs.forEach((sg, n) => {
-    for (const k of [key(sg[0], sg[1]), key(sg[2], sg[3])]) (at.get(k) ?? at.set(k, []).get(k)).push(n);
-  });
-  const used = new Uint8Array(segs.length);
-  const lines = [];
-  const walk = (line, x, y) => {
+  for (let k = 0; k < n; k++) {
+    for (const c of [segs[2 * k], segs[2 * k + 1]]) {
+      const list = at.get(c);
+      if (list) list.push(k); else at.set(c, [k]);
+    }
+  }
+  const used = new Uint8Array(n);
+  const walk = (line, c) => {
     for (;;) {
-      const next = (at.get(key(x, y)) ?? []).find((n) => !used[n]);
-      if (next == null) return;
+      let next = -1;
+      for (const m of at.get(c)) if (!used[m]) { next = m; break; }
+      if (next < 0) return;
       used[next] = 1;
-      const sg = segs[next];
-      const forward = key(sg[0], sg[1]) === key(x, y);
-      [x, y] = forward ? [sg[2], sg[3]] : [sg[0], sg[1]];
-      line.push([x, y]);
+      c = segs[2 * next] === c ? segs[2 * next + 1] : segs[2 * next];
+      line.push(c);
     }
   };
-  for (let n = 0; n < segs.length; n++) {
-    if (used[n]) continue;
-    used[n] = 1;
-    const sg = segs[n];
-    const line = [[sg[0], sg[1]], [sg[2], sg[3]]];
-    walk(line, sg[2], sg[3]);
-    const back = [[sg[0], sg[1]]];
-    walk(back, sg[0], sg[1]);
+  const lines = [];
+  for (let k = 0; k < n; k++) {
+    if (used[k]) continue;
+    used[k] = 1;
+    const line = [segs[2 * k], segs[2 * k + 1]];
+    walk(line, line[1]);
+    const back = [line[0]];
+    walk(back, line[0]);
     lines.push([...back.slice(1).reverse(), ...line]);
   }
   return lines;

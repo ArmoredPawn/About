@@ -60,7 +60,7 @@ every few seconds, armies glide across the map and front lines creep through con
   garrison and home guard). A battle happens only when an army that means to attack presses on ground an enemy army
   holds, so two countries can be at war for months without a shot (a phoney war). Winning, the attacker pushes the
   line back and the defenders fall back behind it; overwhelming odds shatter an army. Zoomed out, the map shows a
-  war like a history map: solid colours, one smooth front, each side's troops on every stretch written along it,
+  war like a history map: solid colours, one smooth front that moves smoothly as the fighting goes,
   and dark arrows for the attacks. Declare war in one click (leaving any alliance you share) once its case
   is made; armies cross other countries only with their permission. Air missions, missile strikes, blockades,
   landings, nuclear weapons, peace treaties and armistices.

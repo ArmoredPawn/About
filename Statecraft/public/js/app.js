@@ -473,6 +473,8 @@ function onAlert(item) {
 
 function onNews(item) {
   if (!app.state) return;
+  // News from the fighting arrives between weekly updates: straight into the news feed
+  if (item.id != null) app.newsLog.set(item.id, { id: item.id, w: item.w, text: item.text, kind: item.kind, about: item.about });
   if (item.kind === 'nuclear') toast(item.text, 'nuclear');
   else if (item.kind === 'war' && /declares war/.test(item.text) && !item.about?.includes(app.state.me)) toast(item.text, 'war');
 }

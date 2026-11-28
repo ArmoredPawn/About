@@ -180,9 +180,10 @@ export function onSameSide(s, a, b) {
 const ROUTINE = new Set(['election', 'incident']);
 export function news(s, text, kind = 'info', about = []) {
   if (ROUTINE.has(kind) && about.length && about.every((id) => s.countries[id]?.minor)) return;
-  s.news.push({ id: s.nextId++, w: s.week, text, kind, about });
+  const item = { id: s.nextId++, w: s.week, text, kind, about };
+  s.news.push(item);
   if (s.news.length > 300) s.news.splice(0, s.news.length - 300);
-  s.fresh.push({ type: 'news', w: s.week, text, kind, about });
+  s.fresh.push({ type: 'news', ...item });
 }
 
 export function alert(s, cid, text, kind = 'info', extra = {}) {

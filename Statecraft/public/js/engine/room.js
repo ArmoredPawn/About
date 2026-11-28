@@ -182,17 +182,23 @@ export class Room {
     this.#tickDone();
   }
 
-  // Armies move and battles progress. Anything newsworthy (a province falls, an army is destroyed) sends
-  // everyone the full picture; otherwise just the armies and battles.
+  // Armies move and battles progress: everyone gets the armies, battles and the ground they hold, and any news or
+  // alerts at once. The full picture (every panel) waits for the weekly update unless the war itself changes shape
+  // (a war ends, a government falls, the game is won). In a big war a province falls nearly every step, and sending
+  // the full picture for each one rebuilt every panel and the whole map every second, so the war stuttered.
   step() {
     if (!this.game || this.phase !== 'playing' || this.paused) return;
+    const before = this.#shape();
     this.game.step(stepMs(this.settings.speed) / SPEEDS[this.settings.speed]);
-    if (this.game.s.fresh.length) {
-      this.#flush();
-      this.#everyone();
-      return;
-    }
+    if (this.game.s.fresh.length) this.#flush();
+    if (this.#shape() !== before) { this.#everyone(); return; }
     for (const p of this.players.values()) if (p.conn) p.conn.send(this.game.live(p.cid));
+  }
+
+  // What only the full picture carries and a step can change: the wars, who has fallen, whether the game is over
+  #shape() {
+    const s = this.game.s;
+    return `${s.over ? 1 : 0}|${s.wars.map((w) => `${w.a}-${w.b}`).join(',')}|${Object.values(s.countries).filter((c) => c.exile).length}`;
   }
 
   #tickDone() {

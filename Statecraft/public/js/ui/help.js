@@ -92,7 +92,7 @@ const PAGES = {
   war: () => [
     h('p', 'Wars are fought along one front line, where the two sides\' ground meets. Provinces are what the economy counts (output, resources, cities, garrisons, forts); the ground changes hands 50 km at a time, and only on the line itself, so a front can run through the middle of a province and each side gets the output of what it holds. Nothing behind the line changes hands, except a pocket once a ring is closed round it.'),
     fig('Each army stands on the line and holds a stretch of it (about 260 to 560 km, more for a bigger army). An army on the attack presses on the enemy ground in front of it, hardest straight ahead, and the line bulges forward there. Where an enemy army holds that stretch they fight, and the line moves as the battle goes.', zocDiagram()),
-    h('p', 'Zoomed out, the map shows a war the way history maps do: each side\'s ground in its colour, the front line between them, the troops each side has on every stretch of it written along the line, and a dark arrow for every army on the attack. Zoom in to see each army and battle.'),
+    h('p', 'Zoomed out, the map shows a war the way history maps do: each side\'s ground in its colour, the front line between them, and a dark arrow for every army on the attack. Zoom in to see each army and battle.'),
     h('h3', 'Giving orders'),
     h('ol.steps',
       h('li', h('b', 'Justify the war'), ' (a country\'s dossier). The case takes about 45 seconds and is prepared in secret.'),
@@ -217,7 +217,7 @@ const PAGES = {
       h('li', 'The Auto / Strategic / Cities switch above the map sets when the close-up shows.'),
       h('li', 'Click a province for its card; click an army or a fleet, then click where it should go (Esc cancels); right-click sends the selected army.'),
       h('li', 'The buttons above the map switch map modes (political, alliances, resources, economy, loyalty, climate) and layers (armies, fleets, pipelines and trade).'),
-      h('li', 'On the map: the front line, with the troops each side has on it written along it; dark arrows for attacks; ⚔ battles close up (with Pincer or Street fighting tags); a red ring round encircled pockets; dashed coloured lanes for trade, with each cargo on the route it follows (a gold dotted ring marks a private one); the planned routes of our deals, with their checkpoints.')),
+      h('li', 'On the map: the front line; dark arrows for attacks; ⚔ battles close up (with Pincer or Street fighting tags); a red ring round encircled pockets; dashed coloured lanes for trade, with each cargo on the route it follows (a gold dotted ring marks a private one); the planned routes of our deals, with their checkpoints.')),
   ],
 };
 

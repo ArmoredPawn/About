@@ -473,7 +473,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 /* Trade at sea: each cargo's route, and its ship */
 /* Faded with fill-opacity and stroke-opacity, never opacity: on SVG, each faded element with opacity becomes a
    separate layer the browser re-sorts every frame, and with hundreds of cities and ships that made the map stutter */
-.map .trade-lane { fill: none; stroke-linecap: round; stroke-opacity: 0.6; pointer-events: stroke; }
+.map .trade-lane { fill: none; stroke-linecap: round; stroke-opacity: 0.6; pointer-events: none; }
+/* The pointer is caught by an invisible plain copy of each lane, laid just under it (see #drawTrade in map.js) */
+.map .trade-hit { fill: none; stroke: transparent; pointer-events: stroke; }
 .map .trade-lane.ours { stroke-opacity: 0.85; }
 .map .trade-lane.deal { stroke-opacity: 0.25; }
 .map .trade-ship { cursor: default; }
@@ -488,9 +490,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .how-it-works ol { margin: 2px 0 4px; padding-left: 18px; display: grid; gap: 2px; }
 /* Sea lanes stand still: animating their dashes repainted the whole map every frame, which made it stutter.
    The cargo ships gliding along them show the trade moving. */
-.map .trade-flow { fill: none; stroke-linecap: butt; stroke-opacity: 0.55; pointer-events: stroke; }
+.map .trade-flow { fill: none; stroke-linecap: butt; stroke-opacity: 0.55; pointer-events: none; }
 .map .trade-flow.ours { stroke-opacity: 0.85; }
-.map .trade-flow:hover { stroke-opacity: 0.9; }
+.map .trade-hit:hover + .trade-flow { stroke-opacity: 0.9; }
 
 /* The city view: cities with their output, and a ragged close-up front */
 .map .city { cursor: pointer; }
@@ -635,8 +637,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .map .front-line { stroke: #10131a; stroke-dasharray: none; }
 .map .front-shadow { stroke: rgb(255 255 255 / 0.55); }
 .map.city-view .front-line { stroke-dasharray: none; }
-/* Army sizes along the front, and the offensives across it */
-.map .front-total { fill: #fff; font-weight: 800; font-family: var(--mono); text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgb(8 10 16 / 0.7); stroke-linejoin: round; letter-spacing: 0.02em; }
+/* The offensives across the front */
 .map .offensive path { fill: none; stroke-linecap: round; }
 .map .offensive-arrow { stroke: #14161d; opacity: 0.92; }
 .map .offensive-halo { stroke: rgb(255 255 255 / 0.32); }

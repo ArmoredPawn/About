@@ -89,8 +89,8 @@ export class WorldMap {
     this.gLabels = svg('g');
     this.gCities = svg('g', { class: 'cities' });
     this.gArrows = svg('g');
-    // How many troops each side has on every stretch of front, written along it
-    this.gTotals = svg('g', { class: 'front-totals', 'pointer-events': 'none' });
+    // Offensive arrows and the selected army's ring: they travel with their armies
+    this.gOffensives = svg('g');
     this.gBattles = svg('g');
     this.gArmies = svg('g');
     this.gSeas = svg('g', { class: 'seas' });
@@ -102,7 +102,7 @@ export class WorldMap {
     this.gRoutes = svg('g', { class: 'routes' });
     this.gRoutePreview = svg('g', { class: 'route-preview', 'pointer-events': 'none' });
     this.gIntel = svg('g', { class: 'intel-overlay', 'pointer-events': 'none' });
-    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gTotals, this.gIntel, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gSel, this.gPreview, this.gRoutePreview);
+    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel, this.gOffensives, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gSel, this.gPreview, this.gRoutePreview);
     for (const id of ORDER) {
       const u = svg('path', { d: this.d[id], class: 'region', 'data-id': id, fill: NEUTRAL });
       this.uses.set(id, u);
@@ -269,7 +269,8 @@ export class WorldMap {
       }
     }
     this.cityNodes = kept;
-    this.gCities.replaceChildren(...out, ...labels);
+    // Redrawn every second while there is fighting: only the markers that changed are touched
+    syncChildren(this.gCities, [...out, ...labels]);
   }
 
   /* ---------- Cargo ships between weekly updates ---------- */
@@ -372,6 +373,10 @@ export class WorldMap {
       return { pts, cum };
     };
     const lines = [];
+    // Hovering a lane shows what it carries. The pointer is caught by a plain invisible copy of the lane laid just
+    // under it: the browser checks what is under the pointer every frame anything on the map moves, and checking a
+    // dashed line means cutting it into its dashes first, which for every lane in the world took ~10 ms each time.
+    const hit = (d, width, title) => svg('path', { class: 'trade-hit', d, 'stroke-width': Math.max(width, 3 / unit) }, svg('title', {}, title));
     // The world's main trade: a lane per big flow, thicker for more, its dashes flowing toward the buyer
     const money = (v) => (v >= 1 ? `$${Math.round(v)}B` : `$${Math.round(v * 1000)}M`);
     for (const [from, to, res, value] of s.trade ?? []) {
@@ -379,10 +384,11 @@ export class WorldMap {
       if (!r) continue;
       const ours = from === s.me || to === s.me;
       const w = Math.max(1.4, Math.min(6, Math.sqrt(value) * 0.5));
-      lines.push(svg('path', {
-        class: `trade-flow${ours ? ' ours' : ''}`, d: path(r), stroke: RES_COLORS[res] ?? '#9aa4b8', 'stroke-width': w / unit,
+      const d = path(r);
+      lines.push(hit(d, w / unit, `${s.countries[from]?.name ?? from} → ${s.countries[to]?.name ?? to}: ${RESOURCE_INFO[res]?.name ?? res}, about ${money(value)} a year`), svg('path', {
+        class: `trade-flow${ours ? ' ours' : ''}`, d, stroke: RES_COLORS[res] ?? '#9aa4b8', 'stroke-width': w / unit,
         'stroke-dasharray': `${6 / unit} ${6 / unit}`,
-      }, svg('title', {}, `${s.countries[from]?.name ?? from} → ${s.countries[to]?.name ?? to}: ${RESOURCE_INFO[res]?.name ?? res}, about ${money(value)} a year`)));
+      }));
     }
     const seen = new Set();
     // A cargo's own way: the route its seller planned, else its lane between the two ports, else the lane between
@@ -405,10 +411,13 @@ export class WorldMap {
       const info = RESOURCE_INFO[sh.res];
       const how = { spies: ', seen by our spies', satellite: ', seen from orbit', ships: ', spotted by our warships' }[sh.seen] ?? '';
       const title = `${s.countries[sh.seller]?.name ?? sh.seller} → ${s.countries[sh.buyer]?.name ?? sh.buyer}: ${info?.name ?? sh.res}${sh.mode === 'land' ? ' by road and rail' : ''}${sh.private ? ` (private${how})` : sh.exposed ? ' (exposed secret)' : sh.deal ? ' (deal convoy)' : ''}, arriving in ${sh.left} week${sh.left === 1 ? '' : 's'}${sh.straits?.length ? `, via ${sh.straits.map((k) => CHOKEPOINTS[k]?.name ?? k).join(', ')}` : ''}`;
-      if (r) lines.push(svg('path', {
-        class: `trade-lane${ours ? ' ours' : ''}${sh.private ? ' private' : ''}${sh.path ? ' planned' : ''}`, d: path(r), stroke: color, 'stroke-width': (ours ? 1.8 : 1.1) / unit,
-        'stroke-dasharray': sh.private ? `${2 / unit} ${3 / unit}` : `${5 / unit} ${4 / unit}`,
-      }, svg('title', {}, title)));
+      if (r) {
+        const d = path(r);
+        lines.push(hit(d, (ours ? 1.8 : 1.1) / unit, title), svg('path', {
+          class: `trade-lane${ours ? ' ours' : ''}${sh.private ? ' private' : ''}${sh.path ? ' planned' : ''}`, d, stroke: color, 'stroke-width': (ours ? 1.8 : 1.1) / unit,
+          'stroke-dasharray': sh.private ? `${2 / unit} ${3 / unit}` : `${5 / unit} ${4 / unit}`,
+        }));
+      }
       // The ship, gliding along the route over the week
       seen.add(sh.id);
       const p = sh.x != null ? [sh.x, sh.y] : at(r, (sh.total - sh.left) / Math.max(1, sh.total));
@@ -610,6 +619,7 @@ export class WorldMap {
     this.layers = { ...this.layers, ...layers };
     this.gArmies.style.display = this.layers.armies ? '' : 'none';
     this.gArrows.style.display = this.layers.armies ? '' : 'none';
+    this.gOffensives.style.display = this.layers.armies ? '' : 'none';
     this.gFleets.style.display = this.layers.fleets ? '' : 'none';
     this.gLines.style.display = this.layers.pipelines ? '' : 'none';
     this.gTrade.style.display = this.layers.trade ? '' : 'none';
@@ -687,7 +697,9 @@ export class WorldMap {
   /* ---------- The front: occupied ground and the lines where armies meet ---------- */
 
   // Ground taken by armies is painted in the colour of whoever holds it now (clipped to the coastline), and a front
-  // line runs wherever two countries at war meet. It changes only when ground changes hands.
+  // line runs wherever two countries at war meet. It changes only when ground changes hands, which in a war is
+  // every real-time step: so its elements are kept and only their shapes updated (building them afresh, clip and
+  // all, every second made the browser lay out and repaint the whole layer, and the map stutter).
   #drawFront(force = false) {
     const s = this.state;
     const geom = this.land.geometry(s);
@@ -697,20 +709,38 @@ export class WorldMap {
     const key = `${this.land.geomKey}|${this.mode}|${colors}|${unit}`;
     if (!force && key === this.frontKey) return;
     this.frontKey = key;
-    const out = [];
-    if (showFills && geom.fills.size) {
-      // The coast is kept: occupied cells are clipped to the provinces they lie in
-      const clip = svg('clipPath', { id: 'occ-clip' }, ...[...geom.regions].map((k) => svg('path', { d: this.d[ORDER[k]] })));
-      const fills = [...geom.fills].map(([h, d]) => svg('path', { d, class: 'occ-fill', 'fill-rule': 'evenodd', fill: this.#holderColor(h) }, svg('title', {}, `Held by ${s.countries[h]?.name ?? s.minors?.[h]?.name ?? h}`)));
-      out.push(clip, svg('g', { 'clip-path': 'url(#occ-clip)' }, ...fills));
+    if (!this.occClip) {
+      this.occClip = svg('clipPath', { id: 'occ-clip' });
+      this.gOccFills = svg('g', { 'clip-path': 'url(#occ-clip)' });
+      this.frontShadow = svg('path', { class: 'front-shadow' });
+      this.frontLine = svg('path', { class: 'front-line' });
+      this.occFills = new Map();
+      this.gOcc.replaceChildren(this.occClip, this.gOccFills, this.frontShadow, this.frontLine);
+    }
+    // The coast is kept: occupied cells are clipped to the provinces they lie in (rebuilt only when those change)
+    const fills = showFills ? geom.fills : new Map();
+    const clipKey = fills.size ? [...geom.regions].sort((a, b) => a - b).join(',') : '';
+    if (clipKey !== this.occClipKey) {
+      this.occClipKey = clipKey;
+      this.occClip.replaceChildren(...(clipKey ? [...geom.regions].map((k) => svg('path', { d: this.d[ORDER[k]] })) : []));
+    }
+    for (const [h, p] of this.occFills) if (!fills.has(h)) { p.remove(); this.occFills.delete(h); }
+    for (const [h, d] of fills) {
+      let p = this.occFills.get(h);
+      if (!p) {
+        p = svg('path', { class: 'occ-fill', 'fill-rule': 'evenodd' }, svg('title', {}, `Held by ${s.countries[h]?.name ?? s.minors?.[h]?.name ?? h}`));
+        this.occFills.set(h, p);
+        this.gOccFills.append(p);
+      }
+      setAttr(p, 'd', d);
+      setAttr(p, 'fill', this.#holderColor(h));
     }
     const line = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
     const d = geom.fronts.map(line).join('');
-    if (d) {
-      out.push(svg('path', { d, class: 'front-shadow', 'stroke-width': 4.2 / unit }));
-      out.push(svg('path', { d, class: 'front-line', 'stroke-width': 1.8 / unit }));
-    }
-    this.gOcc.replaceChildren(...out);
+    setAttr(this.frontShadow, 'd', d);
+    setAttr(this.frontShadow, 'stroke-width', 4.2 / unit);
+    setAttr(this.frontLine, 'd', d);
+    setAttr(this.frontLine, 'stroke-width', 1.8 / unit);
   }
 
   #holderColor(h) {
@@ -750,13 +780,15 @@ export class WorldMap {
         n.setAttribute('transform', `translate(${a.x} ${a.y})`);
         if (k < 1) busy = true;
       }
+      // Armies and fleets: at an even pace in real time (see #glide), easing into place after a zoom
       for (const n of [...this.armyNodes.values(), ...this.fleetNodes.values()]) {
-        if (n.x === n.tx && n.y === n.ty) continue;
+        if (n.x === n.tx && n.y === n.ty && n.ang === n.ta) continue;
         const k = Math.min(1, (now - n.t0) / n.dur);
-        const e = k * (2 - k) * 0.35 + k * 0.65;
+        const e = n.ease ? k * (2 - k) : k;
         n.x = k >= 1 ? n.tx : n.fx + (n.tx - n.fx) * e;
         n.y = k >= 1 ? n.ty : n.fy + (n.ty - n.fy) * e;
-        n.g.setAttribute('transform', `translate(${n.x} ${n.y})`);
+        if (n.ta != null) n.ang = k >= 1 ? n.ta : n.fa + (n.ta - n.fa) * e;
+        placeArmy(n);
         if (k < 1) busy = true;
       }
       if (busy) this.animRaf = requestAnimationFrame(step);
@@ -814,10 +846,9 @@ export class WorldMap {
     const s = this.state;
     const unit = this.#unit();
     const arrows = [];
-    const offensives = [];
-    const rings = [];
+    const drawn = [unit];
     const friendly = (owner) => owner === s.me || s.alliances.some((al) => al.kind === 'military' && al.members.includes(owner) && al.members.includes(s.me));
-    // Zoomed out, an army is a dot (the figures along the front carry the numbers); close in, a labelled counter
+    // Zoomed out, an army is a dot (hover it for its size); close in, a labelled counter
     const compact = unit < ARMY_DOTS;
     const w = (compact ? 9 : 34) / unit;
     const hgt = (compact ? 9 : 14) / unit;
@@ -844,17 +875,21 @@ export class WorldMap {
       const at = spot.get(a.id);
       if (!at) continue;
       if (a.exact && a.sea && a.sea.from && GEO[a.sea.to]) {
-        arrows.push(arrowPath([{ x: at[0], y: at[1] }, GEO[a.sea.to]], colorOf(a.owner), unit, true));
-      } else if (a.thrust && !a.sea) {
-        // On the attack at the line: a sweeping arrow across it, the way it is pushing (everyone sees an offensive)
-        offensives.push(thrustArrow(a, unit));
-      } else if (a.exact && a.path?.length && !a.battle) {
+        arrows.push(() => arrowPath([{ x: at[0], y: at[1] }, GEO[a.sea.to]], colorOf(a.owner), unit, true));
+        drawn.push(['sea', at, a.sea.to, colorOf(a.owner)]);
+      } else if (a.exact && a.path?.length && !a.battle && !(a.thrust && !a.sea)) {
         // Ours and our allies', and an enemy's when our spies are deep inside its government: its route
         const pts = [{ x: a.x, y: a.y }, ...a.path.map(([x, y]) => ({ x, y }))];
-        arrows.push(routeLine(pts, colorOf(a.owner), unit, a.op?.kind === 'move' || a.op?.kind === 'hold'));
+        const dashed = a.op?.kind === 'move' || a.op?.kind === 'hold';
+        arrows.push(() => routeLine(pts, colorOf(a.owner), unit, dashed));
+        drawn.push(['route', pts, colorOf(a.owner), dashed]);
       }
-      // The ground the selected army holds around it
-      if (this.selectedArmy === a.id && a.zoc && !a.sea) rings.push(svg('circle', { class: 'zoc-ring', cx: a.x, cy: a.y, r: a.zoc, stroke: colorOf(a.owner), 'stroke-width': 1.2 / unit }));
+    }
+    // Routes and landings change only now and then: they are left alone while they look the same
+    const arrowsKey = sig(drawn);
+    if (arrowsKey !== this.arrowsKey) {
+      this.arrowsKey = arrowsKey;
+      this.gArrows.replaceChildren(...arrows.map((f) => f()));
     }
     const now = performance.now();
     const seen = new Set();
@@ -866,18 +901,48 @@ export class WorldMap {
       const mine = friendly(a.owner);
       let n = this.armyNodes.get(a.id);
       if (!n) {
-        n = { g: svg('g', { 'data-army': a.id }), x: cx, y: cy, fx: cx, fy: cy, tx: cx, ty: cy, t0: now, dur: 1 };
+        n = { g: svg('g', { 'data-army': a.id }), x: cx, y: cy, fx: cx, fy: cy, tx: cx, ty: cy, t0: now, dur: 1, ang: null, fa: null, ta: null };
         this.armyNodes.set(a.id, n);
         this.gArmies.append(n.g);
       }
+      // On the attack at the line: a sweeping arrow across it, the way it is pushing (everyone sees an offensive).
+      // It is part of the army's glide, so it moves and turns with it.
+      let ta = a.thrust && !a.sea ? thrustAngle(a) : null;
+      if (ta == null) {
+        n.arrow?.remove();
+        n.arrow = null;
+        n.ang = n.fa = n.ta = null;
+      } else {
+        const ak = `${unit}|${a.zoc}`;
+        if (!n.arrow || n.arrowKey !== ak) {
+          const el = thrustArrow(a, unit);
+          if (n.arrow) n.arrow.replaceWith(el); else this.gOffensives.append(el);
+          n.arrow = el;
+          n.arrowKey = ak;
+        }
+        if (n.ang == null) n.ang = n.fa = n.ta = ta;
+        // The short way round
+        ta = n.ang + ((((ta - n.ang) % 360) + 540) % 360) - 180;
+      }
+      // The ground the selected army holds around it, travelling with it
+      if (this.selectedArmy === a.id && a.zoc && !a.sea) {
+        const rk = `${unit}|${a.zoc}|${colorOf(a.owner)}`;
+        if (!n.ring || n.ringKey !== rk) {
+          const el = svg('circle', { class: 'zoc-ring', r: a.zoc, stroke: colorOf(a.owner), 'stroke-width': 1.2 / unit });
+          if (n.ring) n.ring.replaceWith(el); else this.gOffensives.prepend(el);
+          n.ring = el;
+          n.ringKey = rk;
+        }
+      } else if (n.ring) { n.ring.remove(); n.ring = null; }
       if (Math.abs(n.x - cx) > W / 2) { n.x = n.fx = n.tx = cx; n.y = n.fy = n.ty = cy; }
-      if (Math.abs(n.tx - cx) > 0.01 || Math.abs(n.ty - cy) > 0.01) {
+      if (Math.abs(n.tx - cx) > 0.01 || Math.abs(n.ty - cy) > 0.01 || (ta != null && Math.abs(n.ta - ta) > 0.5)) {
         n.fx = n.x; n.fy = n.y; n.tx = cx; n.ty = cy; n.t0 = now;
-        n.dur = this.moving ? (this.stepMs ?? this.tickMs) * 0.95 : 250;
+        n.fa = n.ang; n.ta = ta;
+        this.#glide(n);
       }
       n.g.setAttribute('class', `army${this.selectedArmy === a.id ? ' sel' : ''}${mine ? '' : ' foe'}${a.battle ? ' fighting' : ''}${a.pocket ? ' trapped' : ''}`);
       n.g.setAttribute('opacity', a.sea ? '0.85' : '1');
-      n.g.setAttribute('transform', `translate(${n.x} ${n.y})`);
+      placeArmy(n);
       // Rebuilt only when what it shows changes: rebuilding it every second made its tooltip flicker
       const text = (a.exact || a.seen ? '' : '~') + armyLabel(a.troops);
       const tip = `${a.name} (${s.countries[a.owner]?.name ?? ''})${a.status ? `: ${a.status}` : ''}`;
@@ -894,117 +959,21 @@ export class WorldMap {
           svg('title', {}, tip));
       }
     }
-    for (const [id, n] of this.armyNodes) if (!seen.has(id)) { n.g.remove(); this.armyNodes.delete(id); }
-    this.gArrows.replaceChildren(...rings, ...offensives, ...arrows);
-    this.#drawTotals();
+    for (const [id, n] of this.armyNodes) {
+      if (seen.has(id)) continue;
+      n.g.remove();
+      n.arrow?.remove();
+      n.ring?.remove();
+      this.armyNodes.delete(id);
+    }
   }
 
-  /* ---------- Army sizes along the front ---------- */
-
-  // Every stretch of front has the troops each side has on it written along it, on that side of the line, as big
-  // as the front is long: the armies standing on either side within about 400 km. Figures the leader only
-  // estimates (no satellites or spies) are marked ~.
-  #drawTotals() {
-    const s = this.state;
-    if (!s || ['resources', 'economy', 'climate'].includes(this.mode)) { this.gTotals.replaceChildren(); return; }
-    const geom = this.land.geometry(s);
-    const unit = this.#unit();
-    const NEAR = 20;
-    const CHUNK = 110;
-    // The fronts cut into stretches of up to about 2,200 km, each with points to measure distance from
-    const stretches = [];
-    for (const line of geom.lines ?? []) {
-      const pts = line.pts;
-      if (pts.length < 2) continue;
-      let run = [pts[0]];
-      let len = 0;
-      const flush = () => { if (run.length >= 2 && len >= 6) stretches.push({ a: line.a, b: line.b, pts: run, len }); };
-      for (let k = 1; k < pts.length; k++) {
-        len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
-        run.push(pts[k]);
-        if (len >= CHUNK && pts.length - k > 8) { flush(); run = [pts[k]]; len = 0; }
-      }
-      flush();
-    }
-    if (!stretches.length) { this.gTotals.replaceChildren(); return; }
-    const wars = new Set(s.wars.flatMap((w) => [`${w.a}|${w.b}`, `${w.b}|${w.a}`]));
-    // Each army counts once, on the stretch nearest it, for the side whose ground it stands on
-    const sums = stretches.map(() => ({ a: 0, b: 0, roughA: false, roughB: false, ax: 0, ay: 0, bx: 0, by: 0 }));
-    for (const a of s.armies) {
-      if (a.sea || a.x == null || !(a.troops > 0)) continue;
-      let best = -1;
-      let bd = NEAR;
-      stretches.forEach((st, n) => {
-        if (st.a !== a.owner && st.b !== a.owner && !wars.has(`${a.owner}|${st.a}`) && !wars.has(`${a.owner}|${st.b}`)) return;
-        for (let k = 0; k < st.pts.length; k += 3) {
-          const d = Math.hypot(st.pts[k][0] - a.x, st.pts[k][1] - a.y);
-          if (d < bd) { bd = d; best = n; }
-        }
-      });
-      if (best < 0) continue;
-      const st = stretches[best];
-      // Its side: its own country, or whichever of the two it is fighting alongside
-      const side = a.owner === st.a || wars.has(`${a.owner}|${st.b}`) ? 'a' : a.owner === st.b || wars.has(`${a.owner}|${st.a}`) ? 'b' : null;
-      if (!side) continue;
-      const sum = sums[best];
-      sum[side] += a.troops;
-      sum[`${side}x`] += a.x * a.troops;
-      sum[`${side}y`] += a.y * a.troops;
-      if (!a.exact && !a.seen) sum[side === 'a' ? 'roughA' : 'roughB'] = true;
-    }
-    const out = [];
-    stretches.forEach((st, n) => {
-      const sum = sums[n];
-      if (!(sum.a >= 1 || sum.b >= 1)) return;
-      // Where to write: the point of the line nearest the armies, along the line there
-      const cx = (sum.ax + sum.bx) / (sum.a + sum.b);
-      const cy = (sum.ay + sum.by) / (sum.a + sum.b);
-      let mid = 0;
-      let md = Infinity;
-      st.pts.forEach(([x, y], k) => { const d = (x - cx) ** 2 + (y - cy) ** 2; if (d < md) { md = d; mid = k; } });
-      // The line's direction over about 250 km either side, so a staircase doesn't turn the figures on end
-      const along = (dir) => {
-        let k = mid;
-        let len = 0;
-        while (k + dir >= 0 && k + dir < st.pts.length && len < 12) { len += Math.hypot(st.pts[k + dir][0] - st.pts[k][0], st.pts[k + dir][1] - st.pts[k][1]); k += dir; }
-        return st.pts[k];
-      };
-      const p0 = along(-1);
-      const p1 = along(1);
-      let tx = p1[0] - p0[0];
-      let ty = p1[1] - p0[1];
-      const tl = Math.hypot(tx, ty) || 1;
-      tx /= tl; ty /= tl;
-      const [mx, my] = st.pts[mid];
-      // Big on a long front, smaller on a short one, never so big it hides the map
-      // (and no longer than the stretch it labels)
-      const size = Math.max(9, Math.min(26, 8 + st.len * unit * 0.035, st.len * unit / 5.5)) / unit;
-      const off = size * 1.5;
-      let angle = Math.atan2(ty, tx) * 180 / Math.PI;
-      if (angle > 90) angle -= 180;
-      if (angle <= -90) angle += 180;
-      // Each side's figure goes on the side of the line its armies stand on
-      const nx = -ty;
-      const ny = tx;
-      const sideOf = (k) => (sum[k] >= 1 ? Math.sign((sum[`${k}x`] / sum[k] - mx) * nx + (sum[`${k}y`] / sum[k] - my) * ny) || 1 : 0);
-      let signA = sideOf('a');
-      let signB = sideOf('b');
-      if (!signA) signA = -signB;
-      if (!signB || signB === signA) signB = -signA;
-      for (const side of ['a', 'b']) {
-        const k = sum[side];
-        if (!(k >= 1)) continue;
-        const sign = side === 'a' ? signA : signB;
-        const x = mx + nx * off * sign;
-        const y = my + ny * off * sign;
-        const text = `${sum[side === 'a' ? 'roughA' : 'roughB'] ? '~' : ''}${Math.round(k * 1000).toLocaleString('en-US')}`;
-        out.push(svg('text', {
-          class: 'front-total', x, y, 'font-size': size, 'stroke-width': size * 0.16,
-          transform: `rotate(${angle.toFixed(1)} ${x.toFixed(2)} ${y.toFixed(2)})`, 'data-side': st[side],
-        }, text));
-      }
-    });
-    this.gTotals.replaceChildren(...out);
+  // How long an army or fleet takes to reach where it now stands. In real time it moves on at an even pace over a
+  // little more than one step, so the next step's position arrives while it is still going and it never stops
+  // and starts again between steps; after a zoom it settles quickly into its new place.
+  #glide(n) {
+    n.ease = !this.moving;
+    n.dur = this.moving ? (this.stepMs ?? this.tickMs) * 1.15 : 250;
   }
 
   /* ---------- Fleets and the seas ---------- */
@@ -1053,7 +1022,7 @@ export class WorldMap {
       if (Math.abs(n.tx - cx) > W / 2) { n.x = n.fx = n.tx = cx; n.y = n.fy = n.ty = cy; }
       if (Math.abs(n.tx - cx) > 0.01 || Math.abs(n.ty - cy) > 0.01) {
         n.fx = n.x; n.fy = n.y; n.tx = cx; n.ty = cy; n.t0 = now;
-        n.dur = this.moving ? (this.stepMs ?? this.tickMs) * 0.95 : 250;
+        this.#glide(n);
       }
       const mine = friendly(f.owner);
       n.g.setAttribute('class', `fleet${this.selectedFleet === f.id ? ' sel' : ''}${mine ? '' : ' foe'}${f.battle ? ' fighting' : ''}`);
@@ -1100,7 +1069,12 @@ export class WorldMap {
     const out = [];
     const s = this.state;
     // Zoomed out, the arrows across the front show the fighting; battle markers appear closer in
-    for (const b of unit >= ARMY_DOTS ? s.fights ?? [] : []) {
+    const fights = unit >= ARMY_DOTS ? s.fights ?? [] : [];
+    // Asked for every second in a war: left alone while every marker would look the same
+    const key = sig([unit, fights, ORDER.map((id) => { const r = this.#region(id).rebels; return r ? `${Math.round(r)}` : 0; })]);
+    if (key === this.battlesKey) return;
+    this.battlesKey = key;
+    for (const b of fights) {
       if (b.x == null) continue;
       const rad = 8 / unit;
       const share = Math.max(0.03, Math.min(1, (b.ratio ?? 1) / 2));
@@ -1517,22 +1491,52 @@ function arrowPath(points, color, unit, dashed) {
   });
 }
 
-// An army on the attack: a sweeping dark arrow from just behind it across the line, the way it is pushing
+// An army on the attack: a sweeping dark arrow from just behind it across the line, the way it is pushing. Drawn
+// round the army and pointing along +x: the animation moves and turns it with the army, so it glides with it.
 function thrustArrow(a, unit) {
-  const [dx, dy] = a.thrust;
   const len = Math.max((a.zoc ?? 8) * 1.4, 34 / unit);
-  const sx = a.x - dx * len * 0.3;
-  const sy = a.y - dy * len * 0.3;
-  const ex = a.x + dx * len;
-  const ey = a.y + dy * len;
-  const cx = (sx + ex) / 2 - dy * len * 0.16;
-  const cy = (sy + ey) / 2 + dx * len * 0.16;
-  const d = `M${sx.toFixed(2)} ${sy.toFixed(2)}Q${cx.toFixed(2)} ${cy.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+  const d = `M${(-len * 0.3).toFixed(2)} 0Q${(len * 0.35).toFixed(2)} ${(len * 0.16).toFixed(2)} ${len.toFixed(2)} 0`;
   return svg('g', { class: 'offensive', 'pointer-events': 'none' },
     svg('path', { d, class: 'offensive-halo', 'stroke-width': 6.5 / unit }),
     svg('path', { d, class: 'offensive-arrow', 'stroke-width': 3.6 / unit, 'marker-end': `url(#${markerFor(OFFENSIVE)})` }));
 }
 const OFFENSIVE = '#14161d';
+// The direction an attack is pushing, in degrees
+const thrustAngle = (a) => Math.atan2(a.thrust[1], a.thrust[0]) * 180 / Math.PI;
+
+// Puts an army, and its offensive arrow and selection ring, where its glide has got to
+function placeArmy(n) {
+  const t = `translate(${n.x} ${n.y})`;
+  n.g.setAttribute('transform', t);
+  if (n.arrow) n.arrow.setAttribute('transform', `${t} rotate(${n.ang})`);
+  if (n.ring) n.ring.setAttribute('transform', t);
+}
+
+// Sets an attribute only if it has changed: the browser redraws an element whenever one is set, even to the same
+// value
+function setAttr(el, name, value) {
+  const v = String(value);
+  if (el.getAttribute(name) !== v) el.setAttribute(name, v);
+}
+
+// Puts exactly these nodes, in this order, into parent, moving only what is out of place. Taking every node out
+// and putting it back (replaceChildren) makes the browser lay each one out, and shape its text, all over again.
+function syncChildren(parent, nodes) {
+  const want = new Set(nodes);
+  for (let c = parent.firstChild; c;) {
+    const next = c.nextSibling;
+    if (!want.has(c)) c.remove();
+    c = next;
+  }
+  let at = parent.firstChild;
+  for (const n of nodes) {
+    if (n === at) at = at.nextSibling;
+    else parent.insertBefore(n, at);
+  }
+}
+
+// What a list of drawn things looks like, to tell whether it needs drawing again
+const sig = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x));
 
 // An army's route over the land: a dotted (march) or solid (attack) line through its waypoints, with an arrowhead
 function routeLine(points, color, unit, dashed) {
