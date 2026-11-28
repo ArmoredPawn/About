@@ -277,14 +277,14 @@ function armiesFor(s, cid) {
     } : {};
     if (!own) {
       const exact = seen || spiesIn(a.owner) || (me && satCovers(s, cid, a.id));
-      return { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, zoc: r1(zocOf(a)), troops: exact ? r0(a.troops) : approx(a.troops, 5), tanks: exact ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen: Boolean(exact), spied: spiesIn(a.owner), pocket: a.pocket ?? null, ...supplies, lineCut: Boolean(a.line?.cut), abroad: abroad(s, a) };
+      return { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, zoc: r1(zocOf(a)), troops: exact ? r0(a.troops) : approx(a.troops, 5), tanks: exact ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen: Boolean(exact), spied: spiesIn(a.owner), pocket: a.pocket ?? null, ...supplies, lineCut: Boolean(a.line?.cut), abroad: abroad(s, a) };
     }
     return own
-      ? { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, troops: r1(a.troops), tanks: r0(a.tanks), org: r0(a.org), supply: r1(a.supply), gen: a.gen, op: a.op, path: (a.path ?? []).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), zoc: r1(zocOf(a)), speed: Math.round(marchSpeed(s, a) / 10) * 10, sea: a.sea ? { ...a.sea, left: Math.max(0, Math.ceil(a.sea.left * 10) / 10) } : null, status: a.status, attacking: a.attacking, exact: true,
+      ? { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, troops: r1(a.troops), tanks: r0(a.tanks), org: r0(a.org), supply: r1(a.supply), gen: a.gen, op: a.op, path: (a.path ?? []).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), zoc: r1(zocOf(a)), speed: Math.round(marchSpeed(s, a) / 10) * 10, sea: a.sea ? { ...a.sea, left: Math.max(0, Math.ceil(a.sea.left * 10) / 10) } : null, status: a.status, attacking: a.attacking, exact: true,
         auto: Boolean(a.auto), assist: Boolean(a.assist), buildup: a.buildup ?? null, fuel: { now: armyFuel(a), hold: armyFuel(a, 'hold'), march: armyFuel(a, 'march'), fight: armyFuel(a, 'fight') },
         pocket: a.pocket ?? null, pocketSea: Boolean(a.pocketSea), pocketWeeks: a.pocketWeeks ?? 0, breakthrough: r1(breakthroughOf(s, a)), airlift: a.pocket ? r1(airliftCover(s, a)) : 0,
         lift: (s.countries[a.owner]?.airlifts ?? []).find((x) => x.army === a.id)?.aircraft ?? 0, breakout: (a.breakout ?? -1) > s.week, prepared: Boolean(a.assault?.prepared), ...supplies }
-      : { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, zoc: r1(zocOf(a)), troops: seen ? r0(a.troops) : approx(a.troops, 5), tanks: seen ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen, pocket: a.pocket ?? null };
+      : { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, zoc: r1(zocOf(a)), troops: seen ? r0(a.troops) : approx(a.troops, 5), tanks: seen ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen, pocket: a.pocket ?? null };
   });
 }
 

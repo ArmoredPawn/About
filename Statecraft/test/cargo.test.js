@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
 import { startWar, propose } from '../public/js/engine/diplomacy.js';
 import { ship } from '../public/js/engine/trade.js';
-import { createArmy, abroad } from '../public/js/engine/military.js';
+import { createArmy, abroad, capture } from '../public/js/engine/military.js';
+import { provinceCell, cellXY, clearProvince } from '../public/js/engine/land.js';
 import { planDealRoute, canSeeCargo, MAX_CHECKPOINTS } from '../public/js/engine/cargo.js';
 import { designStats, defaultParts } from '../public/js/engine/designs.js';
 import { shipAt, voyage } from '../public/js/engine/shipping.js';
@@ -181,8 +182,12 @@ test('an army needs fuel, food and munitions: cut off from them, it lives two we
   const a = Object.values(s.armies).find((x) => x.owner === 'usa');
   const v = g.view('usa').armies.find((x) => x.id === a.id);
   assert.ok(v.needs.oil > 0 && v.needs.food > 0 && v.needs.iron > 0, 'its needs are shown');
-  const can = Object.values(s.regions).find((r) => r.ctrl === 'can' && r.id.startsWith('can-'));
-  a.region = can.id; a.x = GEO[can.id].x; a.y = GEO[can.id].y; a.op = { kind: 'hold', target: can.id, at: [a.x, a.y], aggr: 'balanced' };
+  // In a Canadian province on the border that the US has taken: abroad, but joined to home over its own ground
+  const can = Object.values(s.regions).find((r) => r.ctrl === 'can' && r.id.startsWith('can-') && GEO[r.id].adj.some((x) => s.regions[x]?.ctrl === 'usa'));
+  capture(s, can.id, 'usa');
+  clearProvince(s, can.id);
+  [a.x, a.y] = cellXY(provinceCell(can.id));
+  a.region = can.id; a.op = { kind: 'hold', target: can.id, at: [a.x, a.y], aggr: 'balanced' };
   g.tick();
   assert.equal(g.command('usa', { type: 'armyLine', id: a.id, on: false }), null);
   g.tick();

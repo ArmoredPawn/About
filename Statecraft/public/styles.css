@@ -301,6 +301,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .map .region-label { fill: rgb(255 255 255 / 0.6); font-weight: 500; text-anchor: middle; pointer-events: none; paint-order: stroke; stroke: rgb(5 8 14 / 0.75); stroke-linejoin: round; }
 .map .army { cursor: pointer; }
 .map .army rect { stroke: rgb(0 0 0 / 0.6); stroke-width: 0.6; }
+.map .army .army-dot { stroke: rgb(255 255 255 / 0.85); }
+.map .army.foe .army-dot { stroke: rgb(8 10 16 / 0.85); }
+.map .army.fighting .army-dot { stroke: #ff5a5a; }
 .map .army text { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: var(--mono); }
 .map .army.sel rect { stroke: #fff; stroke-width: 1.4; }
 .map .army.foe text { fill: #fff; }
@@ -628,10 +631,15 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { .map .pocket-area, .map .street-ring { animation: none; } }
 
 /* ---------- The land war: occupied ground, fronts, armies at their positions ---------- */
-.map .occ-fill { stroke: none; fill-opacity: 0.96; }
-.map .occ-hatch { stroke: none; pointer-events: none; }
-.map .front-line { stroke: #ffd27a; stroke-dasharray: none; }
+.map .occ-fill { stroke: none; fill-opacity: 1; }
+.map .front-line { stroke: #10131a; stroke-dasharray: none; }
+.map .front-shadow { stroke: rgb(255 255 255 / 0.55); }
 .map.city-view .front-line { stroke-dasharray: none; }
+/* Army sizes along the front, and the offensives across it */
+.map .front-total { fill: #fff; font-weight: 800; font-family: var(--mono); text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: rgb(8 10 16 / 0.7); stroke-linejoin: round; letter-spacing: 0.02em; }
+.map .offensive path { fill: none; stroke-linecap: round; }
+.map .offensive-arrow { stroke: #14161d; opacity: 0.92; }
+.map .offensive-halo { stroke: rgb(255 255 255 / 0.32); }
 .map .zoc-ring { fill: none; stroke-opacity: 0.55; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .map .army.fighting rect { stroke: #ff5a5a; stroke-width: 1.2; }
 .map .army.trapped rect { stroke: #ff5a5a; stroke-dasharray: 2 1.5; stroke-width: 1.4; }

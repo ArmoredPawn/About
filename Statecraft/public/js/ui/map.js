@@ -26,6 +26,8 @@ const INDEX = Object.fromEntries(ORDER.map((id, i) => [id, i]));
 
 // How far in (screen pixels per map unit) the automatic view turns into the city close-up
 const CITY_ZOOM = 3;
+// Below this zoom (screen pixels per map unit) armies are dots and battles are shown only by their arrows
+const ARMY_DOTS = 4.5;
 
 export class WorldMap {
   constructor(el, { onRegion, onArmy, onFleet, onCargo, onCity, onHover, onContext, onTargetHint, onViewChange }) {
@@ -76,8 +78,6 @@ export class WorldMap {
     this.defs = svg('defs');
     this.d = Object.fromEntries(ORDER.map((id) => [id, data.regions[id] ?? '']));
     markerDefs = this.defs;
-    // Fine diagonal stripes over ground an army has taken from its owner
-    this.defs.append(svg('pattern', { id: 'occ-hatch', width: 3, height: 3, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' }, svg('rect', { width: 0.9, height: 3, fill: 'rgb(0 0 0 / 0.28)' })));
     el.append(this.defs);
     el.append(svg('rect', { class: 'ocean', x: -W, y: -H, width: W * 3, height: H * 3 }));
     el.append(svg('path', { class: 'graticule', d: data.graticule }));
@@ -89,6 +89,8 @@ export class WorldMap {
     this.gLabels = svg('g');
     this.gCities = svg('g', { class: 'cities' });
     this.gArrows = svg('g');
+    // How many troops each side has on every stretch of front, written along it
+    this.gTotals = svg('g', { class: 'front-totals', 'pointer-events': 'none' });
     this.gBattles = svg('g');
     this.gArmies = svg('g');
     this.gSeas = svg('g', { class: 'seas' });
@@ -100,7 +102,7 @@ export class WorldMap {
     this.gRoutes = svg('g', { class: 'routes' });
     this.gRoutePreview = svg('g', { class: 'route-preview', 'pointer-events': 'none' });
     this.gIntel = svg('g', { class: 'intel-overlay', 'pointer-events': 'none' });
-    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gSel, this.gPreview, this.gRoutePreview);
+    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gTotals, this.gIntel, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gSel, this.gPreview, this.gRoutePreview);
     for (const id of ORDER) {
       const u = svg('path', { d: this.d[id], class: 'region', 'data-id': id, fill: NEUTRAL });
       this.uses.set(id, u);
@@ -699,8 +701,8 @@ export class WorldMap {
     if (showFills && geom.fills.size) {
       // The coast is kept: occupied cells are clipped to the provinces they lie in
       const clip = svg('clipPath', { id: 'occ-clip' }, ...[...geom.regions].map((k) => svg('path', { d: this.d[ORDER[k]] })));
-      const fills = [...geom.fills].map(([h, d]) => svg('path', { d, class: 'occ-fill', fill: this.#holderColor(h) }, svg('title', {}, `Held by ${s.countries[h]?.name ?? s.minors?.[h]?.name ?? h}`)));
-      out.push(clip, svg('g', { 'clip-path': 'url(#occ-clip)' }, ...fills, ...[...geom.fills.values()].map((d) => svg('path', { d, class: 'occ-hatch', fill: 'url(#occ-hatch)' }))));
+      const fills = [...geom.fills].map(([h, d]) => svg('path', { d, class: 'occ-fill', 'fill-rule': 'evenodd', fill: this.#holderColor(h) }, svg('title', {}, `Held by ${s.countries[h]?.name ?? s.minors?.[h]?.name ?? h}`)));
+      out.push(clip, svg('g', { 'clip-path': 'url(#occ-clip)' }, ...fills));
     }
     const line = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
     const d = geom.fronts.map(line).join('');
@@ -812,11 +814,13 @@ export class WorldMap {
     const s = this.state;
     const unit = this.#unit();
     const arrows = [];
+    const offensives = [];
     const rings = [];
     const friendly = (owner) => owner === s.me || s.alliances.some((al) => al.kind === 'military' && al.members.includes(owner) && al.members.includes(s.me));
-    const byId = new Map(s.armies.map((a) => [a.id, a]));
-    const w = 34 / unit;
-    const hgt = 14 / unit;
+    // Zoomed out, an army is a dot (the figures along the front carry the numbers); close in, a labelled counter
+    const compact = unit < ARMY_DOTS;
+    const w = (compact ? 9 : 34) / unit;
+    const hgt = (compact ? 9 : 14) / unit;
     // Where each army stands; armies at sea are drawn on the way to their landing
     const spot = new Map();
     const placed = [];
@@ -841,16 +845,13 @@ export class WorldMap {
       if (!at) continue;
       if (a.exact && a.sea && a.sea.from && GEO[a.sea.to]) {
         arrows.push(arrowPath([{ x: at[0], y: at[1] }, GEO[a.sea.to]], colorOf(a.owner), unit, true));
+      } else if (a.thrust && !a.sea) {
+        // On the attack at the line: a sweeping arrow across it, the way it is pushing (everyone sees an offensive)
+        offensives.push(thrustArrow(a, unit));
       } else if (a.exact && a.path?.length && !a.battle) {
         // Ours and our allies', and an enemy's when our spies are deep inside its government: its route
         const pts = [{ x: a.x, y: a.y }, ...a.path.map(([x, y]) => ({ x, y }))];
         arrows.push(routeLine(pts, colorOf(a.owner), unit, a.op?.kind === 'move' || a.op?.kind === 'hold'));
-      }
-      // Attacking: an arrow at the army it is fighting
-      const fight = a.battle ? (s.fights ?? []).find((b) => b.id === a.battle) : null;
-      if (fight && fight.def !== a.id) {
-        const d = byId.get(fight.def);
-        if (d?.x != null) arrows.push(arrowPath([{ x: a.x, y: a.y }, { x: (a.x + d.x * 2) / 3, y: (a.y + d.y * 2) / 3 }], colorOf(a.owner), unit, false));
       }
       // The ground the selected army holds around it
       if (this.selectedArmy === a.id && a.zoc && !a.sea) rings.push(svg('circle', { class: 'zoc-ring', cx: a.x, cy: a.y, r: a.zoc, stroke: colorOf(a.owner), 'stroke-width': 1.2 / unit }));
@@ -880,18 +881,130 @@ export class WorldMap {
       // Rebuilt only when what it shows changes: rebuilding it every second made its tooltip flicker
       const text = (a.exact || a.seen ? '' : '~') + armyLabel(a.troops);
       const tip = `${a.name} (${s.countries[a.owner]?.name ?? ''})${a.status ? `: ${a.status}` : ''}`;
-      const key = `${unit}|${colorOf(a.owner)}|${text}|${tip}|${a.op?.kind}`;
+      const key = `${unit}|${colorOf(a.owner)}|${text}|${tip}|${a.op?.kind}|${this.selectedArmy === a.id}`;
       if (n.key !== key) {
         n.key = key;
         const stance = a.op?.kind === 'advance' || a.op?.kind === 'attack' ? '▲' : a.op?.kind === 'hold' ? '■' : '►';
-        n.g.replaceChildren(
+        if (compact && this.selectedArmy !== a.id) n.g.replaceChildren(
+          svg('circle', { r: w / 2, fill: colorOf(a.owner), class: 'army-dot', 'stroke-width': 1.2 / unit }),
+          svg('title', {}, `${tip} (${text})`));
+        else n.g.replaceChildren(
           svg('rect', { x: -w / 2, y: -hgt / 2, width: w, height: hgt, rx: 3 / unit, fill: colorOf(a.owner) }),
           svg('text', { x: 0, y: 0, 'font-size': 9 / unit }, a.exact ? `${stance} ${text}` : text),
           svg('title', {}, tip));
       }
     }
     for (const [id, n] of this.armyNodes) if (!seen.has(id)) { n.g.remove(); this.armyNodes.delete(id); }
-    this.gArrows.replaceChildren(...rings, ...arrows);
+    this.gArrows.replaceChildren(...rings, ...offensives, ...arrows);
+    this.#drawTotals();
+  }
+
+  /* ---------- Army sizes along the front ---------- */
+
+  // Every stretch of front has the troops each side has on it written along it, on that side of the line, as big
+  // as the front is long: the armies standing on either side within about 400 km. Figures the leader only
+  // estimates (no satellites or spies) are marked ~.
+  #drawTotals() {
+    const s = this.state;
+    if (!s || ['resources', 'economy', 'climate'].includes(this.mode)) { this.gTotals.replaceChildren(); return; }
+    const geom = this.land.geometry(s);
+    const unit = this.#unit();
+    const NEAR = 20;
+    const CHUNK = 110;
+    // The fronts cut into stretches of up to about 2,200 km, each with points to measure distance from
+    const stretches = [];
+    for (const line of geom.lines ?? []) {
+      const pts = line.pts;
+      if (pts.length < 2) continue;
+      let run = [pts[0]];
+      let len = 0;
+      const flush = () => { if (run.length >= 2 && len >= 6) stretches.push({ a: line.a, b: line.b, pts: run, len }); };
+      for (let k = 1; k < pts.length; k++) {
+        len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+        run.push(pts[k]);
+        if (len >= CHUNK && pts.length - k > 8) { flush(); run = [pts[k]]; len = 0; }
+      }
+      flush();
+    }
+    if (!stretches.length) { this.gTotals.replaceChildren(); return; }
+    const wars = new Set(s.wars.flatMap((w) => [`${w.a}|${w.b}`, `${w.b}|${w.a}`]));
+    // Each army counts once, on the stretch nearest it, for the side whose ground it stands on
+    const sums = stretches.map(() => ({ a: 0, b: 0, roughA: false, roughB: false, ax: 0, ay: 0, bx: 0, by: 0 }));
+    for (const a of s.armies) {
+      if (a.sea || a.x == null || !(a.troops > 0)) continue;
+      let best = -1;
+      let bd = NEAR;
+      stretches.forEach((st, n) => {
+        if (st.a !== a.owner && st.b !== a.owner && !wars.has(`${a.owner}|${st.a}`) && !wars.has(`${a.owner}|${st.b}`)) return;
+        for (let k = 0; k < st.pts.length; k += 3) {
+          const d = Math.hypot(st.pts[k][0] - a.x, st.pts[k][1] - a.y);
+          if (d < bd) { bd = d; best = n; }
+        }
+      });
+      if (best < 0) continue;
+      const st = stretches[best];
+      // Its side: its own country, or whichever of the two it is fighting alongside
+      const side = a.owner === st.a || wars.has(`${a.owner}|${st.b}`) ? 'a' : a.owner === st.b || wars.has(`${a.owner}|${st.a}`) ? 'b' : null;
+      if (!side) continue;
+      const sum = sums[best];
+      sum[side] += a.troops;
+      sum[`${side}x`] += a.x * a.troops;
+      sum[`${side}y`] += a.y * a.troops;
+      if (!a.exact && !a.seen) sum[side === 'a' ? 'roughA' : 'roughB'] = true;
+    }
+    const out = [];
+    stretches.forEach((st, n) => {
+      const sum = sums[n];
+      if (!(sum.a >= 1 || sum.b >= 1)) return;
+      // Where to write: the point of the line nearest the armies, along the line there
+      const cx = (sum.ax + sum.bx) / (sum.a + sum.b);
+      const cy = (sum.ay + sum.by) / (sum.a + sum.b);
+      let mid = 0;
+      let md = Infinity;
+      st.pts.forEach(([x, y], k) => { const d = (x - cx) ** 2 + (y - cy) ** 2; if (d < md) { md = d; mid = k; } });
+      // The line's direction over about 250 km either side, so a staircase doesn't turn the figures on end
+      const along = (dir) => {
+        let k = mid;
+        let len = 0;
+        while (k + dir >= 0 && k + dir < st.pts.length && len < 12) { len += Math.hypot(st.pts[k + dir][0] - st.pts[k][0], st.pts[k + dir][1] - st.pts[k][1]); k += dir; }
+        return st.pts[k];
+      };
+      const p0 = along(-1);
+      const p1 = along(1);
+      let tx = p1[0] - p0[0];
+      let ty = p1[1] - p0[1];
+      const tl = Math.hypot(tx, ty) || 1;
+      tx /= tl; ty /= tl;
+      const [mx, my] = st.pts[mid];
+      // Big on a long front, smaller on a short one, never so big it hides the map
+      // (and no longer than the stretch it labels)
+      const size = Math.max(9, Math.min(26, 8 + st.len * unit * 0.035, st.len * unit / 5.5)) / unit;
+      const off = size * 1.5;
+      let angle = Math.atan2(ty, tx) * 180 / Math.PI;
+      if (angle > 90) angle -= 180;
+      if (angle <= -90) angle += 180;
+      // Each side's figure goes on the side of the line its armies stand on
+      const nx = -ty;
+      const ny = tx;
+      const sideOf = (k) => (sum[k] >= 1 ? Math.sign((sum[`${k}x`] / sum[k] - mx) * nx + (sum[`${k}y`] / sum[k] - my) * ny) || 1 : 0);
+      let signA = sideOf('a');
+      let signB = sideOf('b');
+      if (!signA) signA = -signB;
+      if (!signB || signB === signA) signB = -signA;
+      for (const side of ['a', 'b']) {
+        const k = sum[side];
+        if (!(k >= 1)) continue;
+        const sign = side === 'a' ? signA : signB;
+        const x = mx + nx * off * sign;
+        const y = my + ny * off * sign;
+        const text = `${sum[side === 'a' ? 'roughA' : 'roughB'] ? '~' : ''}${Math.round(k * 1000).toLocaleString('en-US')}`;
+        out.push(svg('text', {
+          class: 'front-total', x, y, 'font-size': size, 'stroke-width': size * 0.16,
+          transform: `rotate(${angle.toFixed(1)} ${x.toFixed(2)} ${y.toFixed(2)})`, 'data-side': st[side],
+        }, text));
+      }
+    });
+    this.gTotals.replaceChildren(...out);
   }
 
   /* ---------- Fleets and the seas ---------- */
@@ -986,16 +1099,17 @@ export class WorldMap {
     const unit = this.#unit();
     const out = [];
     const s = this.state;
-    for (const b of s.fights ?? []) {
+    // Zoomed out, the arrows across the front show the fighting; battle markers appear closer in
+    for (const b of unit >= ARMY_DOTS ? s.fights ?? [] : []) {
       if (b.x == null) continue;
       const rad = 8 / unit;
       const share = Math.max(0.03, Math.min(1, (b.ratio ?? 1) / 2));
       const cy = b.y;
       const end = [b.x + rad * Math.sin(share * 2 * Math.PI), cy - rad * Math.cos(share * 2 * Math.PI)];
-      const tags = [b.pincer ? 'Pincer' : null, b.street ? `Street fighting: ${b.street}` : null, b.militia >= 1 ? `${Math.round(b.militia)}K home guard` : null].filter(Boolean);
+      const tags = [b.pincer ? 'Pincer' : null, b.street ? `Street fighting: ${b.street}` : null].filter(Boolean);
       const name = (x) => s.countries[x]?.name ?? s.minors?.[x]?.name ?? x;
       const tip = `${name(b.by)} attacking ${name(b.holder)}: ${b.trend === 'advancing' ? 'pushing them back' : b.trend === 'stalled' ? 'held up' : 'thrown back'} (odds ${b.ratio}:1, about ${b.attackTroops}K against ${b.defendTroops}K)${tags.length ? `. ${tags.join('; ')}` : ''}`;
-      if (tags.length && unit >= 1.4) out.push(svg('text', { class: 'battle-tag', x: b.x, y: cy - 14 / unit, 'font-size': 8 / unit, 'stroke-width': 2.2 / unit, 'text-anchor': 'middle' }, tags.join(' · ')));
+      if (tags.length && unit >= ARMY_DOTS * 1.4) out.push(svg('text', { class: 'battle-tag', x: b.x, y: cy - 14 / unit, 'font-size': 8 / unit, 'stroke-width': 2.2 / unit, 'text-anchor': 'middle' }, tags.join(' · ')));
       out.push(svg('g', { class: `battle${b.pincer ? ' pincer' : ''} ${b.trend ?? ''}` },
         svg('circle', { cx: b.x, cy, r: rad, fill: 'rgb(12 14 22 / 0.85)', stroke: '#e5484d', 'stroke-width': 1 / unit }),
         svg('path', { d: `M${b.x} ${cy - rad}A${rad} ${rad} 0 ${share > 0.5 ? 1 : 0} 1 ${end[0]} ${end[1]}`, fill: 'none', stroke: colorOf(b.by), 'stroke-width': 2.2 / unit }),
@@ -1402,6 +1516,23 @@ function arrowPath(points, color, unit, dashed) {
     'marker-end': `url(#${markerFor(color)})`, 'stroke-opacity': 0.9,
   });
 }
+
+// An army on the attack: a sweeping dark arrow from just behind it across the line, the way it is pushing
+function thrustArrow(a, unit) {
+  const [dx, dy] = a.thrust;
+  const len = Math.max((a.zoc ?? 8) * 1.4, 34 / unit);
+  const sx = a.x - dx * len * 0.3;
+  const sy = a.y - dy * len * 0.3;
+  const ex = a.x + dx * len;
+  const ey = a.y + dy * len;
+  const cx = (sx + ex) / 2 - dy * len * 0.16;
+  const cy = (sy + ey) / 2 + dx * len * 0.16;
+  const d = `M${sx.toFixed(2)} ${sy.toFixed(2)}Q${cx.toFixed(2)} ${cy.toFixed(2)} ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+  return svg('g', { class: 'offensive', 'pointer-events': 'none' },
+    svg('path', { d, class: 'offensive-halo', 'stroke-width': 6.5 / unit }),
+    svg('path', { d, class: 'offensive-arrow', 'stroke-width': 3.6 / unit, 'marker-end': `url(#${markerFor(OFFENSIVE)})` }));
+}
+const OFFENSIVE = '#14161d';
 
 // An army's route over the land: a dotted (march) or solid (attack) line through its waypoints, with an arrowhead
 function routeLine(points, color, unit, dashed) {

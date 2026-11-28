@@ -921,10 +921,13 @@ const moveCost = (s, from, to) => distanceKm(from, to) * terrainOf(to).move * (1
 
 // Armies this close (map pixels; about 180 km) can fight
 export const CONTACT = 9;
-// While pushing, the attackers stay this close behind the defenders
+// Friendly armies standing this close to a defender (about 130 km, with a little to spare) fight beside it
 const GAP = 5.5;
-// The ground an army holds around it: 80 km for a small one, up to 180 km for a big one
-export const zocOf = (a) => clamp(4 + Math.sqrt(Math.max(1, a.troops)) * 0.22, 4, CONTACT);
+// The stretch of front an army holds or presses on, measured from where it stands: about 130 km either side for a
+// small one, up to 280 km for a big one
+export const zocOf = (a) => clamp(5 + Math.sqrt(Math.max(1, a.troops)) * 0.35, 6.5, 14);
+// An army this close to enemy ground (about 140 km) is on the line
+const ON_LINE = 7;
 const MAPW = 2000;
 const wrapX = (x) => ((x % MAPW) + MAPW) % MAPW;
 
@@ -952,19 +955,49 @@ export function militaryStep(s, dt) {
     if (a.sea) { sail(s, a, c, dt); continue; }
     land.push(a);
   }
-  // Who attacks whom: an army that means to attack engages the nearest hostile army within reach
-  const engaged = engage(s, land);
+  // The front. Ground changes hands only along the line where the two sides meet: an army on the attack presses on
+  // the enemy ground in front of it, and the line gives way there as the fighting goes its way.
+  const targets = new Map();
+  for (const a of land) {
+    const t = intends(a) ? targetsOf(s, a) : null;
+    a.thrust = t?.dir ? [Math.round(t.dir[0] * 100) / 100, Math.round(t.dir[1] * 100) / 100] : null;
+    if (t) targets.set(a.id, t);
+  }
+  // Who attacks whom: an army pressing on ground an enemy army stands guard over fights it
+  const engaged = engage(s, land, targets);
   for (const a of land) {
     a.battle = engaged.byArmy.get(a.id) ?? null;
     if (!a.battle) a.attacking = null;
   }
-  for (const b of Object.values(s.battles)) fight(s, b, gar, dt);
-  // Everyone not fighting marches (and an army on the attack takes the ground around it)
+  const front = { taken: new Map(), changed: [] };
+  for (const b of Object.values(s.battles)) {
+    const r = fight(s, b, gar, dt);
+    if (!r) continue;
+    // Winning, the attackers push the line back where they press; their army follows it up
+    for (const a of r.attackers) {
+      if (!s.armies[a.id] || !(r.push > 0)) continue;
+      const t = targets.get(a.id) ?? targetsOf(s, a);
+      if (t) pressFront(s, a, t, r.push * dt * (r.broken ? 2 : 1), front);
+    }
+  }
+  // An attack no enemy army stands in the way of rolls on at marching pace, slowed by the garrison and home guard
   for (const a of land) {
-    if (!s.armies[a.id] || a.battle) continue;
+    if (!s.armies[a.id] || a.battle || !targets.has(a.id)) continue;
+    unopposed(s, a, targets.get(a.id), dt, gar, front);
+  }
+  if (front.changed.length) {
+    smoothFront(s, front);
+    overrunGarrisons(s, front.taken, gar);
+    s.frontMoved = true;
+  }
+  // Armies whose ground the line has passed fall back onto their own side of it
+  for (const a of land) if (s.armies[a.id]) keepBehindLine(s, a);
+  // Everyone marches: up to the line, along it, or forward as it moves
+  for (const a of land) {
+    if (!s.armies[a.id]) continue;
+    if (a.battle) { followUp(s, a, dt); continue; }
     march(s, a, s.countries[a.owner], dt, gar);
   }
-  for (const a of land) if (s.armies[a.id] && intends(a)) claimAround(s, a, gar);
   syncProvinces(s);
   navyStep(s, dt);
   shippingStep(s);
@@ -1004,20 +1037,27 @@ export function militaryTick(s) {
 }
 
 // Pairs off attackers with defenders. A battle is one defending army (and the friendly armies standing right
-// beside it) against every army attacking it.
-function engage(s, armies) {
+// beside it) against every army pressing on the stretch of line it holds.
+function engage(s, armies, targets) {
   const byArmy = new Map();
   const battles = {};
   for (const a of armies) {
-    if (!intends(a) || a.sea) continue;
+    const t = targets.get(a.id);
+    if (!t?.cells.length) continue;
     let target = null;
-    let best = Infinity;
+    let best = -Infinity;
+    const ra = zocOf(a);
     for (const b of armies) {
-      if (b === a || b.sea || !hostile(s, a, b)) continue;
-      const d = dist(a.x, a.y, b.x, b.y);
+      if (b === a || b.sea || b.x == null || !hostile(s, a, b)) continue;
+      const rb = zocOf(b);
+      if (dist(a.x, a.y, b.x, b.y) > ra + rb + CELL_SIZE * 2) continue;
+      // How much of the ground this army presses on that one stands guard over
+      let cover = 0;
+      for (const [i, w] of t.cells) if (dist(b.x, b.y, cellX(i), cellY(i)) <= rb) cover += w;
+      if (!(cover > 0)) continue;
       // An attack order goes for its target first; everyone else in the way is fought too
-      const score = d - (a.op.enemy === b.id ? CONTACT : 0);
-      if (d <= CONTACT && score < best) { best = score; target = b; }
+      const score = cover + (a.op.enemy === b.id ? 1000 : 0) - dist(a.x, a.y, b.x, b.y) * 0.01;
+      if (score > best) { best = score; target = b; }
     }
     if (!target) continue;
     const prev = Object.values(s.battles).find((x) => x.def === target.id);
@@ -1067,8 +1107,16 @@ function sail(s, a, c, dt) {
     a.status = `Landed in ${regionName(to)}`;
     return;
   }
-  // Storming the beaches: weaker for a fortnight, then the beachhead is just ground like any other
+  // Storming the beaches: weaker for a fortnight, then the beachhead is just ground like any other. The landing
+  // takes the beach and the shore beside it, unless an enemy army stands right there, and the front runs round it.
   a.landing = s.week + 2;
+  const front = { taken: new Map(), changed: [] };
+  const guarded = (i) => Object.values(s.armies).some((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.5);
+  for (const i of [beach, ...neighbours4(beach)]) {
+    const h = holderAt(s, i);
+    if (isLand(i) && h && atWar(s, c.id, h) && (i === beach || !guarded(i))) takeCell(s, a.owner, i, h, front);
+  }
+  if (front.changed.length) s.frontMoved = true;
   a.op = { kind: 'advance', target: to, at: cellXY(provinceCell(to)), aggr: a.op.aggr };
   a.path = landPath(s, c.id, [a.x, a.y], a.op.at, { offensive: true }) ?? [];
   a.status = `Storming the beaches of ${regionName(to)}`;
@@ -1126,107 +1174,272 @@ function march(s, a, c, dt, gar) {
     return;
   }
   a.stillSince = null;
-  let budget = (marchSpeed(s, a) / 20) * dt;
-  let slowed = false;
-  while (budget > 0 && a.path.length) {
+  moveAlong(s, a, (marchSpeed(s, a) / 20) * dt);
+  if (!s.armies[a.id] || !a.path) return;
+  if (a.op.kind === 'advance') a.status = a.atLine ? `Attacking toward ${regionName(a.op.target)}` : `${a.op.through ? 'Fighting through' : 'Advancing'} toward ${regionName(a.op.target)}`;
+  else if (a.op.kind === 'move') a.status = `On the march to ${regionName(a.op.target)}`;
+  else if (a.op.kind === 'attack') a.status = `Going after ${nameOf(s, s.armies[a.op.enemy]?.owner)}'s ${s.armies[a.op.enemy]?.name ?? 'army'}`;
+}
+
+// Walks an army along its route over ground its side holds, at most `budget` (km of open road / 20). An army on
+// the attack stops where its route meets the enemy's ground: it is on the line, and the line has to give way
+// before it can go further. Ground that has turned neutral, or enemy ground on a march, means finding another way.
+function moveAlong(s, a, budget) {
+  a.atLine = false;
+  let tries = 0;
+  while (budget > 1e-6 && a.path.length) {
     const [nx, ny] = a.path[0];
-    const next = cellAt(nx, ny);
-    const holder = holderAt(s, next);
-    // Ground that has changed hands since the order: neutral ground (or enemy ground on a march) means finding
-    // another way
-    const ok = holder && (friendlyGround(s, a.owner, holder) || (intends(a) && atWar(s, a.owner, holder)));
-    if (!ok) {
-      const again = a.op.at ? landPath(s, a.owner, [a.x, a.y], a.op.at, { offensive: intends(a), avoid: intends(a) ? [] : enemyZones(s, a.owner) }) : null;
-      if (again?.length && again[0] !== a.path[0]) { a.path = again; continue; }
+    // A march stops short of an enemy army; it takes an attack to go through one
+    if (!intends(a)) {
+      const foe = Object.values(s.armies).find((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(nx, ny, b.x, b.y) < CONTACT * 0.8);
+      if (foe) {
+        a.path = [];
+        a.status = `Halted: ${nameOf(s, foe.owner)}'s army is in the way`;
+        return;
+      }
+    }
+    const tx = unwrapNear(nx, a.x);
+    const dx = tx - a.x;
+    const dy = ny - a.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-6) { a.path.shift(); continue; }
+    // A little at a time, so no cell of ground on the way is skipped
+    const stepLen = Math.min(d, CELL_SIZE * 0.45);
+    const px = a.x + dx * stepLen / d;
+    const py = a.y + dy * stepLen / d;
+    const cell = cellAt(px, py);
+    const holder = isLand(cell) ? holderAt(s, cell) : holderAt(s, cellAt(a.x, a.y));
+    if (!(holder && friendlyGround(s, a.owner, holder))) {
+      if (holder && intends(a) && atWar(s, a.owner, holder)) { a.atLine = true; return; }
+      const again = tries++ < 2 && a.op.at ? landPath(s, a.owner, [a.x, a.y], a.op.at, { offensive: intends(a), avoid: intends(a) ? [] : enemyZones(s, a.owner) }) : null;
+      if (again?.length) { a.path = again; continue; }
       a.path = [];
       a.status = holder && !atWar(s, a.owner, holder) && !friendlyGround(s, a.owner, holder) ? `Halted: ${nameOf(s, holder)} blocks the way` : 'Halted: enemy ground ahead. Order it to advance to push on';
       a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
       return;
     }
-    // A march stops short of an enemy army; it takes an attack to go through one
-    if (!intends(a) && Object.values(s.armies).some((b) => !b.sea && hostile(s, a, b) && dist(nx, ny, b.x, b.y) < CONTACT * 0.8)) {
-      a.path = [];
-      a.status = `Halted: ${nameOf(s, Object.values(s.armies).find((b) => !b.sea && hostile(s, a, b) && dist(nx, ny, b.x, b.y) < CONTACT * 0.8).owner)}'s army is in the way`;
+    const cost = stepLen * (isLand(cell) ? terrainAt(cell).move : 1);
+    if (cost > budget) {
+      const k = budget / cost;
+      placeArmy(a, a.x + dx * stepLen * k / d, a.y + dy * stepLen * k / d);
       return;
     }
-    // Enemy ground with no army on it: marched through, slowed by its garrison and home guard
-    if (!slowed && atWar(s, a.owner, holder)) {
-      slowed = true;
-      const res = resistance(s, a, next, gar);
-      budget /= 1 + 1.5 * res;
-      if (res > 0) {
-        const lost = a.troops * res * 0.01 * dt;
-        a.troops -= lost;
-        c.troops = Math.max(0, c.troops - lost);
-      }
-    }
-    const t = terrainAt(next);
-    const step = budget / t.move;
-    const tx = unwrapNear(nx, a.x);
-    const dx = tx - a.x;
-    const dy = ny - a.y;
-    const d = Math.hypot(dx, dy);
-    if (d <= step) {
-      placeArmy(a, tx, ny);
-      a.path.shift();
-      budget -= d * t.move;
-    } else {
-      placeArmy(a, a.x + dx * step / d, a.y + dy * step / d);
-      budget = 0;
-    }
+    placeArmy(a, px, py);
+    budget -= cost;
+    if (stepLen >= d - 1e-6) a.path.shift();
   }
-  if (a.op.kind === 'advance') a.status = `${a.op.through ? 'Fighting through' : 'Advancing'} toward ${regionName(a.op.target)}`;
-  else if (a.op.kind === 'move') a.status = `On the march to ${regionName(a.op.target)}`;
-  else if (a.op.kind === 'attack') a.status = `Going after ${nameOf(s, s.armies[a.op.enemy]?.owner)}'s ${s.armies[a.op.enemy]?.name ?? 'army'}`;
 }
 
-// The cells an army on the attack takes: enemy ground around it that no enemy army holds. Ground that belongs to
-// an ally (or to a co-belligerent we are not at war with) goes back to it.
-function claimAround(s, a, gar) {
+// An army in a battle that is going its way follows the line up as it moves
+function followUp(s, a, dt) {
+  if (!intends(a) || !a.path?.length) return;
+  moveAlong(s, a, (marchSpeed(s, a) / 20) * dt * 0.5);
+}
+
+/* ---------- The front line ---------- */
+//
+// The ground is cut into 50 km cells. Ground changes hands only along the front: an army on the attack presses
+// on the enemy's cells in front of it that touch our side's ground, most of all those straight ahead, so the line
+// bulges forward where it attacks. Each cell fills up with progress as the attack goes its way and falls when it
+// is full; the next cells behind it then come under pressure. Nothing behind the line changes hands except a
+// pocket, once a ring is closed round it.
+
+const ourSide = (s, owner, h) => Boolean(h) && (h === owner || friendlyGround(s, owner, h));
+
+// Which way an army on the attack is pushing: toward the next point of its route a little way ahead (or its
+// objective), as a unit vector
+function thrustOf(s, a) {
+  let to = null;
+  for (const [x, y] of a.path ?? []) {
+    if (dist(a.x, a.y, x, y) > CELL_SIZE * 1.5) { to = [x, y]; break; }
+  }
+  if (!to && a.op.kind === 'attack' && s.armies[a.op.enemy]) to = [s.armies[a.op.enemy].x, s.armies[a.op.enemy].y];
+  if (!to && a.op.at) to = a.op.at;
+  if (!to) return null;
+  const dx = unwrapNear(to[0], a.x) - a.x;
+  const dy = to[1] - a.y;
+  const len = Math.hypot(dx, dy);
+  return len > 0.5 ? [dx / len, dy / len] : null;
+}
+
+// The enemy cells an army on the attack presses on, each with how hard: enemy ground within its stretch of the
+// line that touches ground our side holds, weighted toward what lies straight ahead. null when the army isn't on
+// the line (it is still marching up to it).
+function targetsOf(s, a) {
+  if (a.sea || a.x == null) return null;
   const r = zocOf(a);
-  // Ground no enemy army is anywhere near falls much further out: the army's follow-on units and patrols take it
-  const far = r * 2.5;
-  const zones = [];
-  for (const b of Object.values(s.armies)) if (!b.sea && b.x != null && hostile(s, a, b)) zones.push([b.x, b.y, zocOf(b)]);
-  const cr = Math.ceil(far / CELL_SIZE);
-  const gx0 = Math.floor(a.x / CELL_SIZE);
+  const dir = thrustOf(s, a);
+  const cr = Math.ceil(r / CELL_SIZE);
+  const gx0 = Math.floor(wrapX(a.x) / CELL_SIZE);
   const gy0 = Math.floor(a.y / CELL_SIZE);
-  const taken = new Map();
+  const cells = [];
+  let nearest = Infinity;
   for (let dy = -cr; dy <= cr; dy++) {
+    const gy = gy0 + dy;
+    if (gy < 0 || gy >= GRID_H) continue;
     for (let dx = -cr; dx <= cr; dx++) {
-      const gy = gy0 + dy;
-      if (gy < 0 || gy >= GRID_H) continue;
       const i = gy * GRID_W + ((gx0 + dx + GRID_W) % GRID_W);
       if (!isLand(i)) continue;
       const x = cellX(i);
       const y = cellY(i);
       const d = dist(a.x, a.y, x, y);
-      if (d > far) continue;
+      if (d > r) continue;
       const h = holderAt(s, i);
       if (!h || !atWar(s, a.owner, h)) continue;
-      // Held by an enemy army's zone: only a battle wins it. Beyond our own zone, only ground no enemy army is
-      // close enough to contest.
-      if (zones.some(([zx, zy, zr]) => dist(zx, zy, x, y) < (d > r ? zr + CONTACT * 1.5 : zr))) continue;
-      // Ground that belongs to an ally (or a co-belligerent) at war with its holder goes back to it
-      const owner = s.regions[regionAt(i)].owner;
-      const back = owner !== a.owner && alive(s, owner) && onSameSide(s, a.owner, owner) && !atWar(s, a.owner, owner) && atWar(s, owner, h);
-      const to = back ? owner : a.owner;
-      if (!setHolder(s, i, to)) continue;
-      const id = regionAt(i);
-      taken.set(id, (taken.get(id) ?? 0) + 1);
-      cityFalls(s, i, to, h);
+      if (!neighbours4(i).some((j) => isLand(j) && ourSide(s, a.owner, holderAt(s, j)))) continue;
+      let ahead = 1;
+      if (dir) {
+        const ux = unwrapNear(x, a.x) - a.x;
+        const uy = y - a.y;
+        const len = Math.hypot(ux, uy) || 1;
+        ahead = 0.25 + 0.75 * Math.max(0, (ux * dir[0] + uy * dir[1]) / len);
+      }
+      const w = (1 - 0.55 * d / r) * ahead;
+      if (w <= 0.05) continue;
+      cells.push([i, w, h]);
+      nearest = Math.min(nearest, d);
     }
   }
-  if (!taken.size) return;
-  s.frontMoved = true;
-  // The garrison of ground overrun is killed, captured or scattered
-  for (const [id, n] of taken) {
+  if (!cells.length || nearest > ON_LINE) return null;
+  return { cells, dir, max: Math.max(...cells.map((c) => c[1])) };
+}
+
+// The line gives way where an army presses: each cell in front of it gains progress (most straight ahead, less in
+// rough ground or a big city), and falls once it is full. `by` is how far the spearhead goes, in map pixels.
+// A fast advance goes a cell at a time, so the line rolls on rather than jumping.
+function pressFront(s, a, t, by, front) {
+  if (!(by > 0)) return;
+  s.frontProg ??= {};
+  const rounds = Math.min(5, Math.max(1, Math.ceil(by / (CELL_SIZE * 0.9))));
+  let tg = t;
+  for (let k = 0; k < rounds && tg?.cells.length; k++) {
+    const share = by / rounds / CELL_SIZE;
+    for (const [i, w, h] of tg.cells) {
+      if (holderAt(s, i) !== h) continue;
+      let gain = share * (w / tg.max) / terrainAt(i).move;
+      if (bigCity(i)) gain *= 0.55;
+      const was = s.frontProg[i];
+      const p = (was && was[1] >= s.week - 1 ? was[0] : 0) + gain;
+      if (p >= 1) {
+        delete s.frontProg[i];
+        takeCell(s, a.owner, i, h, front);
+      } else s.frontProg[i] = [Math.round(p * 1000) / 1000, s.week];
+    }
+    if (k + 1 < rounds) tg = targetsOf(s, a);
+  }
+}
+const bigCity = (i) => (CITIES_AT.get(i) ?? []).some((c) => c.capital || c.pop >= 1500);
+
+// An attack nobody stands in the way of: the line rolls forward at marching pace, slowed by the garrison and home
+// guard of the ground ahead (which cost the attacker men)
+function unopposed(s, a, t, dt, gar, front) {
+  const c = s.countries[a.owner];
+  const ahead = t.cells.reduce((m, x) => (x[1] > m[1] ? x : m), t.cells[0]);
+  const res = resistance(s, a, ahead[0], gar);
+  if (res > 0 && c) {
+    const lost = a.troops * res * 0.01 * dt;
+    a.troops -= lost;
+    c.troops = Math.max(0, c.troops - lost);
+  }
+  pressFront(s, a, t, (marchSpeed(s, a) / 20) * dt / (1 + 1.5 * res), front);
+}
+
+// A cell changes hands. Ground that belongs to an ally (or a co-belligerent) at war with its holder goes back to it.
+function takeCell(s, by, i, from, front) {
+  const owner = s.regions[regionAt(i)]?.owner;
+  const back = owner && owner !== by && alive(s, owner) && onSameSide(s, by, owner) && !atWar(s, by, owner) && atWar(s, owner, from);
+  const to = back ? owner : by;
+  if (!setHolder(s, i, to)) return false;
+  const id = regionAt(i);
+  front.taken.set(`${id}|${from}`, (front.taken.get(`${id}|${from}`) ?? 0) + 1);
+  front.changed.push(i);
+  cityFalls(s, i, to, from);
+  return true;
+}
+
+// The line stays a line: a cell left jutting out into the other side's ground (three of its four sides theirs),
+// with no army of its own side right there to hold it, goes to them. Only round where the line has just moved,
+// so borders nobody is fighting over stay where they are.
+function smoothFront(s, front) {
+  const guards = Object.values(s.armies).filter((b) => !b.sea && b.x != null);
+  for (let round = 0; round < 2; round++) {
+    const look = new Set();
+    for (const i of front.changed) for (const j of [i, ...neighbours4(i)]) for (const k of [j, ...neighbours4(j)]) if (isLand(k)) look.add(k);
+    let flipped = 0;
+    for (const k of look) {
+      const h = holderAt(s, k);
+      if (!h) continue;
+      const nb = neighbours4(k).filter(isLand);
+      if (nb.length < 3) continue;
+      const count = new Map();
+      for (const j of nb) { const hj = holderAt(s, j); if (hj && hj !== h && atWar(s, hj, h)) count.set(hj, (count.get(hj) ?? 0) + 1); }
+      const top = [...count.entries()].sort((x, y) => y[1] - x[1])[0];
+      if (!top || top[1] < 3) continue;
+      const x = cellX(k);
+      const y = cellY(k);
+      if (guards.some((b) => onSameSide(s, b.owner, h) && !atWar(s, b.owner, h) && dist(b.x, b.y, x, y) < CELL_SIZE * 1.6)) continue;
+      if (takeCell(s, top[0], k, h, front)) flipped++;
+    }
+    if (!flipped) break;
+  }
+}
+
+// The garrison of ground overrun is killed, captured or scattered
+function overrunGarrisons(s, taken, gar) {
+  for (const [key, n] of taken) {
+    const [id, from] = key.split('|');
     const g = gar.get(id);
-    if (!g || g.troops <= 0) continue;
+    if (!g || g.troops <= 0 || g.holder !== from) continue;
     const share = n / Math.max(1, CELLS_OF[id].length);
     const holder = nation(s, g.holder);
-    if (holder && atWar(s, a.owner, g.holder)) holder.troops = Math.max(0, holder.troops - g.troops * share * 0.6);
+    if (holder) holder.troops = Math.max(0, holder.troops - g.troops * share * 0.6);
   }
+}
+
+// An army standing on ground the enemy now holds (the line has passed it) falls back to the nearest ground its
+// side still holds, away from the attackers. With none close by it is cut off: it holds the ground it stands on,
+// and is a pocket.
+function keepBehindLine(s, a) {
+  if (a.sea || a.x == null) return;
+  const here = nearestLand(a.x, a.y);
+  if (here < 0) return;
+  const h = holderAt(s, here);
+  if (!h || !atWar(s, a.owner, h)) return;
+  const foes = Object.values(s.armies).filter((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(a.x, a.y, b.x, b.y) < CONTACT * 2);
+  const fx = foes.length ? foes.reduce((t, b) => t + unwrapNear(b.x, a.x), 0) / foes.length : a.x;
+  const fy = foes.length ? foes.reduce((t, b) => t + b.y, 0) / foes.length : a.y;
+  const seen = new Set([here]);
+  let ring = [here];
+  for (let r = 0; r < 5 && ring.length; r++) {
+    const next = [];
+    let best = null;
+    for (const i of ring) for (const j of neighbours4(i)) {
+      if (seen.has(j) || !isLand(j)) continue;
+      seen.add(j);
+      next.push(j);
+      if (!ourSide(s, a.owner, holderAt(s, j))) continue;
+      const x = cellX(j);
+      const y = cellY(j);
+      const score = dist(a.x, a.y, x, y) - 0.6 * (foes.length ? dist(fx, fy, x, y) : 0);
+      if (!best || score < best[1]) best = [j, score];
+    }
+    if (best) {
+      placeArmy(a, ...cellXY(best[0]));
+      if (a.op.kind === 'hold') a.op.at = [a.x, a.y];
+      if (intends(a) && a.op.at) a.path = landPath(s, a.owner, [a.x, a.y], a.op.at, { offensive: true }) ?? [];
+      else if (a.path?.length) a.path = a.op.at ? landPath(s, a.owner, [a.x, a.y], a.op.at, { avoid: enemyZones(s, a.owner) }) ?? [] : [];
+      if (!a.battle && !intends(a)) a.status = `Fell back near ${regionName(a.region)}`;
+      return;
+    }
+    ring = next;
+  }
+  // Cut off: it holds what it stands on
+  const front = { taken: new Map(), changed: [] };
+  for (const i of [here, ...neighbours4(here)]) {
+    const hi = holderAt(s, i);
+    if (isLand(i) && hi && atWar(s, a.owner, hi) && (i === here || !Object.values(s.armies).some((b) => !b.sea && b.x != null && b.owner === hi && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.2))) takeCell(s, a.owner, i, hi, front);
+  }
+  if (front.changed.length) s.frontMoved = true;
 }
 
 // A city falls with the cell it stands in
@@ -1379,17 +1592,8 @@ function fight(s, b, gar, dt) {
   const push = ratio >= 1 ? Math.min(32, 5 + 9 * (ratio - 1)) * tempo * (street ? 0.5 / (1 + (fh.urban ?? 0)) : 1) / terrain.move
     : ratio >= 0.8 ? 1.5 * (ratio - 0.8) / 0.2
       : -(3 + 10 * (0.8 - ratio)) * (1 + (fh.counter ?? 0));
-  let cut = false;
-  if (push > 0) cut = !retreat(s, d, attackers, push * dt * (d.org <= 0 ? 2 : 1));
-  else if (push < 0) for (const a of attackers) fallBack(s, a, d, -push * dt);
-  // An army going after this one keeps in touch with it as it retreats; one advancing on an objective pushes on
-  // toward it, and fights whatever is still in its way
-  if (push >= 0) {
-    for (const a of attackers) {
-      if (a.op.kind === 'attack' && a.op.enemy === d.id) closeIn(s, a, d, push * dt * 1.3);
-      else if (push > 0) pushOn(s, a, push * dt * 1.2);
-    }
-  }
+  // The line gives way where the attackers press (militaryStep); a defender surrounded has nowhere to fall back to
+  const cut = Boolean(d.pocket && !d.pocketSea);
 
   // Losses
   let attackLoss = 0;
@@ -1460,76 +1664,8 @@ function fight(s, b, gar, dt) {
     surrender(s, d, false);
   }
   for (const a of Object.values(s.armies)) if (a.troops < 1) destroyArmy(s, a, 'was destroyed in battle');
-}
-
-// An attacker advancing on an objective moves on along its route as it wins
-function pushOn(s, a, by) {
-  let budget = by;
-  while (budget > 0 && a.path.length) {
-    const [nx, ny] = a.path[0];
-    const cell = cellAt(nx, ny);
-    const h = holderAt(s, cell);
-    if (!h || !(friendlyGround(s, a.owner, h) || atWar(s, a.owner, h))) return;
-    const tx = unwrapNear(nx, a.x);
-    const d = Math.hypot(tx - a.x, ny - a.y);
-    if (d <= budget) { placeArmy(a, tx, ny); a.path.shift(); budget -= d; } else { placeArmy(a, a.x + (tx - a.x) * budget / d, a.y + (ny - a.y) * budget / d); budget = 0; }
-  }
-}
-
-// The defender gives ground, away from the attackers, onto ground its own side holds. Returns false when it has
-// nowhere to go (the ground behind it is the enemy's).
-function retreat(s, d, attackers, by) {
-  const cx = attackers.reduce((t, a) => t + unwrapNear(a.x, d.x), 0) / attackers.length;
-  const cy = attackers.reduce((t, a) => t + a.y, 0) / attackers.length;
-  let dx = d.x - cx;
-  let dy = d.y - cy;
-  const len = Math.hypot(dx, dy) || 1;
-  dx /= len;
-  dy /= len;
-  for (const turn of [0, 0.5, -0.5, 1, -1, 1.4, -1.4]) {
-    const c = Math.cos(turn);
-    const sn = Math.sin(turn);
-    const rx = dx * c - dy * sn;
-    const ry = dx * sn + dy * c;
-    const nx = d.x + rx * by;
-    const ny = d.y + ry * by;
-    const cell = cellAt(nx, ny);
-    if (!isLand(cell)) continue;
-    const h = holderAt(s, cell);
-    if (!h || !(friendlyGround(s, d.owner, h))) continue;
-    placeArmy(d, nx, ny);
-    if (d.op.kind === 'hold') d.op.at = [d.x, d.y];
-    return true;
-  }
-  return false;
-}
-
-// An attack that is beaten back loses ground
-function fallBack(s, a, d, by) {
-  let dx = a.x - unwrapNear(d.x, a.x);
-  let dy = a.y - d.y;
-  const len = Math.hypot(dx, dy) || 1;
-  dx /= len;
-  dy /= len;
-  const nx = a.x + dx * by;
-  const ny = a.y + dy * by;
-  const cell = cellAt(nx, ny);
-  if (isLand(cell) && friendlyGround(s, a.owner, holderAt(s, cell))) placeArmy(a, nx, ny);
-  else if (isLand(cell) && atWar(s, a.owner, holderAt(s, cell))) placeArmy(a, nx, ny);
-}
-
-// Attackers follow a retreating defender to keep up the pressure
-function closeIn(s, a, d, by) {
-  const tx = unwrapNear(d.x, a.x);
-  const gap = Math.hypot(tx - a.x, d.y - a.y);
-  if (gap <= GAP) return;
-  const step = Math.min(gap - GAP, Math.max(by, (gap - GAP) * 0.5));
-  const nx = a.x + (tx - a.x) * step / gap;
-  const ny = a.y + (d.y - a.y) * step / gap;
-  const cell = cellAt(nx, ny);
-  if (!isLand(cell)) return;
-  const h = holderAt(s, cell);
-  if (h && (friendlyGround(s, a.owner, h) || atWar(s, a.owner, h))) placeArmy(a, nx, ny);
+  // How far the line gives way, in map pixels (the ground of each cell it crosses slows it again there)
+  return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move, broken: d.org <= 0 };
 }
 
 const unwrapNear = (x, ref) => (x - ref > MAPW / 2 ? x - MAPW : ref - x > MAPW / 2 ? x + MAPW : x);

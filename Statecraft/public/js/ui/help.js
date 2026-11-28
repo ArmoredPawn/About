@@ -90,8 +90,9 @@ const PAGES = {
   ],
 
   war: () => [
-    h('p', 'Armies fight on the map itself, not province by province. Each army stands at a point. Provinces are what the economy counts (output, resources, cities, garrisons, forts); the ground between them changes hands 50 km at a time as armies advance, so a front can run through the middle of a province, and each side gets the output of what it holds.'),
-    fig('Only armies hold ground. An army holds the land around it (its zone, about 80 to 180 km); an advancing army takes every enemy cell around it that no enemy army holds. Where they meet and one means to attack, they fight, and the front moves.', zocDiagram()),
+    h('p', 'Wars are fought along one front line, where the two sides\' ground meets. Provinces are what the economy counts (output, resources, cities, garrisons, forts); the ground changes hands 50 km at a time, and only on the line itself, so a front can run through the middle of a province and each side gets the output of what it holds. Nothing behind the line changes hands, except a pocket once a ring is closed round it.'),
+    fig('Each army stands on the line and holds a stretch of it (about 260 to 560 km, more for a bigger army). An army on the attack presses on the enemy ground in front of it, hardest straight ahead, and the line bulges forward there. Where an enemy army holds that stretch they fight, and the line moves as the battle goes.', zocDiagram()),
+    h('p', 'Zoomed out, the map shows a war the way history maps do: each side\'s ground in its colour, the front line between them, the troops each side has on every stretch of it written along the line, and a dark arrow for every army on the attack. Zoom in to see each army and battle.'),
     h('h3', 'Giving orders'),
     h('ol.steps',
       h('li', h('b', 'Justify the war'), ' (a country\'s dossier). The case takes about 45 seconds and is prepared in secret.'),
@@ -99,17 +100,17 @@ const PAGES = {
       h('li', h('b', 'Click it, then click anywhere.'), ' The route is drawn as you move the pointer. Declaring war and attacking can be one step.')),
     h('div.help-cards',
       h('div', h('b', '► Move'), h('span', 'Click our side\'s ground: the army marches there over friendly land and holds it. It won\'t start a fight, and stops short of an enemy army.')),
-      h('div', h('b', '▲ Advance'), h('span', 'Click enemy ground: it pushes there, taking the land it crosses and attacking any army in its way.')),
+      h('div', h('b', '▲ Advance'), h('span', 'Click enemy ground: it marches up to the line and pushes it toward that point, attacking any army holding the way.')),
       h('div', h('b', '⚔ Attack an army'), h('span', 'Click an enemy army: it goes after that army and fights it (a pursuit ends about 1,400 km on).')),
       h('div', h('b', '■ Hold'), h('span', 'The "Hold here" button: it stops and holds the ground around it. It defends if attacked, but never attacks.'))),
     h('h3', 'War is not the same as fighting'),
-    h('p', 'Being at war doesn\'t start a battle. A battle starts only when an army that means to attack (advancing, or attacking an army) comes within about 180 km of an enemy army. Two countries can be at war for months with their armies facing each other across the border, as in the Phoney War of 1939, until one of them attacks. Computer-run countries hold their line the same way and attack when the odds are good, to take back their land, or in an offensive they have planned.'),
+    h('p', 'Being at war doesn\'t start a battle. A battle starts only when an army that means to attack (advancing, or attacking an army) presses on a stretch of the line an enemy army holds. Two countries can be at war for months with their armies facing each other across the border, as in the Phoney War of 1939, until one of them attacks. Computer-run countries hold their line the same way and attack when the odds are good, to take back their land, or in an offensive they have planned.'),
     h('h3', 'Land with no army on it'),
-    h('p', 'Only armies hold ground. Where an enemy has no army, an advancing army marches straight through and takes the land as it goes, slowed (and bled a little) by the province\'s garrison and home guard, but not stopped: Barbarossa took hundreds of kilometres a week this way. Keep armies on every stretch of the front you care about; a gap between them is a way through.'),
+    h('p', 'Where no enemy army holds the line, an attack rolls it back at marching pace, slowed (and bled a little) by the province\'s garrison and home guard, but not stopped: Barbarossa took hundreds of kilometres a week this way. An army whose ground the line passes falls back behind it; one with nowhere to go is cut off. Keep armies on every stretch of the front you care about; a gap between them is a way through.'),
     h('h3', 'The odds of a battle'),
     fig('Attack against defence. Numbers count most; ground, forts, air power, supply, organisation, doctrine and generals shift the odds.', oddsDiagram()),
     h('ul',
-      h('li', 'At better than even odds the attacker pushes the defender back: about 120 km a week at even odds, several times that at 3:1, faster still for armour that breaks through. The attackers follow and take the ground in between.'),
+      h('li', 'At better than even odds the line gives way where the attacker presses: about 120 km a week at even odds, several times that at 3:1, faster still for armour that breaks through. The defenders fall back with it and the attackers follow it up.'),
       h('li', 'Held at 0.8 to 1, it stalls. Below 0.8 the attackers are pushed back; under half the defenders\' strength for a week, the attack is called off. A defender with nowhere to fall back to (the ground behind it is the enemy\'s) takes far heavier losses.'),
       h('li', 'Defending on its own ground an army has the province\'s forts, part of its garrison and its home guard beside it, and an army that has held its position for a while is dug in. Friendly armies standing right next to it join the defence.'),
       h('li', 'Mountains, forests, marshes and forts help a defender, but can\'t make up for being outnumbered three to one. Ground thought impassable, like the Ardennes, is lightly held: strike through it before it is fortified.')),
@@ -216,7 +217,7 @@ const PAGES = {
       h('li', 'The Auto / Strategic / Cities switch above the map sets when the close-up shows.'),
       h('li', 'Click a province for its card; click an army or a fleet, then click where it should go (Esc cancels); right-click sends the selected army.'),
       h('li', 'The buttons above the map switch map modes (political, alliances, resources, economy, loyalty, climate) and layers (armies, fleets, pipelines and trade).'),
-      h('li', 'On the map: a yellow front line inside contested provinces; ⚔ battles (with Pincer or Street fighting tags); a red ring round encircled pockets; dashed coloured lanes for trade, with each cargo on the route it follows (a gold dotted ring marks a private one); the planned routes of our deals, with their checkpoints.')),
+      h('li', 'On the map: the front line, with the troops each side has on it written along it; dark arrows for attacks; ⚔ battles close up (with Pincer or Street fighting tags); a red ring round encircled pockets; dashed coloured lanes for trade, with each cargo on the route it follows (a gold dotted ring marks a private one); the planned routes of our deals, with their checkpoints.')),
   ],
 };
 
@@ -293,9 +294,9 @@ function zocDiagram() {
     text(310, 40, 'battle', 'd-faint', { 'text-anchor': 'middle' }),
     army(160, 175, 'blue', '▲ 150K'),
     arrow('M190 175 Q300 190 420 165', 'd-arrow good'),
-    text(430, 150, 'no army here: marched through', 'd-sub'),
+    text(430, 150, 'no army here: the line rolls back', 'd-sub'),
     text(20, 210, 'our ground', 'd-faint'), text(520, 210, 'enemy ground', 'd-faint'),
-    text(240, 140, 'zone it holds', 'd-faint', { 'text-anchor': 'middle' }));
+    text(240, 140, 'its stretch of the line', 'd-faint', { 'text-anchor': 'middle' }));
 }
 
 function pincerDiagram() {

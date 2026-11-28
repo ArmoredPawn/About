@@ -126,3 +126,62 @@ test('a battle against an army standing on a water cell by the shore is fought, 
   assert.ok(Object.values(s.battles).some((b) => b.def === p.id && b.region === 'pak-kr'), 'the battle is fought in the province on the shore');
   assert.ok(p.troops < before, 'the defender takes losses');
 });
+
+// The ground a country holds beyond its own borders, as connected stretches: how many touch ground it held before
+// (bulges in the line) and how many float free (islands)
+function bulges(s, owner) {
+  const cells = new Set();
+  for (const [k, h] of Object.entries(s.occ ?? {})) if (h === owner) cells.add(Number(k));
+  const seen = new Set();
+  let joined = 0;
+  let islands = 0;
+  for (const c of cells) {
+    if (seen.has(c)) continue;
+    let home = false;
+    const q = [c];
+    seen.add(c);
+    while (q.length) {
+      const x = q.pop();
+      for (const j of neighbours4(x)) {
+        if (!isLand(j)) continue;
+        if (cells.has(j)) { if (!seen.has(j)) { seen.add(j); q.push(j); } } else if (holderAt(s, j) === owner) home = true;
+      }
+    }
+    if (home) joined++; else islands++;
+  }
+  return { joined, islands, cells: cells.size };
+}
+
+test('ground changes hands only along the front: an attack pushes the line forward as one bulge, with no islands behind it', () => {
+  const g = game(21, 'fra');
+  const s = g.s;
+  startWar(s, 'deu', 'pol');
+  const d = army(s, 'deu', 'deu-be', 200);
+  assert.equal(g.command('deu', { type: 'armyOrder', id: d.id, kind: 'go', target: 'pol-wa' }), null);
+  for (let w = 0; w < 4; w++) {
+    for (let i = 0; i < 8; i++) {
+      g.step(0.125);
+      // The army never walks into enemy ground: it stands on its own side of the line
+      assert.ok(!['pol'].includes(holderAt(s, cellAt(d.x, d.y))) || !s.armies[d.id], 'the attacking army stays on its side of the line');
+    }
+    g.tick();
+  }
+  const b = bulges(s, 'deu');
+  assert.ok(b.cells > 10, `the line moved forward (${b.cells} cells taken)`);
+  assert.equal(b.islands, 0, 'nothing taken floats free of the line');
+});
+
+test('a defender whose ground is overrun falls back behind the new line', () => {
+  const g = game(22, 'fra');
+  const s = g.s;
+  startWar(s, 'deu', 'pol');
+  const d = army(s, 'deu', 'deu-be', 150);
+  const p = army(s, 'pol', 'pol-wp', 20);
+  p.op = { kind: 'hold', target: p.region, at: [p.x, p.y], aggr: 'balanced' };
+  assert.equal(g.command('deu', { type: 'armyOrder', id: d.id, kind: 'attack', enemy: p.id }), null);
+  for (let i = 0; i < 40 && s.armies[p.id]; i++) {
+    g.step(0.125);
+    if ((s.stepped ?? 0) >= 0.999) g.tick();
+    if (s.armies[p.id]) assert.notEqual(holderAt(s, cellAt(p.x, p.y)), 'deu', 'the Polish army is never left standing on German-held ground');
+  }
+});

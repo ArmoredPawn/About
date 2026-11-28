@@ -51,13 +51,17 @@ every few seconds, armies glide across the map and front lines creep through con
   term.
 - **Proxy wars:** arm and fund another country's war, or rebels in someone else's, openly or covertly.
 - **War, on a front line:** provinces are what the economy counts (output, resources, cities, garrisons, forts);
-  the ground between them is a grid of 50 km cells that change hands as armies advance, so a front runs through
-  the middle of a province and each side gets the output of what it holds. Armies stand at exact points. Click one,
-  then click anywhere: our ground to march there and hold it, enemy ground to advance and take it, an enemy army to
-  attack it. Only armies hold ground: land with no army on it is marched through (slowed by its garrison and home
-  guard), and a battle happens only when an army that means to attack meets an enemy army, so two countries can be at
-  war for months without a shot (a phoney war). The loser of a battle is pushed back and the winner takes the ground
-  between; overwhelming odds shatter an army. Declare war in one click (leaving any alliance you share) once its case
+  the ground is a grid of 50 km cells, and it changes hands only along the front line where the two sides meet, so
+  a front runs through the middle of a province, each side gets the output of what it holds, and nothing behind
+  the line changes hands except a closed pocket. Each army stands on the line and holds a stretch of it. Click one,
+  then click anywhere: our ground to march there and hold it, enemy ground to push the line toward it, an enemy army
+  to attack it. An army on the attack presses on the enemy ground in front of it, hardest straight ahead, so the
+  line bulges forward there; where no enemy army holds that stretch it rolls back at marching pace (slowed by the
+  garrison and home guard). A battle happens only when an army that means to attack presses on ground an enemy army
+  holds, so two countries can be at war for months without a shot (a phoney war). Winning, the attacker pushes the
+  line back and the defenders fall back behind it; overwhelming odds shatter an army. Zoomed out, the map shows a
+  war like a history map: solid colours, one smooth front, each side's troops on every stretch written along it,
+  and dark arrows for the attacks. Declare war in one click (leaving any alliance you share) once its case
   is made; armies cross other countries only with their permission. Air missions, missile strikes, blockades,
   landings, nuclear weapons, peace treaties and armistices.
 - **Encirclement:** every province draws supply over friendly ground from the capital and heartland. Cut the last path
