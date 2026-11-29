@@ -277,6 +277,31 @@ export function provinceShares(s, id, cityShares = null) {
   return { ground, output };
 }
 
+/* ---------- Railways ---------- */
+
+// How much faster an army goes over a province with a railway network (level 1) or high-speed rail (level 2). The
+// track is laid by a national programme (rail.js).
+export const RAIL_BOOST = [1, 2.5, 4];
+
+// The speed-up an army of this country gets in this cell: only on its own side's railways (its own, an ally's, or
+// a country that lets it through), never on those of a country it has invaded, and not where enemy bombers are
+// hitting the lines
+export function railBoost(s, owner, cell) {
+  const reg = s.regions[regionAt(cell)];
+  const level = reg?.rail ?? 0;
+  if (!level || !owner) return 1;
+  if (!friendlyGround(s, owner, reg.owner) || !friendlyGround(s, owner, reg.ctrl)) return 1;
+  if (reg.interdict && reg.interdict.until > s.week && atWar(s, reg.interdict.by, owner)) return 1;
+  return RAIL_BOOST[level] ?? 1;
+}
+
+// The fastest railway this country's armies could ride anywhere (1: none)
+function bestRail(s, owner) {
+  let best = 0;
+  for (const r of Object.values(s.regions)) if ((r.rail ?? 0) > best && friendlyGround(s, owner, r.owner)) best = r.rail;
+  return RAIL_BOOST[best] ?? 1;
+}
+
 /* ---------- Paths ---------- */
 
 // The way for an army from one point to another over the land: waypoints, or null. It may cross the ground of
@@ -296,7 +321,10 @@ export function landPath(s, owner, from, to, { offensive = false, avoid = [], sp
   if (!passable(goal) && !(offensive && atWar(s, owner, holderAt(s, goal)))) return null;
   const tx = goal % GW;
   const ty = Math.floor(goal / GW);
-  const hfun = (i) => { let dx = Math.abs((i % GW) - tx); if (dx > GW / 2) dx = GW - dx; return Math.hypot(dx, Math.floor(i / GW) - ty) * 0.85; };
+  // Where railways make some ground far quicker to cross, the guess at the distance left is cut so the search
+  // still finds the way round by rail (only by the square root, so long searches don't balloon)
+  const guess = 0.85 / Math.sqrt(bestRail(s, owner));
+  const hfun = (i) => { let dx = Math.abs((i % GW) - tx); if (dx > GW / 2) dx = GW - dx; return Math.hypot(dx, Math.floor(i / GW) - ty) * guess; };
   const g = new Map([[start, 0]]);
   const came = new Map();
   const heap = new Heap();
@@ -320,7 +348,7 @@ export function landPath(s, owner, from, to, { offensive = false, avoid = [], sp
       if (dx && dy && (!isLand(gy * GW + ((gx + dx + GW) % GW)) || !isLand(ny * GW + gx))) continue;
       const t = terrainAt(j);
       const infra = s.regions[regionAt(j)]?.infra ?? 0;
-      let cost = len * t.move * (1 - 0.04 * infra) * (speedOf ? speedOf(j) : 1);
+      let cost = len * t.move * (1 - 0.04 * infra) * (speedOf ? speedOf(j) : 1) / railBoost(s, owner, j);
       if (!friendlyGround(s, owner, holderAt(s, j))) cost *= 1.15;
       if (avoid.length) {
         const x = cellX(j);

@@ -18,6 +18,7 @@ import { fx as doctrineFx, matchup, noteFighting } from './doctrine.js';
 import {
   cellAt, cellX, cellY, cellXY, regionAt, holderAt, setHolder, rebase, landPath, nearestLand, provinceCell, supplyMap, cutOff, CELLS_OF,
   CITIES_AT, dist, terrainAt, provinceShares, neighbours4, isLand, cellRuns, normaliseOcc, CELL as CELL_SIZE, GW as GRID_W, GH as GRID_H,
+  railBoost,
 } from './land.js';
 import { gpsCoverage, commsReady, satSees } from './space.js';
 import { PROVINCES } from './data/regions.js';
@@ -40,7 +41,7 @@ export const MAX_ARMIES = 14;
 export const TRAITS = {
   aggressive: { name: 'Aggressive', note: '+15% attack, heavier losses' },
   defensive: { name: 'Defensive', note: '+20% in defence' },
-  logistician: { name: 'Logistician', note: 'Better supply, regroups faster' },
+  logistician: { name: 'Logistician', note: 'Better supply, and the wounded back in the ranks sooner' },
   maneuver: { name: 'Maneuver', note: 'Moves faster, finds better routes' },
   cautious: { name: 'Cautious', note: 'Fewer losses, slower to attack' },
 };
@@ -101,11 +102,16 @@ export function garrisons(s) {
   return out;
 }
 
-// Fighting strength. Numbers count most: an exhausted army still fights at 75% and one short of supply at 70%,
-// so three million tired, hungry men are worth far more than a million fresh ones.
-function power(troops, tanks, qual, org, supply, terrain) {
-  return (troops + tanks * 0.05 * terrain.armor) * qual * (0.75 + 0.25 * org / 100) * (0.7 + 0.3 * supply);
+// Fighting strength is numbers: men and tanks, and how good they are. Nothing weakens an army that still has its
+// men: whatever wears it down (battle, hunger, short supply, no fuel, encirclement, bombing) costs it men and tanks,
+// and a weakened army is simply a smaller one.
+function power(troops, tanks, qual, terrain) {
+  return (troops + tanks * 0.05 * terrain.armor) * qual;
 }
+
+// About this share of battle casualties are wounded who can come back to the ranks (see militaryTick)
+const WOUNDED = 0.3;
+const wound = (a, lost) => { a.wounded = (a.wounded ?? 0) + lost * WOUNDED; };
 
 // What ground and fortifications add to a defence. They help, but they can't make up for being outnumbered
 // three to one: mountains count about 1.55 times, a fully fortified line half as much again.
@@ -127,12 +133,8 @@ function genBonus(gen, role) {
 const dfx = (s, id) => doctrineFx(s, id);
 // Rough ground: hills, forests, mountains, marshes, jungle, cities
 const rough = (terrain) => terrain.defend > 1.1;
-// A surrounded garrison fights on what it has left
+// What a surrounded army gets in (before an airlift): it loses men and tanks for want of the rest
 const POCKET_SUPPLY = 0.2;
-const garrisonState = (s, regionId) => {
-  const p = pocketAt(s, provinceCell(regionId));
-  return p && !p.sea ? { org: 45, supply: POCKET_SUPPLY } : { org: 80, supply: 1 };
-};
 // What a defender's doctrine adds to holding a province: fortifications count for more behind a fortified line
 export const defendMul = (s, holder, terrain, fort) => holdFactor(terrain, fort * (1 + (dfx(s, holder).fort ?? 0))) * (1 + (dfx(s, holder).defend ?? 0));
 
@@ -141,24 +143,24 @@ export function defenceEstimate(s, regionId, gar = garrisons(s)) {
   const reg = s.regions[regionId];
   const terrain = terrainOf(regionId);
   const g = gar.get(regionId) ?? { troops: 0, tanks: 0 };
-  const gs = garrisonState(s, regionId);
-  let p = power(g.troops, g.tanks, quality(s, reg.ctrl), gs.org, gs.supply, terrain) + militiaPower(s, reg, terrain);
+  let p = power(g.troops, g.tanks, quality(s, reg.ctrl), terrain) + militiaPower(s, reg, terrain);
   for (const a of Object.values(s.armies)) {
     if (a.region === regionId && !a.sea && onSameSide(s, a.owner, reg.ctrl)) {
-      p += power(a.troops, runningTanks(s, a) * (1 + (dfx(s, a.owner).armorDefend ?? 0)), quality(s, a.owner), a.org, a.supply, terrain) * genBonus(a.gen, 'defend');
+      p += power(a.troops, runningTanks(s, a) * (1 + (dfx(s, a.owner).armorDefend ?? 0)), quality(s, a.owner), terrain) * genBonus(a.gen, 'defend');
     }
   }
   return p * defendMul(s, reg.ctrl, terrain, reg.fort);
 }
 
-// Tanks without fuel are only pillboxes, and a surrounded army's fuel runs out first
-const runningTanks = (s, a) => a.tanks * edgeOf(s.countries[a.owner], 'tanks') * (1 - fuelCut(s.countries[a.owner])) * (a.pocket && !a.pocketSea ? 0.35 : 1);
+// Every tank an army has counts in full, however good its design: a shortage of fuel costs tanks (abandoned where
+// they stand, see militaryTick and pocketTick), never the strength of the ones it still has
+const runningTanks = (s, a) => a.tanks * edgeOf(s.countries[a.owner], 'tanks');
 
 export function armyAttackEstimate(s, a, regionId) {
   const terrain = terrainOf(regionId);
   const d = dfx(s, a.owner);
   const tanks = runningTanks(s, a) * Math.max(0.3, 1 + (d.armor ?? 0));
-  return power(a.troops, tanks, quality(s, a.owner), a.org, a.supply, terrain) * genBonus(a.gen, 'attack')
+  return power(a.troops, tanks, quality(s, a.owner), terrain) * genBonus(a.gen, 'attack')
     * (1 + (d.attack ?? 0) + (rough(terrain) ? d.roughAttack ?? 0 : 0));
 }
 
@@ -178,7 +180,7 @@ export function militiaOf(s, reg) {
   const k = 1 + 2 * (dfx(s, holder).militia ?? 0);
   return Math.max(0, reg.pop * 4 * k - (reg.militiaLost ?? 0));
 }
-const militiaPower = (s, reg, terrain) => power(militiaOf(s, reg), 0, 0.45, 60, 1, terrain);
+const militiaPower = (s, reg, terrain) => power(militiaOf(s, reg), 0, 0.4, terrain);
 
 /* ---------- Fuel ---------- */
 
@@ -223,7 +225,7 @@ export function orderFuel(s, a, path, attack = false) {
   let km = 0;
   let from = a.x != null ? [a.x, a.y] : a.region;
   for (const p of path ?? []) {
-    if (Array.isArray(p)) { km += Math.hypot(p[0] - from[0], p[1] - from[1]) * 20 * terrainAt(cellAt(p[0], p[1])).move; from = p; } else { km += moveCost(s, typeof from === 'string' ? from : a.region, p); from = p; }
+    if (Array.isArray(p)) { const cell = cellAt(p[0], p[1]); km += Math.hypot(p[0] - from[0], p[1] - from[1]) * 20 * terrainAt(cell).move / railBoost(s, a.owner, cell); from = p; } else { km += moveCost(s, typeof from === 'string' ? from : a.region, p); from = p; }
   }
   const weeks = km / Math.max(50, marchSpeed(s, a));
   const oil = weeks * armyFuel(a, 'march') + (attack ? 2 * armyFuel(a, 'fight') : 0);
@@ -376,8 +378,8 @@ export function createArmy(s, c, { region, troops, tanks = 0, name }) {
   const id = nextId(s, 'a');
   s.armies[id] = {
     id, owner: c.id, name: String(name || `${ordinal(c.generalsUsed + 1)} Army`).slice(0, 28),
-    // Fresh draftees are less organised than standing troops
-    gen: newGeneral(s, c), region, troops, tanks, org: Math.round(70 - 25 * (draft / troops)), supply: 1,
+    // full: the strength it was formed with (plus reinforcements); wounded: casualties who may come back
+    gen: newGeneral(s, c), region, troops, tanks, full: troops, wounded: 0, supply: 1,
     op: { kind: 'hold', target: region, at: cellXY(spot), aggr: 'balanced' }, path: [], move: null, sea: null, attacking: null, battle: null,
     status: `Forming up in ${regionName(region)}`,
   };
@@ -679,9 +681,11 @@ export function reinforceArmy(s, c, army, { troops = 0, tanks = 0 }) {
   troops = Math.max(-army.troops + 5, Math.floor(Number(troops) || 0));
   tanks = Math.max(-army.tanks, Math.floor(Number(tanks) || 0));
   if (troops > free.troops || tanks > free.tanks) return 'Not enough free forces at home.';
+  // Fresh men fill the gaps in its ranks first, and only then make it bigger; men sent home make it smaller
+  const full = army.full ?? army.troops;
+  army.full = troops >= 0 ? Math.max(full, army.troops + troops) : Math.max(army.troops + troops, full + troops);
   army.troops += troops;
   army.tanks += tanks;
-  if (troops > 0) army.org = Math.max(30, army.org - 10 * (troops / (army.troops)));
   return null;
 }
 
@@ -692,7 +696,8 @@ export function mergeArmies(s, c, ids) {
   if (new Set(list.map((a) => a.region)).size > 1) return 'Armies must be in the same province to merge.';
   const [keep, ...rest] = list;
   for (const a of rest) {
-    keep.org = (keep.org * keep.troops + a.org * a.troops) / (keep.troops + a.troops);
+    keep.full = (keep.full ?? keep.troops) + (a.full ?? a.troops);
+    keep.wounded = (keep.wounded ?? 0) + (a.wounded ?? 0);
     keep.troops += a.troops;
     keep.tanks += a.tanks;
     delete s.armies[a.id];
@@ -704,13 +709,13 @@ export function mergeArmies(s, c, ids) {
 
 // What an air campaign is for
 export const AIR_MISSIONS = {
-  support: { name: 'Close air support', short: 'Support', note: 'Bomb the defenders of a province we are attacking: they lose organisation and men, and our attack there hits up to 25% harder.' },
-  interdict: { name: 'Interdiction', short: 'Interdict', note: 'Hit roads, rail and depots in and around the province: enemy armies there run short of supply, and fight and recover worse.' },
+  support: { name: 'Close air support', short: 'Support', note: 'Bomb the defenders of a province we are attacking: they lose men, and our attack there hits up to 25% harder.' },
+  interdict: { name: 'Interdiction', short: 'Interdict', note: 'Hit roads, rail and depots in and around the province: enemy armies there run short of supply and lose men, and their trains stop.' },
   strategic: { name: 'Strategic bombing', short: 'Strategic', note: 'Wreck industry, oil fields, mines and power plants: the province produces less for the enemy\'s war.' },
 };
 // What a missile salvo is aimed at
 export const MISSILE_AIMS = {
-  army: { name: 'Troops', note: 'Strike armies and garrisons: real casualties, and the survivors lose organisation.' },
+  army: { name: 'Troops', note: 'Strike armies and garrisons: real casualties, and more men lost to the shock of it.' },
   forts: { name: 'Fortifications', note: 'Knock out bunkers and defensive lines: the province loses fortification levels.' },
   airbase: { name: 'Airbases', note: 'Destroy enemy aircraft on the ground.' },
   industry: { name: 'Industry', note: 'Hit factories, oil fields and power plants: lasting damage to what the province produces.' },
@@ -736,18 +741,24 @@ export function missileStrike(s, c, target, count, aim = 'industry') {
   const holder = nation(s, reg.ctrl);
   let result;
   if (aim === 'army') {
-    // About 120 casualties a hit on troops in the open, and the shock of it
+    // About 120 casualties a hit on troops in the open, and the shock of it: more men scattered, wounded and lost to
+    // each army caught under it (up to about 6% of it)
     const armies = Object.values(s.armies).filter((a) => a.region === target && !a.sea && onSameSide(s, a.owner, reg.ctrl));
-    const killed = Math.min(hits * 0.12 * accuracy, 0.25 * (armies.reduce((t, a) => t + a.troops, 0) + 20));
+    let killed = Math.min(hits * 0.12 * accuracy, 0.25 * (armies.reduce((t, a) => t + a.troops, 0) + 20));
     const total = armies.reduce((t, a) => t + a.troops, 0);
+    let shock = 0;
     for (const a of armies) {
       const share = total ? a.troops / total : 0;
-      a.troops = Math.max(1, a.troops - killed * 0.8 * share);
-      a.org = Math.max(0, a.org - Math.min(25, hits * 0.4 * accuracy));
+      const extra = a.troops * Math.min(25, hits * 0.4 * accuracy) / 400;
+      const lost = killed * 0.8 * share + extra;
+      a.troops = Math.max(1, a.troops - lost);
+      wound(a, lost);
+      shock += extra;
     }
+    killed += shock;
     if (holder) holder.troops = Math.max(0, holder.troops - killed);
     bury(s, reg.ctrl, killed);
-    result = `about ${troopsLabel(killed)} troops killed or wounded${armies.length ? `, and ${armies.map((a) => a.name).join(', ')} badly shaken` : ' in the garrison'}`;
+    result = `about ${troopsLabel(killed)} troops killed or wounded${armies.length ? ` in ${armies.map((a) => a.name).join(', ')}` : ' in the garrison'}`;
   } else if (aim === 'forts') {
     const before = reg.fort;
     const levels = Math.min(before, Math.floor(hits * accuracy / 40) + (hits * accuracy >= 15 ? 1 : 0));
@@ -819,7 +830,7 @@ export function nuclearStrike(s, c, target, retaliation = false) {
   reg.battle = null;
   if (s.countries[reg.owner]) s.countries[reg.owner].refugees = (s.countries[reg.owner].refugees ?? 0) + reg.pop * 0.4;
   for (const a of Object.values(s.armies)) {
-    if (a.region === target) { a.troops *= 0.25; a.tanks *= 0.25; a.org = 5; }
+    if (a.region === target) { a.troops *= 0.25; a.tanks *= 0.25; }
   }
   const n = nation(s, victim);
   if (n) n.troops *= 0.94;
@@ -870,7 +881,7 @@ export function setAirCampaign(s, c, target, aircraft, mission = 'strategic') {
   if (far) { if (was) c.airOps.push(was); return far; }
   const committed = c.airOps.reduce((t, o) => t + o.aircraft, 0) + (c.airlifts ?? []).reduce((t, o) => t + o.aircraft, 0);
   if (aircraft + committed > c.aircraft) { if (was) c.airOps.push(was); return `You have ${c.aircraft - committed} aircraft free.`; }
-  c.airOps.push({ region: target, aircraft, mission, since: was?.since ?? s.week, last: was?.last ?? null, total: was?.total ?? { org: 0, killed: 0, dmg: 0, lost: 0, weeks: 0 } });
+  c.airOps.push({ region: target, aircraft, mission, since: was?.since ?? s.week, last: was?.last ?? null, total: was?.total ?? { killed: 0, dmg: 0, lost: 0, weeks: 0 } });
   if (!was) alert(s, reg.ctrl, `${c.name} has begun ${mission === 'support' ? 'bombing our troops' : mission === 'interdict' ? 'bombing our supply lines' : 'bombing'} in ${regionName(target)}.`, 'bad', { region: target });
   return null;
 }
@@ -977,7 +988,7 @@ export function militaryStep(s, dt) {
     for (const a of r.attackers) {
       if (!s.armies[a.id] || !(r.push > 0)) continue;
       const t = targets.get(a.id) ?? targetsOf(s, a);
-      if (t) pressFront(s, a, t, r.push * dt * (r.broken ? 2 : 1), front);
+      if (t) pressFront(s, a, t, r.push * dt, front);
     }
   }
   // An attack no enemy army stands in the way of rolls on at marching pace, slowed by the garrison and home guard
@@ -1017,16 +1028,31 @@ export function militaryTick(s) {
     const c = s.countries[a.owner];
     if (!c || !alive(s, a.owner)) { delete s.armies[a.id]; continue; }
     if (a.sea) continue;
-    const recover = (a.gen.trait === 'logistician' ? 12 : 8) * (1 + (dfx(s, c.id).orgRecover ?? 0));
-    a.org = Math.min(100 * (c.readiness ?? 1), a.org + recover * a.supply * (a.battle ? 0.4 : 1) * (commsReady(s, c.id) ? 1.25 : 1));
-    if (a.supply < 0.5) {
-      a.troops *= 0.99;
-      a.org = Math.max(0, a.org - 5);
+    // The wounded come back to the ranks: faster with a logistician, a doctrine that looks after its men, radios
+    // that keep units in touch, and good supply; slowly in the middle of a battle, and not at all from a pocket.
+    // Some never come back.
+    if (a.wounded > 0) {
+      const rate = a.pocket && !a.pocketSea ? 0 : 0.2 * (a.gen.trait === 'logistician' ? 1.5 : 1) * (1 + (dfx(s, c.id).orgRecover ?? 0))
+        * a.supply * (a.battle ? 0.5 : 1) * (commsReady(s, c.id) ? 1.25 : 1);
+      const back = a.wounded * Math.min(0.6, rate);
+      a.troops += back;
+      c.troops += back;
+      a.wounded = (a.wounded - back) * 0.95;
+      if (a.wounded < 0.05) a.wounded = 0;
     }
+    // Unpaid (defence funds run out), men desert
+    if ((c.readiness ?? 1) < 1) a.troops *= 0.99;
+    // Short of supply, it doesn't fight worse: it loses men (the sick, the hungry, the stragglers), up to about 5% a
+    // week with nothing getting through. An army cut off from its fuel, food or munitions lives on what it carries
+    // and then starves (runningOut), and a surrounded one bleeds by the pocket's clock: those losses are counted there.
+    const cutOff = (a.pocket && !a.pocketSea) || Object.keys(a.out ?? {}).length > 0;
+    if (a.supply < 1 && !cutOff) a.troops *= 1 - 0.05 * (1 - a.supply);
+    // Out of fuel, tanks are abandoned where they stand
+    const fuel = fuelCut(c);
+    if (fuel > 0) a.tanks *= 1 - 0.12 * fuel;
     // Radiation sickness in a contaminated province
     if (inFallout(s, s.regions[a.region])) {
-      a.troops *= 0.97;
-      a.org = Math.max(0, a.org - 4);
+      a.troops *= 0.96;
       if (!a.irradiated) { a.irradiated = true; briefing(s, a.owner, `${a.name} is in a contaminated zone: radiation sickness is spreading through the ranks. Move it out.`, 'bad'); }
     } else a.irradiated = false;
   }
@@ -1218,7 +1244,8 @@ function moveAlong(s, a, budget) {
       a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
       return;
     }
-    const cost = stepLen * (isLand(cell) ? terrainAt(cell).move : 1);
+    // Over its own side's railways it goes much faster (see railBoost)
+    const cost = stepLen * (isLand(cell) ? terrainAt(cell).move / railBoost(s, a.owner, cell) : 1);
     if (cost > budget) {
       const k = budget / cost;
       placeArmy(a, a.x + dx * stepLen * k / d, a.y + dy * stepLen * k / d);
@@ -1543,11 +1570,11 @@ function fight(s, b, gar, dt) {
   const g = ownGround ? gar.get(regionId) : null;
   const garTroops = g && onSameSide(s, g.holder, holder) ? g.troops * 0.3 : 0;
   const militia = ownGround ? militiaOf(s, reg) * 0.5 : 0;
-  let defence = power(garTroops, 0, quality(s, holder), d.pocket && !d.pocketSea ? 45 : 80, d.pocket && !d.pocketSea ? POCKET_SUPPLY : 1, terrain) + power(militia, 0, 0.45, 60, 1, terrain);
+  let defence = power(garTroops, 0, quality(s, holder), terrain) + power(militia, 0, 0.4, terrain);
   let defendTroops = garTroops + militia;
   for (const x of defenders) {
     const hold = x.op.kind === 'hold' ? 1.1 + 0.05 * Math.min(4, s.week - (x.stillSince ?? s.week)) : 1;
-    defence += power(x.troops, runningTanks(s, x) * (1 + (dfx(s, x.owner).armorDefend ?? 0)), quality(s, x.owner), x.org, x.supply, terrain) * genBonus(x.gen, 'defend') * hold;
+    defence += power(x.troops, runningTanks(s, x) * (1 + (dfx(s, x.owner).armorDefend ?? 0)), quality(s, x.owner), terrain) * genBonus(x.gen, 'defend') * hold;
     defendTroops += x.troops;
   }
   defence *= defendMul(s, holder, terrain, fort) * (1 - 0.2 * airEdge) * (knowsPlans(s, holder, lead) ? 1.08 : 1);
@@ -1595,15 +1622,17 @@ function fight(s, b, gar, dt) {
   // The line gives way where the attackers press (militaryStep); a defender surrounded has nowhere to fall back to
   const cut = Boolean(d.pocket && !d.pocketSea);
 
-  // Losses
+  // Losses. Besides those the enemy inflicts, the fighting itself wears both sides down (the sick, the stragglers,
+  // the exhausted): that too is counted in men, never as a hidden loss of effectiveness.
   let attackLoss = 0;
   for (const a of attackers) {
     const style = AGGRESSION[a.op.aggr ?? 'balanced'].losses * (a.gen.trait === 'aggressive' ? 1.2 : a.gen.trait === 'cautious' ? 0.75 : 1) * Math.max(0.5, 1 + (dfx(s, a.owner).attackLoss ?? 0));
     const rate = 0.016 * dt * clamp(1 / ratio, 0.35, 2.5) * style * ((a.landing ?? -1) > s.week ? (a.prepared ? 1.4 : 1.8) : 1);
-    const lost = a.troops * rate;
+    const wear = ((a.op.aggr ?? 'balanced') === 'allout' ? 0.02 : 0.015) * dt;
+    const lost = a.troops * (rate + wear);
     a.troops -= lost;
     a.tanks *= 1 - rate * 1.4;
-    a.org = Math.max(0, a.org - ((a.op.aggr ?? 'balanced') === 'allout' ? 8 : 6) * dt);
+    wound(a, lost);
     attackLoss += lost;
   }
   // A defender with nowhere to fall back to (cut off behind) takes far heavier losses, and one hopelessly
@@ -1613,12 +1642,14 @@ function fight(s, b, gar, dt) {
   let defendLoss = 0;
   for (const x of defenders) {
     const share = x === d ? 1 : 0.5;
-    const lost = x.troops * defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0));
+    // Worn down the more for being caught in a pincer, cut off, or swamped
+    const wear = ((pincer ? 9 : 6) + (cut ? 6 : 0) + (overrun - 1) * 10) / 400 * dt * share;
+    const lost = x.troops * (defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)) + wear);
     x.troops -= lost;
     const xn = nation(s, x.owner);
     if (xn) xn.troops = Math.max(0, xn.troops - lost);
     x.tanks *= 1 - defRate * 1.3 * share;
-    x.org = Math.max(0, x.org - ((pincer ? 9 : 6) + (cut ? 6 : 0) + (overrun - 1) * 10) * dt * share);
+    wound(x, lost);
     defendLoss += lost;
   }
   const hn = nation(s, holder);
@@ -1646,26 +1677,23 @@ function fight(s, b, gar, dt) {
   b.att = attackers.map((a) => a.id);
   b.attackTroops = Math.round(attackTroops);
   b.defendTroops = Math.round(defendTroops);
-  // A spent attack is called off; a beaten army that can go no further breaks
-  for (const a of attackers) {
-    b.badSince = ratio < 0.5 ? b.badSince ?? s.week + (s.stepped ?? 0) : null;
-    const hopeless = b.badSince != null && s.week + (s.stepped ?? 0) - b.badSince >= 1;
-    // A computer-run general calls off a spent attack; a leader's order stands until it is hopeless
-    if ((a.org < 6 && !s.countries[a.owner]?.human) || hopeless) {
+  // Only the odds decide how a battle goes, and the odds are the numbers on each side (with ground, forts and air):
+  // an army fights as hard with half its men gone as a fresh army of the same size. A swamped or cut-off defender
+  // doesn't give up all at once: it loses men far faster (above) until it is destroyed or gets away.
+  const now = s.week + (s.stepped ?? 0);
+  // An attack that has faced hopeless odds (the enemy twice as strong) for a week is called off
+  b.badSince = ratio < 0.5 ? b.badSince ?? now : null;
+  if (b.badSince != null && now - b.badSince >= 1) {
+    for (const a of attackers) {
       a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
       a.path = [];
-      a.status = `Attack called off near ${regionName(a.region)}: exhausted`;
-      alert(s, a.owner, `${a.gen.name} has called off ${a.name}'s attack near ${regionName(a.region)}: the troops are spent. It is holding where it stands.`, 'warn', { region: a.region });
+      a.status = `Attack called off near ${regionName(a.region)}: the enemy is too strong here`;
+      alert(s, a.owner, `${a.gen.name} has called off ${a.name}'s attack near ${regionName(a.region)}: the enemy there is more than twice as strong. It is holding where it stands.`, 'warn', { region: a.region });
     }
-  }
-  // Broken: an army with no organisation left against overwhelming odds, or with nowhere to retreat to, gives up
-  if (s.armies[d.id] && d.org <= 0 && (ratio >= 5 || (cut && ratio >= 2))) {
-    news(s, `${nameOf(s, holder)}'s ${d.name} is overrun near ${regionName(regionId)}.`, 'war', [holder, lead]);
-    surrender(s, d, false);
   }
   for (const a of Object.values(s.armies)) if (a.troops < 1) destroyArmy(s, a, 'was destroyed in battle');
   // How far the line gives way, in map pixels (the ground of each cell it crosses slows it again there)
-  return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move, broken: d.org <= 0 };
+  return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move };
 }
 
 const unwrapNear = (x, ref) => (x - ref > MAPW / 2 ? x - MAPW : ref - x > MAPW / 2 ? x + MAPW : x);
@@ -1915,10 +1943,9 @@ function runningOut(s, c, mine) {
     if (fresh.length) briefing(s, c.id, `${a.name} is getting no ${fresh.join(', ')}${lineDown ? ` (its supply line is ${a.line.cut ? 'cut' : 'unpaid'})` : ''}. It can live off what it carries for ${GRACE_WEEKS} weeks; then it starts to fall apart.`, 'bad', { army: a.id });
     const starving = Object.values(a.out).filter((w) => s.week - w >= GRACE_WEEKS).length;
     if (!starving) continue;
-    if (Object.values(a.out).some((w) => s.week - w === GRACE_WEEKS)) briefing(s, c.id, `${a.name} has used up what it carried: it is losing men, tanks and order every week until supplies get through.`, 'bad', { army: a.id });
-    a.troops = Math.max(1, a.troops * (1 - 0.05 * starving));
+    if (Object.values(a.out).some((w) => s.week - w === GRACE_WEEKS)) briefing(s, c.id, `${a.name} has used up what it carried: it is losing men and tanks every week until supplies get through.`, 'bad', { army: a.id });
+    a.troops = Math.max(1, a.troops * (1 - 0.075 * starving));
     a.tanks *= 1 - 0.05 * starving;
-    a.org = Math.max(0, a.org - 10 * starving);
     if (a.out.food != null && s.week - a.out.food >= GRACE_WEEKS) a.troops = Math.max(1, a.troops * 0.98);
   }
 }
@@ -2076,19 +2103,18 @@ function airAndSea(s) {
       const reg = s.regions[op.region];
       if (!reg || !atWar(s, c.id, reg.ctrl) || op.aircraft <= 0) return false;
       op.mission ??= 'strategic';
-      op.total ??= { org: 0, killed: 0, dmg: 0, lost: 0, weeks: 0 };
+      op.total ??= { killed: 0, dmg: 0, lost: 0, weeks: 0 };
       const def = s.countries[reg.ctrl];
       const { eff, power, defAir } = airPower(s, c, op, reg);
-      const week = { org: 0, killed: 0, dmg: 0, lost: 0 };
+      const week = { killed: 0, dmg: 0, lost: 0 };
       if (op.mission === 'support') {
         // The defenders take it, and our attack there goes in easier this coming week
         const armies = Object.values(s.armies).filter((a) => a.region === op.region && !a.sea && onSameSide(s, a.owner, reg.ctrl));
+        // Men killed, wounded and scattered under the bombs
         for (const a of armies) {
-          const hit = Math.min(a.org, 7 * power);
-          a.org -= hit;
-          const killed = a.troops * 0.006 * power;
+          const killed = a.troops * 0.0235 * power;
           a.troops = Math.max(1, a.troops - killed);
-          week.org = Math.max(week.org, hit);
+          wound(a, killed);
           week.killed += killed;
         }
         const g = garrisons(s).get(op.region);
@@ -2114,7 +2140,7 @@ function airAndSea(s) {
       c.aircraft = Math.max(0, c.aircraft - lost);
       if (def && defAir > 0) def.aircraft = Math.max(0, def.aircraft - Math.round(def.aircraft * 0.002 * eff));
       op.last = { ...week, eff: Math.round(eff * 100) / 100, week: s.week };
-      for (const k of ['org', 'killed', 'dmg', 'lost']) op.total[k] += week[k];
+      for (const k of ['killed', 'dmg', 'lost']) op.total[k] = (op.total[k] ?? 0) + week[k];
       op.total.weeks++;
       // A report from the air staff: after the first week, then once a month
       if (op.total.weeks === 1 || op.total.weeks % 4 === 0) alert(s, c.id, airReport(op), 'info', { region: op.region, front: true });
@@ -2127,7 +2153,7 @@ function airReport(op) {
   const where = regionName(op.region);
   const t = op.total;
   const lost = t.lost ? ` We have lost ${Math.round(t.lost)} aircraft.` : '';
-  if (op.mission === 'support') return `Close air support over ${where}, ${t.weeks} week${t.weeks > 1 ? 's' : ''}: ${troopsLabel(t.killed)} defenders hit, their organisation down ${Math.round(op.last.org)} points this week; our attacks there hit harder.${lost}`;
+  if (op.mission === 'support') return `Close air support over ${where}, ${t.weeks} week${t.weeks > 1 ? 's' : ''}: ${troopsLabel(t.killed)} defenders killed or wounded (${troopsLabel(op.last?.killed ?? 0)} this week); our attacks there hit harder.${lost}`;
   if (op.mission === 'interdict') return `Interdiction around ${where}, ${t.weeks} week${t.weeks > 1 ? 's' : ''}: enemy armies there are short of supply.${lost}`;
   return `Strategic bombing of ${where}, ${t.weeks} week${t.weeks > 1 ? 's' : ''}: output ${Math.round(t.dmg * 100)} points lower.${lost}`;
 }
@@ -2136,12 +2162,10 @@ function airReport(op) {
 //
 // Every cell a country holds draws its supply over its own (or friendly) ground from the capital and the
 // heartland. When spearheads close a ring around a stretch of ground, everything inside is a pocket: the armies
-// there keep fighting on what they carry, losing organisation, fuel and men every week, until they break out, are
-// relieved from outside, are kept alive by an airlift (as at Stalingrad, for a while), or surrender. Ground inside
+// there keep fighting on what they carry, losing men (about 8% a week) and tanks (12%), until they break out, are
+// relieved, are kept alive by an airlift (as at Stalingrad, for a while), are destroyed, or are ordered to surrender. Ground inside
 // a ring with no army to hold it falls: its garrisons give up within a week. A pocket on the coast that the enemy
 // doesn't hold the sea around is supplied by ship instead, as Odessa and Sevastopol were.
-
-export const POCKET_WEEKS_TO_COLLAPSE = 3;
 
 // The pocket a cell is in, if any
 const pocketIndex = new WeakMap();
@@ -2200,7 +2224,7 @@ export function updatePockets(s) {
         briefing(s, h, sea
           ? `Our forces around ${list[id].name} are cut off by land. Ships are still getting supplies in, but if the enemy wins the sea there they will be truly surrounded.`
           : troops >= 1
-            ? `ENCIRCLED: our forces around ${list[id].name} are cut off from home. Every week they lose organisation, fuel and men. Break out toward our lines, fly in supplies (an airlift, from the army's card), open a corridor from outside, or surrender.`
+            ? `ENCIRCLED: our forces around ${list[id].name} are cut off from home. Every week they lose about 8% of their men and 12% of their tanks. Break out toward our lines, fly in supplies (an airlift, from the army's card), open a corridor from outside, or surrender.`
             : `Our ground around ${list[id].name} has been cut off. With no army there to hold it, its garrisons will not last a week.`, 'bad', { region: main, front: true });
         for (const e of enemies) briefing(s, e, `Our armies have encircled ${nameOf(s, h)}'s ground around ${list[id].name}${troops >= 1 ? `, with about ${troopsLabel(approx(troops))} of its troops inside` : ''}. Cut off from supply, it weakens every week.`, 'good', { region: main, front: true });
       }
@@ -2263,31 +2287,29 @@ export function airliftCover(s, a) {
   return clamp((lift.aircraft * 0.8 * (1 + (dfx(s, a.owner).airlift ?? 0))) / Math.max(20, a.troops), 0, 1);
 }
 
-// The pocket's clock, once a week: organisation, fuel and men drain away; armies at the end of their strength
-// surrender; airlifts fly in and lose aircraft; undefended ground inside a ring falls
+// The pocket's clock, once a week: men (about 8% a week) and tanks (12%) are lost for want of food, fuel and
+// ammunition, less with an airlift; an army fights on with what it has left until it breaks out, is relieved or is
+// destroyed (it never just gives up); airlifts fly in and lose aircraft; undefended ground inside a ring falls
 function pocketTick(s) {
   for (const a of Object.values(s.armies)) {
     if (a.sea) continue;
     const c = s.countries[a.owner];
-    if (!a.pocket || a.pocketSea) { a.pocketWeeks = 0; continue; }
+    if (!a.pocket || a.pocketSea) { a.pocketWeeks = 0; a.pocketFrom = null; continue; }
     const d = dfx(s, a.owner);
     const lift = airliftCover(s, a);
     const bite = (1 - 0.75 * lift) * (1 - clamp(d.pocket ?? 0, 0, 0.8));
     a.pocketWeeks = (a.pocketWeeks ?? 0) + 1;
-    a.org = Math.max(0, a.org - 10 * bite);
-    const lost = a.troops * 0.025 * bite;
+    // The men it had when the ring closed
+    a.pocketFrom ??= a.troops;
+    const lost = a.troops * 0.08 * bite;
     a.troops -= lost;
-    a.tanks *= 1 - 0.04 * bite;
+    a.tanks *= 1 - 0.12 * bite;
     if (c) c.troops = Math.max(0, c.troops - lost);
     bury(s, a.owner, lost * 0.5);
+    const left = a.troops / Math.max(1, a.pocketFrom);
     if (a.pocketWeeks === 1 || a.pocketWeeks % 3 === 0) {
-      briefing(s, a.owner, `${a.name} has been surrounded for ${a.pocketWeeks} week${a.pocketWeeks > 1 ? 's' : ''} near ${regionName(a.region)}: organisation ${Math.round(a.org)}%, supply ${Math.round(a.supply * 100)}%${lift ? `, the airlift covering ${Math.round(lift * 100)}% of its needs` : ''}. ${a.org < 20 ? 'It cannot hold out much longer.' : 'Break out, fly in supplies or relieve it.'}`, a.org < 20 ? 'bad' : 'warn', { region: a.region, front: true });
+      briefing(s, a.owner, `${a.name} has been surrounded for ${a.pocketWeeks} week${a.pocketWeeks > 1 ? 's' : ''} near ${regionName(a.region)}: ${troopsLabel(a.troops)} men left (${Math.round(left * 100)}% of those cut off), supply ${Math.round(a.supply * 100)}%${lift ? `, the airlift covering ${Math.round(lift * 100)}% of its needs` : ''}. ${left < 0.75 ? 'It is bleeding away: break out, fly in supplies or relieve it.' : 'Break out, fly in supplies or relieve it.'}`, left < 0.75 ? 'bad' : 'warn', { region: a.region, front: true });
     }
-    // At the end of its strength, an army surrenders. A human leader's army only when it has nothing left; never
-    // one with commissars at its back.
-    if (d.noSurrender || a.pocketWeeks < POCKET_WEEKS_TO_COLLAPSE) continue;
-    const spent = a.org < 4 && lift < 0.4;
-    if (c?.human ? spent && chance(s, 0.4) : a.org < 12 && lift < 0.5 && chance(s, 0.35)) surrender(s, a, true);
   }
   mopUp(s);
   // Airlifts: transports and fighters lost to the enemy's air force and flak; a lift to an army no longer
@@ -2383,7 +2405,6 @@ export function breakOut(s, c, a) {
   if (err) return err;
   if (a.op.kind === 'move') a.op = { ...a.op, kind: 'advance', through: true };
   a.breakout = s.week + 3;
-  a.org = Math.min(100, a.org + 10);
   a.status = `Breaking out toward our lines near ${regionName(regionAt(cellAt(goal[0], goal[1])))}`;
   news(s, `${nameOf(s, c.id)}'s surrounded ${a.name} tries to break out near ${regionName(a.region)}.`, 'war', [c.id]);
   return null;

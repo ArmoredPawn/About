@@ -248,7 +248,7 @@ function multiAttack(ctx, candidates, target) {
     const box = h('input', { type: 'checkbox', checked: picked.has(a.id), onchange: () => { if (box.checked) picked.add(a.id); else picked.delete(a.id); refresh(); } });
     return h('label.item.clickable', { style: { display: 'block' } },
       h('div.item-head', box, h('span.name', a.name), h('span.mono.small', { style: { marginLeft: 'auto' } }, troops(a.troops))),
-      h('div.meta', `${regionName(a.region)} · ${a.tanks} tanks · organisation ${a.org}%`));
+      h('div.meta', `${regionName(a.region)} · ${a.tanks} tanks`));
   });
   refresh();
   const o = goOptions(ctx, sorted[0], target);

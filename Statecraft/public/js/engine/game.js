@@ -280,7 +280,7 @@ function armiesFor(s, cid) {
       return { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, zoc: r1(zocOf(a)), troops: exact ? r0(a.troops) : approx(a.troops, 5), tanks: exact ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen: Boolean(exact), spied: spiesIn(a.owner), pocket: a.pocket ?? null, ...supplies, lineCut: Boolean(a.line?.cut), abroad: abroad(s, a) };
     }
     return own
-      ? { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, troops: r1(a.troops), tanks: r0(a.tanks), org: r0(a.org), supply: r1(a.supply), gen: a.gen, op: a.op, path: (a.path ?? []).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), zoc: r1(zocOf(a)), speed: Math.round(marchSpeed(s, a) / 10) * 10, sea: a.sea ? { ...a.sea, left: Math.max(0, Math.ceil(a.sea.left * 10) / 10) } : null, status: a.status, attacking: a.attacking, exact: true,
+      ? { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, troops: r1(a.troops), tanks: r0(a.tanks), full: r1(a.full ?? a.troops), wounded: r1(a.wounded ?? 0), supply: r1(a.supply), gen: a.gen, op: a.op, path: (a.path ?? []).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), zoc: r1(zocOf(a)), speed: Math.round(marchSpeed(s, a) / 10) * 10, sea: a.sea ? { ...a.sea, left: Math.max(0, Math.ceil(a.sea.left * 10) / 10) } : null, status: a.status, attacking: a.attacking, exact: true,
         auto: Boolean(a.auto), assist: Boolean(a.assist), buildup: a.buildup ?? null, fuel: { now: armyFuel(a), hold: armyFuel(a, 'hold'), march: armyFuel(a, 'march'), fight: armyFuel(a, 'fight') },
         pocket: a.pocket ?? null, pocketSea: Boolean(a.pocketSea), pocketWeeks: a.pocketWeeks ?? 0, breakthrough: r1(breakthroughOf(s, a)), airlift: a.pocket ? r1(airliftCover(s, a)) : 0,
         lift: (s.countries[a.owner]?.airlifts ?? []).find((x) => x.army === a.id)?.aircraft ?? 0, breakout: (a.breakout ?? -1) > s.week, prepared: Boolean(a.assault?.prepared), ...supplies }
@@ -433,7 +433,7 @@ export function view(s, cid, { gar, ranks }) {
   const regions = ORDER.map((id) => {
     const r = s.regions[id];
     const g = gar.get(id);
-    return [r.owner, r.ctrl, r0(r.dmg * 100), r.infra, r.fort, r.battle?.by ?? 0, r0(r.battle?.prog ?? 0), r0(r.unrest), g ? r0(g.troops) : 0, r1(r.gdp), r1(r.pop), r.revolt ? r1(r.revolt.rebels) : 0, r.battle?.from ?? 0, r0(r.loyalty ?? 50), r.policy ?? 'integrate', r.people ?? r.owner, (r.fallout?.until ?? 0) > s.week ? r.fallout.until : 0];
+    return [r.owner, r.ctrl, r0(r.dmg * 100), r.infra, r.fort, r.battle?.by ?? 0, r0(r.battle?.prog ?? 0), r0(r.unrest), g ? r0(g.troops) : 0, r1(r.gdp), r1(r.pop), r.revolt ? r1(r.revolt.rebels) : 0, r.battle?.from ?? 0, r0(r.loyalty ?? 50), r.policy ?? 'integrate', r.people ?? r.owner, (r.fallout?.until ?? 0) > s.week ? r.fallout.until : 0, r.rail ?? 0];
   });
   const resources = {};
   for (const id of ORDER) {
@@ -497,7 +497,7 @@ function own(s, c) {
     'deficit', 'revenue', 'spending', 'interest', 'upkeep', 'ration', 'martial', 'stimulus', 'readiness', 'rally', 'windfall',
     'conscription', 'conscripts', 'security', 'press', 'protests', 'threat', 'draftDrag', 'protestDrag', 'strike', 'civilWar', 'rebels',
     'research', 'range', 'rangeWork', 'counterIntel', 'caught', 'sweepUntil', 'logistics', 'offers', 'tollIncome', 'tollsPaid', 'dead', 'boost', 'warCases', 'blockadeCarriers',
-    'refugees', 'refugeeCost', 'refugeesFrom', 'borderClosed', 'refitUntil', 'cartelCheat', 'cartelCaught', 'releasing', 'carbonTax', 'carbonEffect', 'carbonRevenue', 'emissions',
+    'refugees', 'refugeeCost', 'refugeesFrom', 'borderClosed', 'railway', 'refitUntil', 'cartelCheat', 'cartelCaught', 'releasing', 'carbonTax', 'carbonEffect', 'carbonRevenue', 'emissions',
     'fuel', 'fuelShort', 'fuelCrisis', 'lines', 'neglect', 'powerSharing', 'airlifts', 'innovations', 'designs', 'edge', 'vehicles', 'armyNeeds',
   ]);
   out.spies = Object.fromEntries(Object.entries(c.spies ?? {}).map(([k, n]) => [k, { agents: n.agents, since: n.since }]));

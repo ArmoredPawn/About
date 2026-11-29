@@ -9,6 +9,7 @@ import { GEO, ORDER, EXTRA_MINORS } from './data/geo.js';
 import { ELECTIONS, TECH_FIELDS, DEMAND_TILT, CHOKEPOINTS } from './data/world.js';
 import { setRel, rel } from './core.js';
 import { START_FORTS } from './names.js';
+import { START_RAIL } from './rail.js';
 
 export const STOCK_WEEKS = 8; // strategic reserves held at the start, in weeks of demand
 
@@ -157,7 +158,7 @@ function region(id, owner, gdp, pop, resources) {
   for (const [r, [cur, pot]] of Object.entries(resources ?? {})) res[r] = [cur, pot];
   return {
     id, owner, ctrl: owner, gdp, pop, res,
-    infra: 5, fort: 0, dmg: 0, unrest: 0, battle: null,
+    infra: 5, fort: 0, dmg: 0, unrest: 0, battle: null, rail: START_RAIL[owner] ?? 0,
   };
 }
 

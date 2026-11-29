@@ -6,6 +6,7 @@ import { RESOURCES, RESOURCE_INFO } from '../../engine/data/regions.js';
 import { modal, numberField, confirmBox } from '../dialogs.js';
 import { markets } from './markets.js';
 import { pactsSpied } from './diplomacy.js';
+import { RAIL, railCost } from '../../engine/rail.js';
 
 const SPEND = [
   ['defence', 'Defence', 'Upkeep of the armed forces; any surplus buys equipment.'],
@@ -215,7 +216,44 @@ function projects(ctx) {
       h('div.meta', regionName(p.region)),
       h('div', { style: { marginTop: '6px' } }, bar(p.total - p.left, p.total)),
       h('div.actions', h('button.btn.small.ghost', { onclick: (e) => { e.stopPropagation(); ctx.send({ type: 'cancelProject', id: p.id }); } }, 'Cancel (half refunded)')))) : [h('div.empty', 'No projects under way.')]),
+    h('div.section', h('h3', 'Railways'), railways(ctx)),
     h('div.section', h('h3', 'Untapped resources at home'), untapped(ctx)));
+}
+
+// The national railway programme: track laid province by province out from the capital, paid as it goes. Armies
+// move much faster over our own ground where it runs.
+function railways(ctx) {
+  const s = ctx.state;
+  const me = s.you;
+  const mine = s.regions.filter((r) => r[0] === s.me);
+  const held = mine.filter((r) => r[1] === s.me && !r[16]);
+  const withRail = mine.filter((r) => (r[17] ?? 0) >= 1).length;
+  const fast = mine.filter((r) => (r[17] ?? 0) >= 2).length;
+  const plan = (level) => {
+    const list = held.filter((r) => (r[17] ?? 0) < level);
+    return { provinces: list.length, cost: list.reduce((t, r) => t + railCost({ gdp: r[9], rail: r[17] ?? 0 }, level), 0), weeks: RAIL[level].weeks };
+  };
+  const p = me.railway;
+  const option = (level) => {
+    const pl = plan(level);
+    if (!pl.provinces) return null;
+    return h('div.item',
+      h('div.item-head', h('span.name', RAIL[level].name), h('span.muted.small', `${money(pl.cost)} over ${pl.weeks} wk`)),
+      h('div.meta', `${RAIL[level].note} ${pl.provinces} province${pl.provinces === 1 ? '' : 's'} to lay, nearest the capital first, paid as each is finished. Only behind our lines: an invader can't use our railways, and bombing the lines stops the trains.`),
+      h('div.actions', h('button.btn.small', {
+        onclick: async () => {
+          if (await confirmBox(`Build ${RAIL[level].name.toLowerCase()}?`, `About ${money(pl.cost)} over ${pl.weeks} week${pl.weeks === 1 ? '' : 's'} (${money(pl.cost / Math.max(1, pl.weeks))} a week), laid out from the capital. ${RAIL[level].note}`, { ok: 'Start building' })) ctx.send({ type: 'railway', level });
+        },
+      }, p ? 'Switch to this' : 'Start building')));
+  };
+  return h('div',
+    h('div.meta', `${withRail} of ${mine.length} provinces have a railway${fast ? `, ${fast} high-speed` : ''}. Armies move 2.5× as fast over our own railways, 4× on high-speed rail.`),
+    p ? h('div.item', { style: { marginTop: '8px' } },
+      h('div.item-head', h('span.name', `${RAIL[p.level].name}: under way`), h('span.muted.small', `${p.laid} of ${p.total} provinces`)),
+      h('div', { style: { marginTop: '6px' } }, bar(p.laid, p.total)),
+      h('div.meta', `${money(p.spent)} spent so far.`),
+      h('div.actions', h('button.btn.small.ghost', { onclick: () => ctx.send({ type: 'railway', level: 0 }) }, 'Stop (the track laid stays)'))) : null,
+    h('div.list', { style: { marginTop: '8px' } }, [1, 2].filter((l) => l !== p?.level).map(option).filter(Boolean)));
 }
 
 function untapped(ctx) {

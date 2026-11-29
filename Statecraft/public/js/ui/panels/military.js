@@ -167,7 +167,7 @@ export function armyCard(ctx, a, compact = false) {
     a.speed != null && !a.sea ? h('div.meta', { title: 'Over open plains. Faster with Land warfare and Industry research, more tanks per thousand men, enough oil, and factories that keep up with the war. Hills, forests and mountains slow it; good roads speed it up.' }, `Marches about ${a.speed.toLocaleString('en-US')} km a week`,
       a.breakthrough != null ? h('span.faint', { title: 'How well it breaks through a line and runs on behind it: tanks per thousand men, land-warfare research and our doctrine. A high-breakthrough army attacking at good odds tears through faster, bypasses garrisons and keeps its momentum.' }, ` · breakthrough ${Math.round(a.breakthrough * 100)}`) : null) : null,
     a.pocket && !a.sea ? pocketBlock(ctx, a) : null,
-    h('div.row.gap.small', { style: { marginTop: '6px' } }, h('span.muted', 'Organisation'), h('div.grow', bar(a.org, 100, a.org < 30 ? 'bad' : a.org < 60 ? 'warn' : 'good')), h('span.mono', `${a.org}%`)),
+    strengthRow(a),
     h('div.meta', { style: { color: 'var(--ink)' } }, a.status),
     a.fuel ? h('div.meta', { title: 'Oil burned each week. Fighting burns the most (tanks, trucks, generators); holding a province very little. Without the oil, tanks stall and the army slows to a crawl.' },
       `⛽ ${barrels(a.fuel.now)} of oil a week now`, h('span.faint', ` · holding ${barrels(a.fuel.hold)}, marching ${barrels(a.fuel.march)}, fighting ${barrels(a.fuel.fight)}`)) : null,
@@ -228,6 +228,15 @@ export function suppliesBlock(ctx, a, mine) {
       !l.cut ? h('button.btn.small.ghost', { title: l.off ? 'Pay for its supply line again' : 'Save the money: the army gets no fuel, food or munitions and falls apart after two weeks', onclick: () => ctx.send({ type: 'armyLine', id: a.id, on: Boolean(l.off) }) }, l.off ? 'Pay for its supply line' : 'Stop paying for its supply line') : null) : null);
 }
 
+// What the fighting has cost it: an army fights as the men it has, nothing else. Its losses since it was formed
+// (plus reinforcements), and its wounded who are coming back.
+function strengthRow(a) {
+  if (a.full == null) return null;
+  const lost = a.full - a.troops;
+  return h('div.meta', { style: { marginTop: '6px' }, title: 'An army fights as the men it has: battles, hunger, encirclement and bombing cost men, and nothing else weakens it.' },
+    `${troops(a.troops)} men${lost >= 0.5 ? ` · ${troops(lost)} lost since it was formed` : ''}${a.wounded >= 0.1 ? ` · ${troops(a.wounded)} wounded coming back` : ''}`);
+}
+
 // Surrounded: the pocket's clock, and the ways out
 function pocketBlock(ctx, a) {
   const s = ctx.state;
@@ -236,7 +245,7 @@ function pocketBlock(ctx, a) {
   const weeks = a.pocketWeeks ?? 0;
   return h('div.pocket-card', { onclick: (e) => e.stopPropagation() },
     h('div.row.gap', h('b', `⭕ Encircled${p ? ` in the ${p.name} pocket` : ''}`), h('span.chip.bad', { style: { marginLeft: 'auto' } }, weeks ? `${weeks} week${weeks === 1 ? '' : 's'}` : 'just now')),
-    h('div.small', `Cut off from supply: organisation falls about 10 points a week, fuel is running out and men are lost every week${a.airlift ? `. The airlift (${a.lift} aircraft) covers ${Math.round(a.airlift * 100)}% of its needs` : ''}. Once it is spent, it may surrender.`),
+    h('div.small', `Cut off from supply: about 8% of the men and 12% of the tanks are lost every week${a.airlift ? `. The airlift (${a.lift} aircraft) covers ${Math.round(a.airlift * 100)}% of its needs` : ''}. It fights on with what it has left until it breaks out, is relieved or is destroyed.`),
     h('div.actions',
       h('button.btn.small.primary', { title: 'Attack toward our lines with everything: a quarter harder for three weeks, at a heavy price.', onclick: () => ctx.send({ type: 'armyBreakout', id: a.id }).then((err) => { if (!err) ctx.toast(`${a.name} is breaking out.`, 'info'); }) }, 'Break out'),
       h('button.btn.small', { title: 'Fly supplies in with aircraft from the air force, as at Stalingrad. The enemy air force shoots some down every week.', onclick: () => airliftDialog(ctx, a) }, a.lift ? `Airlift (${a.lift})…` : 'Airlift…'),
@@ -326,7 +335,7 @@ export function formArmy(ctx, region) {
     if (draft > reserves) { note.className = 'small bad'; note.textContent = `Too many: ${troops(freeT)} are free and ${troops(reserves)} reservists can be drafted.`; return; }
     note.className = 'small muted';
     note.textContent = draft
-      ? `${troops(want - draft)} from your garrisons + ${troops(draft)} newly drafted reservists. The draft costs about ${money(draftCost(me, draft))}, dents approval a little, and draftees start less organised.`
+      ? `${troops(want - draft)} from your garrisons + ${troops(draft)} newly drafted reservists. The draft costs about ${money(draftCost(me, draft))} and dents approval a little.`
       : `${troops(want)} from your garrisons. ${troops(freeT - want)} stay home${reserves ? `; go higher to draft from ${troops(reserves)} reservists` : ''}.`;
   };
   t.input.addEventListener('input', hint);

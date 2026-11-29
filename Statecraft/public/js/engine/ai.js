@@ -30,6 +30,7 @@ import { setStraitPolicy } from './trade.js';
 import { CHOKEPOINTS } from './data/world.js';
 import { aiFinance } from './finance.js';
 import { aiCoups } from './coups.js';
+import { railPlan, startRail } from './rail.js';
 
 export function militaryPower(s, id) {
   const c = s.countries[id];
@@ -156,6 +157,14 @@ function economy(s, c) {
         c.projects.push({ id: `pj${s.nextId++}`, kind: 'develop', region: reg.id, res: r, left: PROJECT_WEEKS[r], total: PROJECT_WEEKS[r] });
       }
     }
+  }
+  // Railways now and then, sooner with a war on (troops to move): a railway network first, then high-speed rail
+  // for the rich and advanced
+  // (checked every four weeks: about once a year and a quarter in peace, every half year at war)
+  if (!c.railway && chance(s, atWar_ ? 0.15 : 0.06)) {
+    const level = railPlan(s, c, 1).provinces ? 1 : c.tech.industry >= 6 && !atWar_ ? 2 : 0;
+    const plan = level ? railPlan(s, c, level) : null;
+    if (plan?.provinces && c.treasury > plan.cost * 0.5 && debtRatio(c) < debtLimit(c) * 0.8) startRail(s, c, level);
   }
   // Tit-for-tat on tariffs
   for (const [key, level] of Object.entries(s.tariffs)) {
@@ -316,7 +325,7 @@ function war(s, c, gar) {
       const add = Math.floor(Math.min(c.reserves * 0.3, weakest.troops));
       c.reserves -= add; c.troops += add; c.reserveBase = (c.reserveBase ?? c.reserves) - add;
       weakest.troops += add;
-      weakest.org = Math.max(30, weakest.org - 8);
+      weakest.full = Math.max(weakest.full ?? weakest.troops, weakest.troops);
     }
   }
   // Dig in where the enemy is massing, and round the capital if they are close to it
@@ -330,7 +339,7 @@ function war(s, c, gar) {
   for (const a of mineLand()) {
     if (!a.pocket || a.pocketSea) continue;
     assigned.add(a.id);
-    if (a.org >= 22 && !(a.breakout > s.week) && breakOut(s, c, a) === null) continue;
+    if (a.troops >= 0.5 * (a.pocketFrom ?? a.troops) && !(a.breakout > s.week) && breakOut(s, c, a) === null) continue;
     const freeAir = c.aircraft - c.airOps.reduce((t, o) => t + o.aircraft, 0) - (c.airlifts ?? []).reduce((t, o) => t + o.aircraft, 0);
     if (!(c.airlifts ?? []).some((x) => x.army === a.id) && freeAir > 30) setAirlift(s, c, a, Math.floor(Math.min(freeAir * 0.5, a.troops * 1.3)));
   }
@@ -502,7 +511,7 @@ function formingProvince(s, cid, sec) {
 // Rough odds of a group of our armies against one enemy army where it stands
 function oddsAgainst(s, ours, e, gar) {
   const region = e.region;
-  const atk = ours.reduce((t, a) => t + armyAttackEstimate(s, a, region) * Math.min(1, a.org / 60 + 0.3), 0);
+  const atk = ours.reduce((t, a) => t + armyAttackEstimate(s, a, region), 0);
   const ground = s.regions[region];
   const def = armyAttackEstimate(s, e, region) * holdFactor(terrainOf(region), holderAt(s, cellAt(e.x, e.y)) === e.owner ? ground.fort : 0) * (e.op.kind === 'hold' ? 1.1 : 1)
     + (gar.get(region)?.holder === e.owner ? (gar.get(region).troops * 0.3) * 0.7 : 0);
@@ -521,7 +530,7 @@ function counterAttacks(s, c, spare, assigned, gar) {
     && (ours(holderAt(s, cellAt(b.x, b.y))) || attackingUs.has(b.id) || line.some((a) => dist(a.x, a.y, b.x, b.y) < CONTACT * 1.3)));
   let best = null;
   for (const e of foes) {
-    const near = spare.filter((a) => !assigned.has(a.id) && a.org >= 40 && dist(a.x, a.y, e.x, e.y) < CONTACT * 3);
+    const near = spare.filter((a) => !assigned.has(a.id) && dist(a.x, a.y, e.x, e.y) < CONTACT * 3);
     if (!near.length) continue;
     const odds = oddsAgainst(s, near, e, gar);
     if (odds >= 1.35 && (!best || odds * e.troops > best.odds * best.e.troops)) best = { e, near, odds };
@@ -555,7 +564,7 @@ function liberate(s, c, spare, assigned) {
     if (!target || score > target.score) target = { reg, x: mx, y: my, guard, score };
   }
   if (!target) return;
-  const team = spare.filter((a) => !assigned.has(a.id) && a.org >= 35 && dist(a.x, a.y, target.x, target.y) < CONTACT * 8).sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y));
+  const team = spare.filter((a) => !assigned.has(a.id) && dist(a.x, a.y, target.x, target.y) < CONTACT * 8).sort((a, b) => dist(a.x, a.y, target.x, target.y) - dist(b.x, b.y, target.x, target.y));
   const need = target.guard * 1.4 + 20;
   let sum = 0;
   const go = [];
@@ -573,7 +582,7 @@ function liberate(s, c, spare, assigned) {
 // second army swinging round from another side to meet it behind the enemy's line (a pincer)
 function offensive(s, c, spare, enemySet, assigned) {
   if ((s.week - (c.ai.offensiveAt ?? -99)) < 4) return;
-  const ready = spare.filter((a) => !assigned.has(a.id) && a.org >= 50);
+  const ready = spare.filter((a) => !assigned.has(a.id));
   if (!ready.length) return;
   // The objective: the richest enemy province within reach of our strongest ready army, its capital above all
   const lead = ready.reduce((m, a) => (a.troops > m.troops ? a : m));

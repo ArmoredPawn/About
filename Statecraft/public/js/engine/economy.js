@@ -13,6 +13,7 @@ import { seasOf, fleetStrength } from './navy.js';
 import { cartelOutput, embargoCut, pipelineShare, bypassShare } from './energy.js';
 import { climateYield } from './climate.js';
 import { delivered } from './designs.js';
+import { railTick } from './rail.js';
 
 const CP_KEY = new Map(Object.entries(CHOKEPOINTS).map(([k, v]) => [v, k]));
 
@@ -356,6 +357,7 @@ export function economyTick(s, world) {
     rangeTick(s, c);
     production_(s, c);
     projects(s, c);
+    railTick(s, c);
     nuclearProgramme(s, c);
     elections(s, c);
     history(s, c);

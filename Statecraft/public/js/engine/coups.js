@@ -114,7 +114,7 @@ function plots(s, c) {
           options: [
             { id: 'watch', label: 'Keep watching', note: 'Do nothing yet. If they move, our security forces will have to stop them.' },
             { id: 'pay', label: 'Buy them off', note: `Raises, promotions and new equipment: about ${money(c.gdp * 0.004)}. Loyalty rises for half a year.` },
-            { id: 'purge', label: 'Purge the officers', note: 'Arrest and replace them. Loyalty is assured for half a year, but our armies lose organisation and experience.', tone: 'warn' },
+            { id: 'purge', label: 'Purge the officers', note: 'Arrest and replace them. Loyalty is assured for half a year, but some armies lose experienced generals.', tone: 'warn' },
           ],
           weeks: 2,
         });
@@ -160,7 +160,6 @@ export function rotateCommanders(s, c) {
   c.cooldown.rotate = s.week + 13;
   c.army.loyalty = Math.min(100, c.army.loyalty + 6);
   if (c.coup.plot && chance(s, 0.5)) endPlot(c);
-  for (const a of Object.values(s.armies)) if (a.owner === c.id) a.org = Math.max(10, a.org - 8);
   return null;
 }
 
@@ -203,7 +202,6 @@ export function purge(s, c) {
   // Experienced commanders go to prison with the plotters: some armies get less able generals
   for (const a of Object.values(s.armies)) {
     if (a.owner !== c.id) continue;
-    a.org = Math.max(10, a.org - 25);
     if (chance(s, 0.5)) a.gen.skill = Math.max(1, a.gen.skill - 1);
   }
   if (c.gov === 'democracy') c.approval = Math.max(0, c.approval - 3);
@@ -271,7 +269,8 @@ function resolveCoup(s, c, how, backer) {
   c.army.loyalty = Math.min(100, c.army.loyalty + 12);
   c.stability = Math.max(0, c.stability - 6);
   c.approval = Math.min(100, c.approval + 3);
-  for (const a of Object.values(s.armies)) if (a.owner === c.id) a.org = Math.max(10, a.org - 15);
+  // The units that sided with the plotters are disbanded: about 3% of the army
+  for (const a of Object.values(s.armies)) if (a.owner === c.id) { const gone = a.troops * 0.03; a.troops -= gone; c.troops = Math.max(0, c.troops - gone); }
   news(s, `A coup attempt in ${c.name} fails: loyal troops surround the plotters, who are arrested.`, 'unrest', [c.id]);
   alert(s, c.id, 'A coup attempt against us failed. The plotters are under arrest; the army is shaken.', 'warn');
   if (backer && chance(s, 0.6)) exposeBacker(s, c, backer);

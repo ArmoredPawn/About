@@ -24,6 +24,7 @@ import {
   annex, setChokepoint, proposeResolution, vote,
 } from './diplomacy.js';
 import { covertOp } from './events.js';
+import { startRail } from './rail.js';
 import { setConscription, setSecurity, setPress, handleProtest, handleUprising, makeWarCase } from './government.js';
 import { buy, sellToWorld, setOffer, orderIntercept, setToll, setStraitPolicy, interceptProblem } from './trade.js';
 import { huntCargo, callOffHunt } from './shipping.js';
@@ -158,6 +159,11 @@ const HANDLERS = {
     c.treasury -= cost;
     c.projects.push({ id: nextId(s, 'pj'), kind: 'infra', region, left: 26, total: 26, cost });
     return null;
+  },
+
+  // A national railway network (level 1), high-speed rail (level 2), or stop the programme (level 0)
+  railway(s, c, { level }) {
+    return startRail(s, c, Number(level) || 0);
   },
 
   fortify(s, c, { region }) {

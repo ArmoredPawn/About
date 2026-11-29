@@ -40,7 +40,7 @@ export function power(ctx) {
       h('div.actions',
         h('button.btn.small.primary', { disabled: (p.paidUntil ?? -1) > s.week, onclick: () => pay(ctx) }, (p.paidUntil ?? -1) > s.week ? `Paid until week ${p.paidUntil}` : `Pay the generals (${money(me.gdp * 0.004)})…`),
         h('button.btn.small.warn', { disabled: (p.purgedUntil ?? -1) > s.week, onclick: () => purge(ctx) }, (p.purgedUntil ?? -1) > s.week ? `Purged: quiet until week ${p.purgedUntil}` : 'Purge the officer corps…'),
-        h('button.btn.small', { disabled: (p.rotateAt ?? -1) > s.week, title: 'Move commanders around so none builds a following: loyalty up a little, a plot may break up, armies lose a little organisation.', onclick: () => ctx.send({ type: 'rotateCommanders' }) }, (p.rotateAt ?? -1) > s.week ? `Reshuffled (again in ${p.rotateAt - s.week} wk)` : 'Rotate commanders'),
+        h('button.btn.small', { disabled: (p.rotateAt ?? -1) > s.week, title: 'Move commanders around so none builds a following: loyalty up a little, and a plot may break up.', onclick: () => ctx.send({ type: 'rotateCommanders' }) }, (p.rotateAt ?? -1) > s.week ? `Reshuffled (again in ${p.rotateAt - s.week} wk)` : 'Rotate commanders'),
         h('button.btn.small', { class: p.guard ? 'primary' : '', title: `Elite units picked for loyalty: a coup rarely succeeds against them, but the regular army resents it. ${money(p.guardCost)} a week.`, onclick: () => ctx.send({ type: 'coupGuard', on: !p.guard }) }, p.guard ? 'Presidential guard: on' : `Presidential guard (${money(p.guardCost)}/wk)`),
         me.gov !== 'autocracy' ? h('button.btn.small.danger', { onclick: () => emergency(ctx) }, 'Assume emergency powers…') : null,
         p.regime?.kind === 'junta' ? h('button.btn.small', { onclick: () => civilian(ctx) }, 'Hand power back to civilians…') : null)),
@@ -56,7 +56,7 @@ async function pay(ctx) {
 }
 
 async function purge(ctx) {
-  if (await confirmBox('Purge the officer corps?', 'Arrest suspect officers and promote loyalists. No one will dare move for six months, but our armies lose a quarter of their organisation, and in a democracy it is unpopular.', { danger: true, ok: 'Purge' })) {
+  if (await confirmBox('Purge the officer corps?', 'Arrest suspect officers and promote loyalists. No one will dare move for six months, but some armies lose experienced generals, and in a democracy it is unpopular.', { danger: true, ok: 'Purge' })) {
     if (!(await ctx.send({ type: 'purge' }))) ctx.hint('The officer corps has been purged. No plots for six months.', 'good', 4000);
   }
 }

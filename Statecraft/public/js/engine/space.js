@@ -3,7 +3,7 @@
 // Spy satellites (four or more) let a country see every army and fleet on Earth in exact numbers. Navigation
 // satellites (a constellation of six or more: GPS, BeiDou, GLONASS, Galileo) make missiles, bombs and attacks
 // more accurate; countries without their own borrow an ally's, or a neutral power's civilian signal, which an
-// enemy can switch off. Communications satellites (four or more) keep armies and fleets organised.
+// enemy can switch off. Communications satellites (four or more) get wounded soldiers back to their units, and fleets back in order, faster.
 // Anti-satellite missiles can blind an enemy, but every kill leaves debris that threatens everyone's
 // satellites. Crewed flight, a space station, a Moon landing and a Mars mission bring prestige, more so for
 // whoever gets there first.
@@ -13,7 +13,7 @@ import { clamp, chance, rand, news, alert, alive, atWar, allied, addRel, money }
 export const SATS = {
   spy: { name: 'Spy satellites', one: 'spy satellite', need: 4, cost: 2, years: 6, note: 'Four or more: every army and fleet on Earth in exact numbers.' },
   nav: { name: 'Navigation satellites', one: 'navigation satellite', need: 6, cost: 0.8, years: 15, note: 'Six or more: our own GPS. Missiles, bombs and attacks hit harder, and no enemy can switch it off.' },
-  comms: { name: 'Communications satellites', one: 'communications satellite', need: 4, cost: 0.5, years: 11, note: 'Four or more: armies and fleets recover their organisation a quarter faster.' },
+  comms: { name: 'Communications satellites', one: 'communications satellite', need: 4, cost: 0.5, years: 11, note: 'Four or more: armies get their wounded back, and fleets their readiness, a quarter faster.' },
 };
 export const LAUNCH_WEEKS = 12;
 export const MIN_LAUNCH_TECH = 5;

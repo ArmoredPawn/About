@@ -8,10 +8,10 @@ import { AXES, AXIS_KEYS, MATCHUPS, SYNERGIES, draftWeeks, draftCost } from '../
 // Effects in words, for the option cards
 const FX_WORDS = {
   attack: 'attack', defend: 'defence', mass: 'weight of numbers', attackLoss: 'losses attacking', defendLoss: 'losses defending', tempo: 'speed of advance',
-  speed: 'march speed', fuel: 'fuel burned', breakthrough: 'breakthrough', pincer: 'pincer attacks', orgRecover: 'recovery', roughAttack: 'attack in rough ground',
+  speed: 'march speed', fuel: 'fuel burned', breakthrough: 'breakthrough', pincer: 'pincer attacks', orgRecover: 'wounded back sooner', roughAttack: 'attack in rough ground',
   surprise: 'surprise', armor: 'tank power', fort: 'fortifications', vsBreakthrough: 'stopping breakthroughs', counter: 'counter-attacks', armorDefend: 'tanks in defence',
   militia: 'home guard', partisans: 'partisans in occupied land', urban: 'street fighting', cas: 'close air support', airEdge: 'air superiority', strategic: 'strategic bombing',
-  airlift: 'airlifts', reach: 'supply far from home', forage: 'supply in enemy land', hatred: 'hatred of occupied peoples', noSurrender: 'never surrenders',
+  airlift: 'airlifts', reach: 'supply far from home', forage: 'supply in enemy land', hatred: 'hatred of occupied peoples',
   pocket: 'holding out surrounded', setPiece: 'prepared attacks',
 };
 // Effects where more is worse for us
@@ -20,7 +20,6 @@ const BAD_UP = new Set(['attackLoss', 'defendLoss', 'fuel', 'hatred']);
 function fxChips(fx) {
   return h('span.fx-chips', Object.entries(fx).map(([k, v]) => {
     const word = FX_WORDS[k] ?? k;
-    if (k === 'noSurrender') return h('span.fx.good', word);
     if (k === 'hatred') return h('span.fx.bad', 'occupied peoples hate us');
     const good = BAD_UP.has(k) ? v < 0 : v > 0;
     const amount = k === 'militia' ? `×${(1 + 2 * v).toFixed(1)}` : k === 'airlift' ? `×${(1 + v).toFixed(1)}` : `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%`;

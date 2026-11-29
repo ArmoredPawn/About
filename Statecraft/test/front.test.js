@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
-import { createArmy, CONTACT, zocOf } from '../public/js/engine/military.js';
+import { createArmy, CONTACT, zocOf, updatePockets, pocketCells } from '../public/js/engine/military.js';
 import { CELLS_OF, holderAt, neighbours4, isLand, cellX, cellY, dist, cellAt } from '../public/js/engine/land.js';
 import { startWar } from '../public/js/engine/diplomacy.js';
 import { CITIES } from '../public/js/engine/data/cities.js';
@@ -41,7 +41,8 @@ test('a computer-run country at war puts an army on its front line', () => {
   // To hold a stretch of the line, or (Germany being the stronger) to push on into Poland
   const ok = a.op.kind === 'advance' ? s.regions[a.op.target]?.owner === 'pol' : frontNear(s, 'deu', 'pol', at[0], at[1], CONTACT);
   assert.ok(ok, `it is sent to the Polish front (${a.op.kind} near ${a.op.target})`);
-  assert.match(a.status, /Holding the line|On the march|Moving|Advancing/);
+  // (on Germany's high-speed rail it may already be at the line and attacking)
+  assert.match(a.status, /Holding the line|On the march|Moving|Advancing|Attacking toward/);
 });
 
 test('only an army that means to attack starts a battle: two armies at war can face each other for weeks', () => {
@@ -128,28 +129,34 @@ test('a battle against an army standing on a water cell by the shore is fought, 
 });
 
 // The ground a country holds beyond its own borders, as connected stretches: how many touch ground it held before
-// (bulges in the line) and how many float free (islands)
+// (bulges in the line), how many float free (islands), and how many are pockets: ground the enemy has closed a
+// ring round, which the game knows is cut off (an army that pushed forward and was encircled by a counter-attack)
 function bulges(s, owner) {
+  updatePockets(s);
+  const ringed = new Set(Object.values(s.pocketList ?? {}).filter((p) => p.holder === owner).flatMap((p) => pocketCells(p)));
   const cells = new Set();
   for (const [k, h] of Object.entries(s.occ ?? {})) if (h === owner) cells.add(Number(k));
   const seen = new Set();
   let joined = 0;
   let islands = 0;
+  let pockets = 0;
   for (const c of cells) {
     if (seen.has(c)) continue;
     let home = false;
+    let ring = false;
     const q = [c];
     seen.add(c);
     while (q.length) {
       const x = q.pop();
+      if (ringed.has(x)) ring = true;
       for (const j of neighbours4(x)) {
         if (!isLand(j)) continue;
         if (cells.has(j)) { if (!seen.has(j)) { seen.add(j); q.push(j); } } else if (holderAt(s, j) === owner) home = true;
       }
     }
-    if (home) joined++; else islands++;
+    if (home) joined++; else if (ring) pockets++; else islands++;
   }
-  return { joined, islands, cells: cells.size };
+  return { joined, islands, pockets, cells: cells.size };
 }
 
 test('ground changes hands only along the front: an attack pushes the line forward as one bulge, with no islands behind it', () => {
@@ -168,7 +175,7 @@ test('ground changes hands only along the front: an attack pushes the line forwa
   }
   const b = bulges(s, 'deu');
   assert.ok(b.cells > 10, `the line moved forward (${b.cells} cells taken)`);
-  assert.equal(b.islands, 0, 'nothing taken floats free of the line');
+  assert.equal(b.islands, 0, `nothing taken floats free of the line, short of a pocket the enemy has closed (${b.pockets} pocket${b.pockets === 1 ? '' : 's'})`);
 });
 
 test('a defender whose ground is overrun falls back behind the new line', () => {

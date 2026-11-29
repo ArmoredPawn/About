@@ -122,6 +122,7 @@ export function showRegion(ctx, id) {
       fact('Population', people(pop)), fact('Output', money(gdp)),
       h('div', h('span', 'Terrain'), h('b', `${terrain.name} (×${(terrain.defend ** 0.75).toFixed(2)} defence)`), h('button.btn.small.ghost', { style: { marginTop: '2px', padding: '2px 6px' }, onclick: () => ground(ctx, id) }, 'Ground & passes…')), fact('Garrison', mineHeld || ctrl === me ? troops(gar) : `~${troops(Math.round(gar / 10) * 10)}`),
       fact('Infrastructure', `${infra}/10`), fact('Fortifications', `${fort}/5`),
+      fact('Railways', row[17] >= 2 ? 'High-speed (armies ×4)' : row[17] >= 1 ? 'Railway (armies ×2.5)' : 'None'),
       fact('War damage', `${dmg}%`), fact('Unrest', `${unrest}%`)),
     row[16] ? h('div.warning.bad', { style: { marginTop: '10px' } }, `☢ Radioactive fallout until week ${row[16]}: nothing can be mined, farmed or built here, and troops inside sicken.`) : null,
     provinceCities(ctx, id, { owner, ctrl, gdp, pop }),

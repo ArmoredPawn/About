@@ -322,12 +322,12 @@ test('a leader\'s order goes at once: one click sends the army, and it attacks w
   // A friendly province: it just marches
   assert.equal(g.command('tur', { type: 'armyOrder', id: army.id, kind: 'go', target: 'tur-ea' }), null);
   assert.equal(army.op.kind, 'move');
-  // An enemy province: war is declared and it attacks, even badly disorganised
+  // An enemy province: war is declared and it attacks, even bled down to 30% of its strength
   justify(g, 'tur', g.s.regions['irq-ms'].ctrl);
   assert.equal(g.command('tur', { type: 'armyOrder', id: army.id, kind: 'go', target: 'irq-ms', declare: true }), null);
   assert.ok(g.s.wars.some((w) => w.a === 'tur' && w.b === 'irq'), 'war declared');
   assert.equal(army.op.kind, 'advance');
-  army.org = 5;
+  army.full = army.troops / 0.3;
   let attacked = false;
   const taken = () => [...CELLS_OF['irq-ms']].some((i) => holderAt(g.s, i) === 'tur');
   for (let i = 0; i < 4 && !attacked; i++) { g.tick(); attacked = Boolean(army.battle) || taken(); }
@@ -351,6 +351,8 @@ test('armies march at the speed their research, industry and tanks allow, in rea
   const crossing = (tech, tanks) => {
     const g = game(23, 'tur');
     const c = g.s.countries.tur;
+    // Tech alone: Turkey's high-speed rail (which would carry it 4 times as fast) is taken away here
+    for (const r of Object.values(g.s.regions)) if (r.owner === 'tur') r.rail = 0;
     c.tech.army = tech;
     c.tech.industry = tech;
     c.tanks = Math.max(c.tanks, tanks);
@@ -438,13 +440,13 @@ test('numbers count: a tired, hungry 3M army still beats 1M on open ground and i
     s.countries.rus.short = { oil: 1 };
     return { g, s, r: Object.values(s.armies).find((x) => x.owner === 'rus'), k: Object.values(s.armies).find((x) => x.owner === 'kaz') };
   };
-  // Worn out (organisation 15) and out of oil, the big army still beats the small one and takes its ground
+  // Out of oil, the big army still beats the small one and takes its ground
   {
     const { g, s, r, k } = setup();
     justify(g, 'rus', 'kaz');
     assert.equal(g.command('rus', { type: 'armyOrder', id: r.id, kind: 'attack', enemy: k.id, declare: true }), null);
     const held = () => [...CELLS_OF['kaz-at']].filter((i) => holderAt(s, i) === 'rus').length;
-    for (let w = 0; w < 6 && s.armies[k.id] && k.troops > 600; w++) { for (let i = 0; i < 9; i++) { r.org = Math.min(r.org, 15); g.step(1 / 9); } g.tick(); }
+    for (let w = 0; w < 6 && s.armies[k.id] && k.troops > 600; w++) { for (let i = 0; i < 9; i++) g.step(1 / 9); g.tick(); }
     assert.ok(!s.armies[k.id] || k.troops <= 600, `the 1M army is beaten (${Math.round(k.troops ?? 0)}K left)`);
     assert.ok(held() > 0, 'and its ground taken');
   }
@@ -454,7 +456,7 @@ test('numbers count: a tired, hungry 3M army still beats 1M on open ground and i
     justify(g, 'rus', 'kaz');
     g.command('rus', { type: 'war', target: 'kaz', goal: 'conquest' });
     assert.equal(g.command('kaz', { type: 'armyOrder', id: k.id, kind: 'attack', enemy: r.id }), null);
-    for (let w = 0; w < 6; w++) { for (let i = 0; i < 9; i++) { r.org = 15; g.step(1 / 9); } g.tick(); }
+    for (let w = 0; w < 6; w++) { for (let i = 0; i < 9; i++) g.step(1 / 9); g.tick(); }
     assert.equal(s.regions['rus-ur'].ctrl, 'rus');
   }
 });

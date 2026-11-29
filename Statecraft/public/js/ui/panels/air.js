@@ -67,7 +67,7 @@ export function airDialog(ctx, id) {
     count.textContent = `${num(aircraft)} aircraft`;
     const f = airForecast(ctx, id, aircraft);
     const p = Math.min(1, f.power);
-    const what = mission === 'support' ? `Defenders lose about ${Math.round(7 * f.power)} organisation a week; our attack there hits about ${Math.round(25 * p)}% harder.`
+    const what = mission === 'support' ? `Defenders lose about ${(2.35 * f.power).toFixed(1)}% of their men a week; our attack there hits about ${Math.round(25 * p)}% harder.`
       : mission === 'interdict' ? `Enemy armies there lose about ${Math.round(40 * p)}% of their supply (half that next door).`
         : `About ${Math.round(2 * f.power * 10) / 10} points of damage to output a week.`;
     forecast.replaceChildren(
@@ -112,7 +112,7 @@ export function missileDialog(ctx, id) {
     count.textContent = `${num(n)} missiles`;
     const hits = Math.round(n * (1 - intercept));
     const acc = me.tech.missile / 8;
-    const what = aim === 'army' ? `About ${troops(hits * 0.12 * acc)} casualties${enemyArmies.length ? ` among ${enemyArmies.map((a) => a.name).join(', ')}` : ' in the garrison'}, and lost organisation.`
+    const what = aim === 'army' ? `About ${troops(hits * 0.12 * acc)} casualties${enemyArmies.length ? ` among ${enemyArmies.map((a) => a.name).join(', ')}` : ' in the garrison'}, and more lost to the shock of it.`
       : aim === 'forts' ? (fort ? ((n) => (n ? `Fortifications (level ${fort}) knocked down by about ${n} level${n === 1 ? '' : 's'}.` : `Too few get through to dent the fortifications (level ${fort}).`))(Math.min(fort, Math.floor(hits * acc / 40) + (hits * acc >= 15 ? 1 : 0))) : 'There are no fortifications here.')
         : aim === 'airbase' ? `About ${Math.round(hits * 0.35 * acc)} aircraft destroyed on the ground.`
           : `About ${Math.round(Math.min(35, hits * 0.24 * acc))} points of damage to industry and resources.`;
@@ -147,7 +147,7 @@ export function airOps(ctx, enemies) {
     const last = o.last;
     const total = o.total;
     const result = !last ? 'First sorties this week.'
-      : o.mission === 'support' ? `Last week: defenders lost ${Math.round(last.org)} organisation and ${troops(last.killed)} men. So far: ${troops(total?.killed ?? 0)} hit.`
+      : o.mission === 'support' ? `Last week: defenders lost ${troops(last.killed)} men, killed or wounded. So far: ${troops(total?.killed ?? 0)} hit.`
         : o.mission === 'interdict' ? 'Enemy armies there are short of supply while it lasts.'
           : `Output down ${Math.round((total?.dmg ?? 0) * 100)} points so far.`;
     return h('div.item.clickable', { onclick: () => ctx.openRegion(o.region, true) },

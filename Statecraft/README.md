@@ -35,7 +35,7 @@ every few seconds, armies glide across the map and front lines creep through con
   Warming brings heatwaves, floods, wildfires, storms and failing harvests in hot, dry lands. Carbon taxes and
   pledges made at five-yearly climate summits, kept or broken.
 - **Space:** real 2027 satellite fleets (GPS, BeiDou, GLONASS, Galileo, spy and communications satellites) that let
-  a country see every army on Earth, guide its missiles and keep its forces organised; anti-satellite strikes and
+  a country see every army on Earth, guide its missiles and get its wounded back to the ranks; anti-satellite strikes and
   debris; and the race to crewed flight, a space station, the Moon and Mars.
 - **Money and markets:** every country's currency, stock market and credit rating, moved by interest rates,
   inflation, debt, stability, war, sanctions and the world's mood, and feeding back into inflation, growth, approval
@@ -50,6 +50,14 @@ every few seconds, armies glide across the map and front lines creep through con
   2027), revolutions against hated dictatorships, coups backed through spy networks, and regime change as a peace
   term.
 - **Proxy wars:** arm and fund another country's war, or rebels in someone else's, openly or covertly.
+- **Railways:** a national programme lays a railway network, then high-speed rail, province by province out from
+  the capital. Armies move 2.5× as fast over their own side's railways (4× on high-speed rail), but never over the
+  railways of a country they have invaded, and bombing the lines stops the trains. Countries start with the railways
+  they really have: high-speed networks in China, Japan, much of Europe, Korea, Taiwan and Turkey; conventional ones
+  in the US, Canada, Russia, India and elsewhere.
+- **Armies are their numbers:** no hidden morale or organisation. Fighting, hunger, encirclement and bombing cost
+  men; about a third of battle casualties are wounded who rejoin later. An army fights as the men it has, however
+  many it has lost: only the odds decide a battle.
 - **War, on a front line:** provinces are what the economy counts (output, resources, cities, garrisons, forts);
   the ground is a grid of 50 km cells, and it changes hands only along the front line where the two sides meet, so
   a front runs through the middle of a province, each side gets the output of what it holds, and nothing behind
@@ -65,8 +73,8 @@ every few seconds, armies glide across the map and front lines creep through con
   is made; armies cross other countries only with their permission. Air missions, missile strikes, blockades,
   landings, nuclear weapons, peace treaties and armistices.
 - **Encirclement:** every province draws supply over friendly ground from the capital and heartland. Cut the last path
-  and the forces beyond are a pocket: organisation, fuel and men drain every week until they break out, are relieved,
-  are kept alive by an airlift (as at Stalingrad) or surrender. Coastal pockets whose waters the enemy doesn't hold are
+  and the forces beyond are a pocket: fuel and men drain every week until they break out, are relieved,
+  are kept alive by an airlift (as at Stalingrad) or are destroyed. Coastal pockets whose waters the enemy doesn't hold are
   supplied by sea. Attacks from two sides are pincers; mechanised armies break through, bypass garrisons and keep
   rolling. Invaded peoples raise a home guard, and big cities in the front's path mean street fighting. Defenders hold
   the line: computer-run armies (and yours, with "Support the front") move in to defend a province under attack next

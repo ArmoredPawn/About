@@ -58,7 +58,7 @@ export const AXES = {
     options: {
       mission: { name: 'Mission command', note: 'Officers are told what to achieve, not how: units recover and exploit gaps faster.', fx: { orgRecover: 0.2, breakthrough: 0.1, tempo: 0.05 } },
       central: { name: 'Central control', note: 'Every move planned from the top: steadier, fewer losses, but slower to seize a chance.', fx: { attackLoss: -0.08, defendLoss: -0.06, defend: 0.04, tempo: -0.06 } },
-      commissar: { name: 'Political commissars', note: 'Party officers beside every commander: units never surrender and hold out far longer when surrounded, at a terrible price in lives.', fx: { noSurrender: 1, pocket: 0.45, attackLoss: 0.1 } },
+      commissar: { name: 'Political commissars', note: 'Party officers beside every commander: surrounded units hold out far longer, at a terrible price in lives.', fx: { pocket: 0.45, attackLoss: 0.1 } },
       staff: { name: 'General staff', note: 'Exhaustive planning and war games: an attack prepared for two weeks or more hits much harder.', fx: { setPiece: 0.15, defend: 0.02 } },
     },
   },

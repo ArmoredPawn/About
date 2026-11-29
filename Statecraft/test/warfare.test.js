@@ -43,14 +43,12 @@ test('ground cut off from the heartland is a pocket, and the armies in it weaken
   assert.equal(p.holder, 'pol');
   assert.ok(!pocketOf(s, 'pol-wp'), 'the rest of Poland is still supplied');
   assert.ok(s.news.some((n) => /Encircled: Poland's forces around/.test(n.text)), 'the world hears of it');
-  const org = a.org;
   const men = a.troops;
   a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: 'balanced' };
   week(g);
   assert.ok(a.pocket, 'the army knows it is surrounded');
   assert.ok(a.supply <= 0.25, `supply runs dry (${a.supply})`);
-  assert.ok(a.org < org, 'organisation drains');
-  assert.ok(a.troops < men, 'men are lost');
+  assert.ok(a.troops <= men * 0.98, `men are lost every week inside (${Math.round(100 * (1 - a.troops / men))}% this week)`);
   const view = g.view('pol');
   assert.ok(view.pockets.some((x) => x.id === a.pocket && x.runs.length), 'the pocket is on the map');
   assert.ok(view.armies.find((x) => x.id === a.id).pocket, 'and on the army card');
