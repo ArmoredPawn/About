@@ -175,10 +175,10 @@ const ctx = {
         return true;
       },
       onPoint: (x, y) => { ctx.endTarget(); sendArmyTo(ctx, live(), { x, y }); },
-      // A click on the sea next to a coast: a landing there
+      // A click on the sea next to a coast: go to that coast (across the sea if need be)
       onWater: (x, y) => {
         const coast = Object.keys(PORTS).filter((rid) => Math.hypot(PORTS[rid][0] - x, PORTS[rid][1] - y) < 25).sort((a, b) => Math.hypot(PORTS[a][0] - x, PORTS[a][1] - y) - Math.hypot(PORTS[b][0] - x, PORTS[b][1] - y))[0];
-        if (!coast) return hint('Armies go over land. To land overseas, click the coast you want to land on.', 'info', 5000);
+        if (!coast) return hint('Click the land you want it to go to: it takes ship by itself if it has to cross the sea.', 'info', 5000);
         ctx.endTarget();
         sendArmy(ctx, live(), coast);
       },

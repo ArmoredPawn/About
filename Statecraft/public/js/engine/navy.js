@@ -726,26 +726,6 @@ export function shoreHolders(s, key) {
   return [...new Set((CHOKEPOINTS[key]?.regions ?? []).map((r) => s.regions[r]?.ctrl).filter(Boolean))];
 }
 
-/* ---------- Landings ---------- */
-
-// Can our side put an army ashore here? It needs a fleet of ours or an ally's lying off that coast, at least as
-// strong as the enemy's there. Returns a reason, or null.
-export function landingControl(s, cid, region) {
-  const port = PORTS[region];
-  if (!port) return 'there is no open sea off that coast';
-  const { mine, theirs } = controlAt(s, cid, port[0], port[1], OFF_COAST + 8);
-  if (mine > 0 && mine >= theirs) return null;
-  if (!mine) return `no fleet of ours or an ally's is off that coast. Send a fleet there first (click it, then click the coast)`;
-  return 'enemy fleets control the waters off that coast. Win the sea first';
-}
-
-// The navy escorting an army across: its strength off the landing beaches against the enemy's
-export function crossingOdds(s, cid, region) {
-  const port = PORTS[region];
-  if (!port) return { mine: 0, theirs: 0 };
-  return controlAt(s, cid, port[0], port[1], OFF_COAST + 8);
-}
-
 /* ---------- Computer-run admirals ---------- */
 
 export function aiNavy(s, c) {

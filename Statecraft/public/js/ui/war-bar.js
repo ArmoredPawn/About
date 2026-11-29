@@ -1,5 +1,5 @@
-// The war bar along the bottom of the map: air strikes, missile strikes, amphibious landings and cutting an enemy
-// army's supply line, each one click away. While a strike is aimed, our spies show what is worth hitting in the
+// The war bar along the bottom of the map: air strikes, missile strikes and cutting an enemy army's supply line,
+// each one click away (an army is sent across the sea just by clicking where it should go). While a strike is aimed, our spies show what is worth hitting in the
 // countries they are inside (each province's output and the troops in it); elsewhere we see nothing.
 
 import { h, nationName, troops } from './dom.js';
@@ -19,11 +19,9 @@ export function renderWarBar(ctx, el) {
   const me = s.you;
   const busy = (me.airOps ?? []).reduce((t, o) => t + o.aircraft, 0) + (me.airlifts ?? []).reduce((t, o) => t + o.aircraft, 0);
   const free = Math.max(0, me.aircraft - busy);
-  const mine = s.armies.filter((a) => a.owner === s.me && !a.sea);
   const why = {
     air: !foes.length ? 'Air strikes need a war.' : free < 1 ? 'All our aircraft are busy.' : null,
     missile: !foes.length ? 'Missile strikes need a war.' : me.missiles < 1 ? 'We have no missiles: build some in Military, Weapons.' : null,
-    landing: !mine.length ? 'Form an army first (Military, Troops).' : null,
     cut: !foes.length ? 'Cutting supply lines needs a war.' : free < CUT_AIRCRAFT && me.missiles < CUT_MISSILES ? `It takes ${CUT_AIRCRAFT} free aircraft or ${CUT_MISSILES} missiles.` : null,
   };
   const btn = (key, icon, label, run) => h('button.war-btn', { disabled: Boolean(why[key]), title: why[key] ?? label, onclick: run }, h('span', { 'aria-hidden': 'true' }, icon), h('span', label));
@@ -31,7 +29,6 @@ export function renderWarBar(ctx, el) {
   el.replaceChildren(
     btn('air', '✈', 'Air strike', () => strike(ctx, 'air')),
     btn('missile', '🚀', 'Missile strike', () => strike(ctx, 'missile')),
-    btn('landing', '⚓', 'Amphibious landing', () => landing(ctx)),
     btn('cut', '✂', 'Cut a supply line', () => pickSupplyLine(ctx)));
 }
 
@@ -59,21 +56,6 @@ function strike(ctx, kind) {
   if (!intel.seen.length) ctx.hint(`We have no spies inside ${intel.blind.map((id) => nationName(s, id)).join(' or ')}: we can't see which provinces are worth hitting or where their troops are. Plant agents (Spies) to see it.`, 'warn', 9000);
   else ctx.hint(`Our spies show ${intel.seen.map((id) => nationName(s, id)).join(' and ')}: rings are each province's output, with the troops there.${intel.blind.length ? ` We see nothing inside ${intel.blind.map((id) => nationName(s, id)).join(' or ')}.` : ''}`, 'info', 9000);
   ctx.strikeTarget(kind);
-}
-
-function landing(ctx) {
-  const s = ctx.state;
-  const mine = s.armies.filter((a) => a.owner === s.me && !a.sea);
-  const go = (id) => {
-    ctx.selectArmy(id, true);
-    ctx.hint('Now click an enemy coast across the sea, or the water just off it, to land there. A landing force prepared on its card ("Prepare a landing") crosses up to 2,000 km, even without command of the sea.', 'info', 10000);
-  };
-  if (mine.length === 1) return go(mine[0].id);
-  ctx.target({
-    text: 'Pick the army to land: click one of our armies',
-    onArmy: (id) => { const a = s.armies.find((x) => x.id === id); if (a?.owner !== s.me) return true; ctx.endTarget(); go(id); return true; },
-    onPick: () => ctx.hint('Click one of our armies (the markers on the map).', 'info', 4000),
-  });
 }
 
 function pickSupplyLine(ctx) {

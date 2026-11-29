@@ -852,19 +852,12 @@ export class WorldMap {
     const compact = unit < ARMY_DOTS;
     const w = (compact ? 9 : 34) / unit;
     const hgt = (compact ? 9 : 14) / unit;
-    // Where each army stands; armies at sea are drawn on the way to their landing
+    // Where each army stands (one at sea is where its transports have got to on their route)
     const spot = new Map();
     const placed = [];
     for (const a of [...s.armies].sort((x, y) => (x.owner === s.me ? -1 : 0) - (y.owner === s.me ? -1 : 0))) {
-      let x = a.x ?? GEO[a.region]?.x;
-      let y = a.y ?? GEO[a.region]?.y;
-      if (a.sea && a.sea.from && GEO[a.sea.to]) {
-        const f = GEO[a.sea.from];
-        const g = GEO[a.sea.to];
-        const k = 1 / (1 + Math.max(0, a.sea.left ?? 1));
-        x = f.x + (g.x - f.x) * k;
-        y = f.y + (g.y - f.y) * k;
-      }
+      const x = a.x ?? GEO[a.region]?.x;
+      const y = a.y ?? GEO[a.region]?.y;
       if (x == null) continue;
       // Armies standing together are fanned out so none hides another
       const near = placed.filter((p) => Math.abs(p[0] - x) < w * 0.9 && Math.abs(p[1] - y) < hgt * 0.9).length;
@@ -874,9 +867,11 @@ export class WorldMap {
     for (const a of s.armies) {
       const at = spot.get(a.id);
       if (!at) continue;
-      if (a.exact && a.sea && a.sea.from && GEO[a.sea.to]) {
-        arrows.push(() => arrowPath([{ x: at[0], y: at[1] }, GEO[a.sea.to]], colorOf(a.owner), unit, true));
-        drawn.push(['sea', at, a.sea.to, colorOf(a.owner)]);
+      if (a.exact && a.sea && GEO[a.sea.to]) {
+        // The rest of its voyage: the sea lanes still ahead of it, to the landing
+        const pts = seaAhead(at, a.sea.route ?? [], GEO[a.sea.to]);
+        arrows.push(() => routeLine(pts, colorOf(a.owner), unit, true));
+        drawn.push(['sea', pts]);
       } else if (a.exact && a.path?.length && !a.battle && !(a.thrust && !a.sea)) {
         // Ours and our allies', and an enemy's when our spies are deep inside its government: its route
         const pts = [{ x: a.x, y: a.y }, ...a.path.map(([x, y]) => ({ x, y }))];
@@ -1200,7 +1195,6 @@ export class WorldMap {
       const custom = t.path?.(id);
       if (custom) pts = [GEO[t.from], ...custom.map((x) => GEO[x])];
       else if (t.path) pts = null;
-      else if (t.kind === 'invade') pts = [GEO[t.from], GEO[id]];
       else {
         const path = route(fauxState(this.state), this.state.me, t.from, id, { offensive: t.kind === 'attack' });
         if (path) pts = [GEO[t.from], ...path.map((x) => GEO[x])];
@@ -1539,6 +1533,28 @@ function syncChildren(parent, nodes) {
 const sig = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? Math.round(x * 100) / 100 : x));
 
 // An army's route over the land: a dotted (march) or solid (attack) line through its waypoints, with an arrowhead
+// The part of a voyage still ahead of an army at sea: from where it is, along the sea-lane waypoints it hasn't passed
+// yet, to the coast it is bound for
+function seaAhead(at, route, landing) {
+  const [x, y] = at;
+  const near = (px) => px + Math.round((x - px) / W) * W;
+  // The leg it is on: the segment of the route passing closest to it
+  let best = 0;
+  let bestD = Infinity;
+  let prev = null;
+  route.forEach(([rx, ry], k) => {
+    const bx = near(rx);
+    const [ax, ay] = prev ?? [bx, ry];
+    const dx = bx - ax;
+    const dy = ry - ay;
+    const t = dx || dy ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))) : 0;
+    const d = Math.hypot(ax + dx * t - x, ay + dy * t - y);
+    if (d < bestD) { bestD = d; best = k; }
+    prev = [bx, ry];
+  });
+  return [{ x, y }, ...route.slice(best).map(([px, py]) => ({ x: px, y: py })), landing];
+}
+
 function routeLine(points, color, unit, dashed) {
   const x0 = points[0].x;
   let d = '';

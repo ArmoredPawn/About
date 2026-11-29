@@ -20,8 +20,9 @@ every few seconds, armies glide across the map and front lines creep through con
 - **Navies:** every fleet sits at its exact spot on the water. Form one at any of your ports, click it, then click
   anywhere on the sea: it sails the shortest way round the land (through the straits and canals) to hold position,
   blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Enemy fleets that come within
-  about 450 km fight; a beaten fleet runs into port to refit. Landing an army overseas needs a fleet lying off that
-  coast, at least as strong as the enemy's there.
+  about 450 km fight; a beaten fleet runs into port to refit. An army sent anywhere it can't reach over land takes
+  ship by itself: it marches to a port, sails at 60% of a fleet's speed and lands; enemy fleets on the way sink
+  transports, ours shield them.
 - **Peoples:** every province has a people and a loyalty to whoever rules it. Conquered peoples resist with partisans
   and uprisings that can hand a province back; real independence movements (Catalonia, Scotland, Quebec, Kashmir,
   Tibet, Kurdistan, Balochistan…) can be granted autonomy, cracked down on or offered a referendum. Wars drive
@@ -96,7 +97,7 @@ every few seconds, armies glide across the map and front lines creep through con
 - **Supplies and supply lines:** every army eats fuel, food and munitions; beyond its borders it lives at the end of a
   supply line that costs money each week and that the enemy can bomb. With nothing getting through, it lasts two weeks,
   then falls apart fast.
-- **The war bar** (bottom of the map): air strikes, missile strikes (fear, and nationalism), amphibious landings and
+- **The war bar** (bottom of the map): air strikes, missile strikes (fear, and nationalism) and
   cutting supply lines, one click each. Spies inside an enemy show its output and troops while you aim.
 - **Spies and satellites:** a network inside a country shows its designs, army numbers and supplies, stockpiles, war
   plans, secret trade and where some of its fleets are going; each spy satellite counts a share of the world's

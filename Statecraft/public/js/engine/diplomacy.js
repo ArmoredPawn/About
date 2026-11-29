@@ -368,7 +368,7 @@ export function respond(s, cid, id, accept, { price } = {}) {
   const from = nameOf(s, p.from);
   const to = nameOf(s, p.to);
   if (!accept) {
-    if (p.kind === 'access') alert(s, p.from, `${to} refused our troops passage. They can't cross ${to}: the only way through now is to defeat it in a war (Diplomacy, or its provinces on the map).`, 'warn', { country: p.to });
+    if (p.kind === 'access') alert(s, p.from, `${to} refused our troops passage. They can't march across ${to}: they will go round by sea instead, or a war against it opens the way (Diplomacy, or its provinces on the map).`, 'warn', { country: p.to });
     else alert(s, p.from, `${to} declined: ${describe(s, p)}.`, 'warn');
     if (p.kind === 'callToArms') {
       const c = s.countries[cid];

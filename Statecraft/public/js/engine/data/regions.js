@@ -498,7 +498,7 @@ export const ATLAS_NAMES = {
   zaf: ['South Africa'], cze: ['Czechia'],
 };
 
-// Straits and short crossings that armies can march over without an amphibious landing
+// Straits and short crossings that armies can march over without taking ship
 export const CROSSINGS = [
   ['jpn-hk', 'jpn-th'], ['jpn-ky', 'jpn-cg'], ['ita-si', 'ita-ca'], ['chn-hn', 'chn-gd'], ['idn-jk', 'idn-sm'],
   ['idn-jt', 'idn-bn'], ['phl-mn', 'phl-vi'], ['phl-vi', 'phl-mi'], ['dnk-cp', 'dnk-jt'], ['dnk-cp', 'swe-gb'],

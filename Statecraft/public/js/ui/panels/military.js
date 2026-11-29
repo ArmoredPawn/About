@@ -3,7 +3,7 @@
 
 import { h, flag, money, nationName, regionName, troops, bar, num } from '../dom.js';
 import { BUILD, lineProblem, hasLine, LINE_SETUP } from '../../engine/economy.js';
-import { TRAITS, AGGRESSION, MIN_ARMY, draftCost, buildupCost, buildupWeeks, LANDING_RANGE } from '../../engine/military.js';
+import { TRAITS, AGGRESSION, MIN_ARMY, draftCost } from '../../engine/military.js';
 import { BARRELS } from '../../engine/core.js';
 import { CAPITALS } from '../map.js';
 import { GEO, ORDER } from '../../engine/data/geo.js';
@@ -172,9 +172,9 @@ export function armyCard(ctx, a, compact = false) {
     a.fuel ? h('div.meta', { title: 'Oil burned each week. Fighting burns the most (tanks, trucks, generators); holding a province very little. Without the oil, tanks stall and the army slows to a crawl.' },
       `⛽ ${barrels(a.fuel.now)} of oil a week now`, h('span.faint', ` · holding ${barrels(a.fuel.hold)}, marching ${barrels(a.fuel.march)}, fighting ${barrels(a.fuel.fight)}`)) : null,
     a.needs ? suppliesBlock(ctx, a, true) : null,
-    a.buildup ? h('div.meta', { class: a.buildup.ready <= s.week ? 'good' : '' }, a.buildup.ready <= s.week
-      ? `⚓ Landing force ready at ${regionName(a.buildup.region)}: it can cross to any coast within ${LANDING_RANGE.toLocaleString('en')} km, even without command of the sea.`
-      : `⚓ Building up for a landing: ready in week ${a.buildup.ready}.`) : null,
+    a.sea?.to ? h('div.meta', { title: 'Troop transports sail at 60% of the speed of our warships. Enemy fleets in the waters it crosses sink some of them; our fleets there shield them.' },
+      `⚓ At sea, bound for ${regionName(a.sea.to)}: lands in about ${Math.max(0.5, Math.round((a.sea.left ?? 0) * 2) / 2)} week${(a.sea.left ?? 0) > 1 ? 's' : ''}`) : null,
+    !a.sea && a.op?.voyage ? h('div.meta', `⚓ Marching to ${regionName(a.op.voyage.from)} to take ship for ${regionName(a.op.voyage.to)}`) : null,
     a.sea ? null : h('div.row.gap.small', { style: { marginTop: '6px' }, onclick: (e) => e.stopPropagation() },
       h('label.row.gap', { style: { cursor: 'pointer', alignItems: 'center' }, title: 'The army takes one enemy province after another, nearest first, until no country at war with us holds ground within reach, or it is destroyed.' },
         h('input', { type: 'checkbox', checked: Boolean(a.auto), onchange: (e) => ctx.send({ type: 'armyAuto', id: a.id, on: e.target.checked }) }),
@@ -186,7 +186,6 @@ export function armyCard(ctx, a, compact = false) {
     a.sea ? null : h('div.actions', { onclick: (e) => e.stopPropagation() },
       h('button.btn.small.primary', { onclick: () => ctx.selectArmy(a.id, true) }, 'Send…'),
       a.op?.kind !== 'hold' || a.path?.length ? h('button.btn.small', { title: 'Stop where it stands and hold the ground around it. It defends if attacked, but starts no fight.', onclick: () => ctx.send({ type: 'armyOrder', id: a.id, kind: 'hold' }) }, 'Hold here') : null,
-      canPrepareLanding(ctx, a) ? h('button.btn.small.ghost', { onclick: () => prepareLanding(ctx, a) }, 'Prepare a landing…') : null,
       h('button.btn.small.ghost', { onclick: () => reinforce(ctx, a) }, 'Reinforce'),
       others.length ? h('button.btn.small.ghost', { onclick: () => ctx.send({ type: 'armyMerge', ids: [a.id, ...others.map((o) => o.id)] }) }, 'Merge here') : null,
       h('button.btn.small.ghost', { onclick: () => rename(ctx, a) }, 'Rename'),
@@ -276,23 +275,6 @@ function airliftDialog(ctx, a) {
 export function barrels(q) {
   const m = (q ?? 0) * BARRELS;
   return m >= 10 ? `${Math.round(m)}M bbl` : m >= 0.1 ? `${m.toFixed(1)}M bbl` : `${Math.round(m * 1000)}K bbl`;
-}
-
-function canPrepareLanding(ctx, a) {
-  const s = ctx.state;
-  return !a.buildup && GEO[a.region]?.coast && s.regions[ctx.regionIndex[a.region]]?.[1] === s.me;
-}
-
-async function prepareLanding(ctx, a) {
-  const me = ctx.state.you;
-  const cost = buildupCost(me, a);
-  const weeks = buildupWeeks(me);
-  if (await confirmBox(`Prepare ${a.name} for a landing?`, h('div.stack',
-    h('p', `Landing craft, transports, beach engineers and stores for ${troops(a.troops)} troops: ${money(cost)} from defence funds, ready in ${weeks} weeks.`),
-    h('p.muted.small', `Once ready, the army can land on any coast within ${LANDING_RANGE.toLocaleString('en')} km, even if we don't control the sea (enemy warships on the way will sink some transports), and it hits the beaches far harder than a hasty landing. A build-up this size can't be hidden: any country with spies inside ours, or spy satellites, will see it coming.`)), { ok: 'Start the build-up' })) {
-    const err = await ctx.send({ type: 'armyLanding', id: a.id });
-    if (!err) ctx.toast(`${a.name} is building up for a landing: ready in ${weeks} weeks.`, 'info');
-  }
 }
 
 // Provinces we hold, front lines first (then the capital), for choosing where an army forms
@@ -386,7 +368,7 @@ function forces(ctx) {
         row('Armoured vehicles', num(me.vehicles ?? 0), 'trucks and carriers: faster marches, better supply'),
         row('Combat aircraft', num(me.aircraft), `${num(me.airOps.reduce((t, o) => t + o.aircraft, 0))} on campaigns`),
         row('Warships & submarines', num(me.ships), `${num(Object.values(me.blockades).reduce((t, v) => t + v, 0))} blockading`),
-        row('Aircraft carriers', num(me.carriers), me.carriers ? 'unlimited naval reach' : 'landings limited by range'),
+        row('Aircraft carriers', num(me.carriers), me.carriers ? 'aircraft reach any distance at sea' : 'aircraft reach limited by range'),
         row('Missiles', num(me.missiles)),
         row('Nuclear warheads', num(me.nukes), me.nukeProgram.on ? `weapons programme ${Math.round(me.nukeProgram.progress * 100)}%` : ''),
         row('Losses so far', troops(me.losses))))),

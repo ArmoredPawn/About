@@ -11,14 +11,14 @@ import {
   clamp, rand, chance, pick, news, alert as briefing, nameOf, nation, isMinor, atWar, allied, enemiesOf, friendlyGround, fuelCut,
   onSameSide, addRel, nextId, troopsLabel, alive, money, warsAccepted, rel, warBetween, hasNetwork,
 } from './core.js';
-import { navyStep, navyTick, landingControl, crossingOdds, controlAt, PORTS, OFF_COAST } from './navy.js';
+import { navyStep, navyTick, controlAt, PORTS, OFF_COAST, fleetSpeed, seaRoute, KM_PER_PX, mapDistance } from './navy.js';
 import { shippingStep } from './shipping.js';
 import { citiesIn } from './cities.js';
 import { fx as doctrineFx, matchup, noteFighting } from './doctrine.js';
 import {
   cellAt, cellX, cellY, cellXY, regionAt, holderAt, setHolder, rebase, landPath, nearestLand, provinceCell, supplyMap, cutOff, CELLS_OF,
   CITIES_AT, dist, terrainAt, provinceShares, neighbours4, isLand, cellRuns, normaliseOcc, CELL as CELL_SIZE, GW as GRID_W, GH as GRID_H,
-  railBoost,
+  railBoost, landmassOf,
 } from './land.js';
 import { gpsCoverage, commsReady, satSees } from './space.js';
 import { PROVINCES } from './data/regions.js';
@@ -330,7 +330,7 @@ export function noRouteReason(s, owner, from, to) {
     const names = block.map((h) => nameOf(s, h)).join(' and ');
     return `The only way to ${regionName(to)} crosses ${names}, which ${block.length > 1 ? 'don\'t' : 'doesn\'t'} let our troops through. Ask for military access (Diplomacy), or declare war and fight through.`;
   }
-  return `There is no land route to ${regionName(to)}.${GEO[to].coast ? ' Try an amphibious landing.' : ''}`;
+  return `There is no land route to ${regionName(to)}.`;
 }
 
 /* ---------- Orders ---------- */
@@ -413,51 +413,122 @@ export function hypotheticalWar(s, me, foe) {
   return { ...s, alliances, wars: [...s.wars, { a: me, b: foe }] };
 }
 
-// Why a landing from `from` on `target` can't go ahead, or null if it can. `c` needs an id. A landing needs a
-// fleet of ours (or an ally's) in the sea off the target's coast, at least as strong as the enemy's there, or a
-// prepared build-up (landing craft, transports, stores: the months before D-Day) for a crossing within range.
-export const LANDING_RANGE = 2000; // km a prepared landing can cross
-export function landingProblem(s, c, from, target, prepared = false) {
-  if (!GEO[from].coast || s.regions[from].ctrl !== c.id) return 'The army isn\'t in a coastal province you hold, so it has no port to sail from.';
-  if (!GEO[target].coast) return `${regionName(target)} is landlocked: there is no water to land from.`;
-  if (prepared) {
-    if (distanceKm(from, target) > LANDING_RANGE) return `${regionName(target)} is beyond the reach of our landing craft (${Math.round(distanceKm(from, target)).toLocaleString('en')} km; ${LANDING_RANGE.toLocaleString('en')} km at most).`;
-    return null;
-  }
-  const sea = landingControl(s, c.id, target);
-  if (sea) return `No landing at ${regionName(target)}: ${sea}. Or prepare a landing (the army's card) to cross without command of the sea.`;
-  return null;
+/* ---------- Crossing the sea ---------- */
+//
+// Any order an army can't carry out over land goes by sea. It marches to the best port its side holds on its own
+// stretch of land, takes ship, sails the sea lanes to the port nearest where it is going (on that stretch of land),
+// and lands there, storming the beaches if the coast is the enemy's; then it goes on to where it was sent. Troop
+// transports are slower than warships, and loading and landing take time. Nothing stops a crossing: enemy fleets in
+// the waters it crosses sink transports (men lost), and our own fleets there shield them.
+
+// How fast troop transports sail, km a week: 60% of the country's warships
+export const transportSpeed = (s, owner) => fleetSpeed(s, owner) * 0.6;
+// Weeks to put an army on ships and to land it again
+export const BOARDING = 0.5;
+
+// The shore a port serves: the land cell of its province nearest the harbour
+const SHORES = new Map();
+function portShore(id) {
+  if (!SHORES.has(id)) SHORES.set(id, PORTS[id] ? nearestLand(PORTS[id][0], PORTS[id][1], (i) => regionAt(i) === id) : -1);
+  return SHORES.get(id);
 }
 
-/* ---------- Preparing a landing ---------- */
-
-// The build-up for a crossing: landing craft, transports, beach engineers, stores. Weeks of work in plain sight.
-export const buildupCost = (c, a) => (a.troops * 0.006 + a.tanks * 0.003) * (0.45 + 0.55 * Math.min(1.2, (c.gdp / Math.max(0.01, c.pop)) / 60));
-export const buildupWeeks = (c) => Math.max(4, 8 - Math.floor((c.tech?.naval ?? 4) / 3));
-export const landingReady = (s, a) => Boolean(a.buildup && a.buildup.ready <= s.week && a.buildup.region === a.region);
-
-export function prepareLanding(s, c, a) {
-  if (!a || a.owner !== c.id) return 'That army is not yours.';
-  if (a.sea) return 'The army is already at sea.';
-  if (!GEO[a.region].coast || s.regions[a.region].ctrl !== c.id) return 'The army must be in a coastal province we hold.';
-  if (a.buildup?.region === a.region) return landingReady(s, a) ? 'The landing force is ready.' : `The build-up is under way: ready in week ${a.buildup.ready}.`;
-  const cost = buildupCost(c, a);
-  if (cost > c.milFunds + c.treasury) return `The build-up costs ${money(cost)}; you have ${money(c.milFunds + c.treasury)}.`;
-  const fromFunds = Math.min(c.milFunds, cost);
-  c.milFunds -= fromFunds;
-  c.treasury -= cost - fromFunds;
-  a.buildup = { region: a.region, since: s.week, ready: s.week + buildupWeeks(c), cost };
-  a.status = `Preparing a landing at ${regionName(a.region)}`;
-  // Hundreds of landing craft and a port full of troops can't be hidden: spy networks inside us and anyone
-  // with reconnaissance satellites see it
-  for (const o of Object.values(s.countries)) {
-    if (o.id === c.id || !alive(s, o.id)) continue;
-    const spies = (o.spies?.[c.id]?.agents ?? 0) >= 2 && s.week - (o.spies[c.id].since ?? s.week) >= 4;
-    const eyes = satSees(s, o.id) && (enemiesOf(s, c.id).has(o.id) || rel(s, o.id, c.id) < 0);
-    if (!spies && !eyes) continue;
-    briefing(s, o.id, `${eyes && !spies ? 'Our satellites show' : 'Our agents report'} a massive build-up at ${regionName(a.region)} (${c.name}): landing craft, transports and about ${troopsLabel(Math.round(a.troops / 10) * 10)} troops. An invasion across the sea is being prepared, ready in about ${buildupWeeks(c)} weeks.`, 'war', { region: a.region });
+// The length of a line of waypoints from a starting point, in km
+function lineKm(from, pts) {
+  let km = 0;
+  let [x, y] = from;
+  for (const [px, py] of pts) {
+    km += Math.hypot(px - x, py - y);
+    x = px;
+    y = py;
   }
-  return null;
+  return km * KM_PER_PX;
+}
+
+// A voyage for an army to a point it can't reach over land: { op, path, status } to march to the port and sail
+// (or { embark } to sail at once), or { error } if there is no port to sail from or coast to land on.
+// then: what to do once landed ({ kind, target, at, enemy }).
+function planVoyage(s, c, army, p, then, aggr) {
+  const goal = nearestLand(p.x, p.y);
+  const mass = landmassOf(goal);
+  // Where to land: the port nearest the destination on its stretch of land, on ground that is ours, a friend's,
+  // or an enemy's (never a neutral's)
+  let landing = null;
+  for (const id of Object.keys(PORTS)) {
+    const shore = portShore(id);
+    if (shore < 0 || landmassOf(shore) !== mass || !s.regions[id]) continue;
+    const h = holderAt(s, shore);
+    if (!h || (!friendlyGround(s, c.id, h) && !atWar(s, c.id, h))) continue;
+    const d = dist(cellX(shore), cellY(shore), p.x, p.y);
+    if (!landing || d < landing.d) landing = { id, d };
+  }
+  if (!landing) return { error: `There is no coast near ${regionName(p.region)} that our troops could land on.` };
+  // Where to sail from: a port our side holds on the army's own stretch of land. The few likeliest by a straight-line
+  // guess, then the real roads and sea lanes decide.
+  const here = nearestLand(army.x, army.y);
+  const home = landmassOf(here);
+  const march = Math.max(50, marchSpeed(s, army));
+  const sail = transportSpeed(s, c.id);
+  const lp = PORTS[landing.id];
+  const ports = Object.keys(PORTS).filter((id) => {
+    const shore = portShore(id);
+    return shore >= 0 && landmassOf(shore) === home && friendlyGround(s, c.id, holderAt(s, shore));
+  });
+  if (!ports.length) return { error: `${army.name} has no port on our side to sail from.` };
+  const guess = (id) => dist(army.x, army.y, cellX(portShore(id)), cellY(portShore(id))) * KM_PER_PX / march
+    + mapDistance(PORTS[id][0], PORTS[id][1], lp[0], lp[1]) * KM_PER_PX / sail;
+  let best = null;
+  for (const id of ports.sort((a, b) => guess(a) - guess(b)).slice(0, 4)) {
+    const shore = portShore(id);
+    const near = dist(army.x, army.y, cellX(shore), cellY(shore)) < CELL_SIZE * 1.5;
+    const walk = near ? [] : landPath(s, c.id, [army.x, army.y], cellXY(shore), { avoid: enemyZones(s, c.id) });
+    if (!walk) continue;
+    const route = id === landing.id ? [lp] : seaRoute(PORTS[id], lp);
+    if (!route) continue;
+    const weeks = lineKm([army.x, army.y], walk) / march + BOARDING + lineKm(PORTS[id], route) / sail;
+    if (!best || weeks < best.weeks) best = { id, shore, walk, route, weeks };
+  }
+  if (!best) return { error: `There is no way by sea from our ports to ${regionName(landing.id)}.` };
+  const voyage = { from: best.id, to: landing.id, route: best.route.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), then };
+  const weeks = Math.max(1, Math.round(best.weeks));
+  if (!best.walk.length) return { embark: voyage, status: `Taking ship at ${regionName(best.id)} for ${regionName(landing.id)}, about ${weeks} week${weeks === 1 ? '' : 's'} away` };
+  return {
+    op: { kind: 'move', target: best.id, at: cellXY(best.shore), aggr, voyage },
+    path: best.walk,
+    status: `Marching to ${regionName(best.id)} to take ship for ${regionName(landing.id)} (about ${weeks} week${weeks === 1 ? '' : 's'} in all)`,
+  };
+}
+
+// At the port: the army goes aboard and sails
+function embark(s, a, c, voyage) {
+  const km = lineKm(PORTS[voyage.from], voyage.route);
+  const weeks = BOARDING + km / transportSpeed(s, c.id);
+  placeArmy(a, ...PORTS[voyage.from]);
+  a.sea = { from: voyage.from, to: voyage.to, route: voyage.route, left: weeks, total: weeks, then: voyage.then };
+  a.op = { kind: 'hold', target: voyage.to, at: voyage.then?.at ?? cellXY(provinceCell(voyage.to)), aggr: a.op?.aggr ?? 'balanced' };
+  a.path = [];
+  a.battle = null;
+  a.attacking = null;
+  a.status = `At sea, bound for ${regionName(voyage.to)}`;
+}
+
+// Puts an army at sea a share of the way along its route
+function placeAtSea(a, from, route, share) {
+  const total = lineKm(from, route);
+  let want = total * share;
+  let [x, y] = from;
+  for (const [px, py] of route) {
+    const seg = Math.hypot(px - x, py - y) * KM_PER_PX;
+    if (seg >= want && seg > 0) {
+      const k = want / seg;
+      placeArmy(a, x + (px - x) * k, y + (py - y) * k);
+      return;
+    }
+    want -= seg;
+    x = px;
+    y = py;
+  }
+  placeArmy(a, x, y);
 }
 
 /* ---------- Automatic capture ---------- */
@@ -576,28 +647,31 @@ function orderPoint(s, { target, x, y, enemy }) {
 // The enemy armies a march order steers clear of
 const enemyZones = (s, owner) => Object.values(s.armies).filter((b) => !b.sea && b.x != null && atWar(s, owner, b.owner)).map((b) => [b.x, b.y, CONTACT]);
 
-// Works out an order without carrying it out: { error } or the new operation
-function planOrder(s, c, army, { kind, target, x, y, enemy, aggr = 'balanced' }) {
+// Works out an order without carrying it out: { error } or the new operation. Anywhere it can't reach over land it
+// goes by sea (planVoyage), unless noSea (an army that has just landed doesn't set sail again).
+function planOrder(s, c, army, { kind, target, x, y, enemy, aggr = 'balanced', noSea = false }) {
   if (!army || army.owner !== c.id) return { error: 'That army is not yours.' };
   if (!AGGRESSION[aggr]) aggr = 'balanced';
   if (army.sea) return { error: `${army.name} is at sea and can't take new orders until it lands.` };
   if (army.x == null) placeArmy(army, ...cellXY(provinceCell(army.region)));
   const here = [army.x, army.y];
   if (kind === 'hold' && target == null && x == null && !enemy) return { op: { kind: 'hold', target: army.region, at: here, aggr }, path: [], status: `Holding near ${regionName(army.region)}` };
-  if (kind === 'invade') return planLanding(s, c, army, target, aggr);
+  // (An old order kind: a landing is now just an order to go somewhere across the sea)
+  if (kind === 'invade') kind = 'advance';
   const p = orderPoint(s, { target, x, y, enemy });
   if (!p) return { error: 'Pick a point on land.' };
   const cell = cellAt(p.x, p.y);
   const holder = holderAt(s, cell);
   const name = regionName(p.region);
+  const bySea = (then, why) => (noSea ? { error: why } : planVoyage(s, c, army, p, then, aggr));
   // An enemy army: go after it
   if (enemy) {
     const e = s.armies[enemy];
     if (!e || e.sea) return { error: 'That army is out of reach.' };
     if (!atWar(s, c.id, e.owner)) return { error: `You are not at war with ${nameOf(s, e.owner)}. Declare war first.` };
     const path = landPath(s, c.id, here, [p.x, p.y], { offensive: true });
-    if (!path) return { error: `There is no way over land to ${nameOf(s, e.owner)}'s ${e.name}.` };
-    return { op: { kind: 'attack', enemy, target: e.region, at: [p.x, p.y], from: here, aggr }, path, status: `Going after ${nameOf(s, e.owner)}'s ${e.name}` };
+    if (path) return { op: { kind: 'attack', enemy, target: e.region, at: [p.x, p.y], from: here, aggr }, path, status: `Going after ${nameOf(s, e.owner)}'s ${e.name}` };
+    return bySea({ kind: 'attack', enemy, target: e.region, at: [p.x, p.y] }, `There is no way over land to ${nameOf(s, e.owner)}'s ${e.name}.`);
   }
   if (holder == null) return { error: 'Pick a point on land.' };
   // An attack on a country we are at peace with (an ally's ground too) needs a war first
@@ -608,28 +682,13 @@ function planOrder(s, c, army, { kind, target, x, y, enemy, aggr = 'balanced' })
     if (walk) return { op: { kind: kind === 'hold' ? 'hold' : 'move', target: p.region, at: [p.x, p.y], aggr }, path: walk, status: walk.length ? `Moving to ${name}` : `Holding near ${name}` };
     const fight = landPath(s, c.id, here, [p.x, p.y], { offensive: true });
     if (fight) return { op: { kind: 'advance', target: p.region, at: [p.x, p.y], aggr, through: true }, path: fight, status: `Fighting through to ${name}` };
-    if (GEO[p.region]?.coast && GEO[army.region]?.coast) return planLanding(s, c, army, p.region, aggr);
-    return { error: noRouteReason(s, c.id, army.region, p.region) };
+    return bySea({ kind: 'move', target: p.region, at: [p.x, p.y] }, noRouteReason(s, c.id, army.region, p.region));
   }
   if (!atWar(s, c.id, holder)) return { error: `${name} is held by ${nameOf(s, holder)}, which we are not at war with. Declare war first.` };
   if (kind === 'hold' || kind === 'move') return { error: `${name} is enemy ground: send the army to advance or attack there.` };
   const path = landPath(s, c.id, here, [p.x, p.y], { offensive: true });
   if (path) return { op: { kind: 'advance', target: p.region, at: [p.x, p.y], aggr }, path, status: `Advancing on ${name}` };
-  const sea = GEO[p.region]?.coast ? planLanding(s, c, army, p.region, aggr) : null;
-  if (sea && !sea.error) return sea;
-  // No way over land, nor by sea: say what is in the way on land (and, for a coast, why no landing)
-  return { error: `${noRouteReason(s, c.id, army.region, p.region)}${sea?.error && !/landlocked/.test(sea.error) ? ` ${sea.error}` : ''}`.replace(' Try an amphibious landing.', '') };
-}
-
-function planLanding(s, c, army, target, aggr) {
-  if (!target || !s.regions[target]) return { error: 'Pick a coast to land on.' };
-  const holder = s.regions[target].ctrl;
-  if (!friendlyGround(s, c.id, holder) && !atWar(s, c.id, holder)) return { error: `You are not at war with ${nameOf(s, holder)}. Declare war first.` };
-  const prepared = landingReady(s, army);
-  const problem = landingProblem(s, c, army.region, target, prepared && Boolean(landingControl(s, c.id, target)));
-  if (problem) return { error: problem };
-  const km = distanceKm(army.region, target);
-  return { op: { kind: 'advance', target, at: cellXY(provinceCell(target)), aggr }, path: [], sea: { from: army.region, to: target, left: Math.ceil(km / 1500) + 1, prepared }, status: `At sea, bound for ${regionName(target)}` };
+  return bySea({ kind: 'advance', target: p.region, at: [p.x, p.y] }, noRouteReason(s, c.id, army.region, p.region));
 }
 
 // Checks an attack as if war were already declared, so a leader can declare war and attack in one step
@@ -645,15 +704,13 @@ export function checkOrder(s, c, army, order) {
 export function orderArmy(s, c, army, order) {
   const plan = planOrder(s, c, army, order);
   if (plan.error) return plan.error;
-  army.op = plan.op;
-  army.path = plan.path;
+  army.op = plan.op ?? { kind: 'hold', target: army.region, at: [army.x, army.y], aggr: AGGRESSION[order.aggr] ? order.aggr : 'balanced' };
+  army.path = plan.path ?? [];
   army.battle = null;
   army.attacking = null;
-  if (plan.sea) {
-    army.sea = plan.sea;
-    if (plan.sea.prepared) { army.prepared = true; army.buildup = null; }
-  }
   army.status = plan.status;
+  // Already at the port: aboard at once
+  if (plan.embark) embark(s, army, c, plan.embark);
   army.orderedAt = s.week;
   return null;
 }
@@ -1106,48 +1163,76 @@ function engage(s, armies, targets) {
 }
 
 function sail(s, a, c, dt) {
-  a.sea.left -= dt;
-  // Enemy fleets in the waters off the landing pick off the transports; our fleets there shield them
-  const { mine, theirs } = crossingOdds(s, c.id, a.sea.to);
-  if (theirs > 0 && a.sea.left > 0) {
-    const lost = 0.06 * dt * theirs / (theirs + mine + 1);
-    a.troops *= 1 - lost;
-    a.tanks *= 1 - lost;
+  const sea = a.sea;
+  // (A voyage begun before routes were sailed: straight for the landing)
+  sea.total ??= Math.max(sea.left, 1);
+  sea.route ??= PORTS[sea.to] ? [PORTS[sea.to]] : [];
+  sea.left -= dt;
+  const from = PORTS[sea.from] ?? [a.x, a.y];
+  // Loading for the first half of the boarding time, then under way, then landing
+  const under = Math.max(1e-6, sea.total - BOARDING);
+  placeAtSea(a, from, sea.route, clamp((sea.total - sea.left - BOARDING / 2) / under, 0, 1));
+  if (sea.left > 0) {
+    // Enemy fleets in the waters it is crossing sink transports; our fleets there shield them
+    const { mine, theirs } = controlAt(s, c.id, a.x, a.y, OFF_COAST + 8);
+    if (theirs > 0) {
+      const share = 0.06 * dt * theirs / (theirs + mine + 1);
+      const men = a.troops * share;
+      a.troops -= men;
+      a.tanks *= 1 - share;
+      c.troops = Math.max(0, c.troops - men);
+      bury(s, a.owner, men);
+      if (a.troops < 1) destroyArmy(s, a, 'was sunk at sea');
+    }
+    return;
   }
-  if (a.sea.left > 0) return;
-  const to = a.sea.to;
+  const to = sea.to;
+  const then = sea.then;
   const port = PORTS[to];
   const beach = port ? nearestLand(port[0], port[1], (i) => regionAt(i) === to) : provinceCell(to);
-  const holder = s.regions[to].ctrl;
-  const from = a.sea.from;
+  const holder = holderAt(s, beach) ?? s.regions[to].ctrl;
   a.sea = null;
+  // The coast is now a neutral's (peace was made while it sailed): back to where it set out
   if (!(beach >= 0) || (!friendlyGround(s, c.id, holder) && !atWar(s, c.id, holder))) {
-    placeArmy(a, ...cellXY(provinceCell(from)));
+    placeArmy(a, ...cellXY(portShore(sea.from) >= 0 ? portShore(sea.from) : provinceCell(sea.from)));
     a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
-    a.status = 'Landing called off; returned to port';
+    a.status = 'Landing called off; back in port';
     return;
   }
   placeArmy(a, ...cellXY(beach));
+  const aggr = a.op.aggr;
+  if (!friendlyGround(s, c.id, holder)) {
+    // Storming the beaches: for a fortnight the landing costs it more men, then the beachhead is just ground like any
+    // other. The landing takes the beach and the shore beside it, unless an enemy army stands right there.
+    a.landing = s.week + 2;
+    const front = { taken: new Map(), changed: [] };
+    const guarded = (i) => Object.values(s.armies).some((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.5);
+    for (const i of [beach, ...neighbours4(beach)]) {
+      const h = holderAt(s, i);
+      if (isLand(i) && h && atWar(s, c.id, h) && (i === beach || !guarded(i))) takeCell(s, a.owner, i, h, front);
+    }
+    if (front.changed.length) s.frontMoved = true;
+    news(s, `${nameOf(s, c.id)}'s troops land in ${regionName(to)}.`, 'war', [c.id, holder]);
+    alert(s, holder, `${nameOf(s, c.id)} has landed about ${troopsLabel(approx(a.troops))} troops in ${regionName(to)}.`, 'war', { region: to });
+  }
+  // Ashore: on to where it was sent (over land now; it doesn't take ship again)
+  const order = then ? { kind: then.kind, target: then.target, x: then.at?.[0], y: then.at?.[1], enemy: then.enemy && s.armies[then.enemy] ? then.enemy : null, aggr, noSea: true } : null;
+  const plan = order ? planOrder(s, c, a, order) : { error: true };
+  if (!plan.error && plan.op) {
+    a.op = plan.op;
+    a.path = plan.path ?? [];
+    a.status = friendlyGround(s, c.id, holder) ? `Landed in ${regionName(to)}; ${plan.status.charAt(0).toLowerCase()}${plan.status.slice(1)}` : `Storming the beaches of ${regionName(to)}`;
+    return;
+  }
   if (friendlyGround(s, c.id, holder)) {
-    a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
+    a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr };
+    a.path = [];
     a.status = `Landed in ${regionName(to)}`;
     return;
   }
-  // Storming the beaches: weaker for a fortnight, then the beachhead is just ground like any other. The landing
-  // takes the beach and the shore beside it, unless an enemy army stands right there, and the front runs round it.
-  a.landing = s.week + 2;
-  const front = { taken: new Map(), changed: [] };
-  const guarded = (i) => Object.values(s.armies).some((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.5);
-  for (const i of [beach, ...neighbours4(beach)]) {
-    const h = holderAt(s, i);
-    if (isLand(i) && h && atWar(s, c.id, h) && (i === beach || !guarded(i))) takeCell(s, a.owner, i, h, front);
-  }
-  if (front.changed.length) s.frontMoved = true;
-  a.op = { kind: 'advance', target: to, at: cellXY(provinceCell(to)), aggr: a.op.aggr };
+  a.op = { kind: 'advance', target: to, at: cellXY(provinceCell(to)), aggr };
   a.path = landPath(s, c.id, [a.x, a.y], a.op.at, { offensive: true }) ?? [];
   a.status = `Storming the beaches of ${regionName(to)}`;
-  news(s, `${nameOf(s, c.id)}'s troops land in ${regionName(to)}.`, 'war', [c.id, holder]);
-  alert(s, holder, `${nameOf(s, c.id)} has landed about ${troopsLabel(approx(a.troops))} troops in ${regionName(to)}.`, 'war', { region: to });
 }
 
 // How hard the ground ahead is to cross without a fight: the garrison and home guard of an enemy province slow an
@@ -1180,6 +1265,11 @@ function march(s, a, c, dt, gar) {
       a.path = landPath(s, a.owner, [a.x, a.y], [e.x, e.y], { offensive: true }) ?? a.path;
       a.op.at = [e.x, e.y];
     }
+  }
+  // At the port it was marching to: aboard, and away
+  if (!a.path.length && a.op.voyage) {
+    embark(s, a, c, a.op.voyage);
+    return;
   }
   if (!a.path.length) {
     // At the objective with enemy armies still close: the advance goes on until they are beaten or gone
@@ -1543,7 +1633,6 @@ function fight(s, b, gar, dt) {
   let attackTroops = 0;
   for (const a of attackers) {
     let p = armyAttackEstimate(s, a, regionId) * (1 + 0.05 * gpsCoverage(s, a.owner)) * (knowsPlans(s, a.owner, holder) ? 1.08 : 1);
-    if ((a.landing ?? -1) > s.week) p *= a.prepared ? 0.75 : 0.5;
     if (a.assault?.prepared) p *= 1 + (dfx(s, a.owner).setPiece ?? 0);
     if ((a.breakout ?? -1) > s.week) p *= 1.25;
     attack += p;
@@ -1627,7 +1716,7 @@ function fight(s, b, gar, dt) {
   let attackLoss = 0;
   for (const a of attackers) {
     const style = AGGRESSION[a.op.aggr ?? 'balanced'].losses * (a.gen.trait === 'aggressive' ? 1.2 : a.gen.trait === 'cautious' ? 0.75 : 1) * Math.max(0.5, 1 + (dfx(s, a.owner).attackLoss ?? 0));
-    const rate = 0.016 * dt * clamp(1 / ratio, 0.35, 2.5) * style * ((a.landing ?? -1) > s.week ? (a.prepared ? 1.4 : 1.8) : 1);
+    const rate = 0.016 * dt * clamp(1 / ratio, 0.35, 2.5) * style * ((a.landing ?? -1) > s.week ? 1.8 : 1);
     const wear = ((a.op.aggr ?? 'balanced') === 'allout' ? 0.02 : 0.015) * dt;
     const lost = a.troops * (rate + wear);
     a.troops -= lost;
@@ -2449,7 +2538,6 @@ function keepToFront(s, a, c) {
   // Computer-run countries at war place their armies themselves (ai.js); this is for a leader's army told to help
   if (!a.assist || a.sea || a.auto || a.path.length || a.battle || a.op.kind !== 'hold') return;
   if (a.pocket && !a.pocketSea) return;
-  if (a.buildup?.region === a.region) return;
   if (!c.human && (s.week - (a.orderedAt ?? -99)) < 2) return;
   if ((a.assistAt ?? 0) > (s.stepNo ?? 0)) return;
   a.assistAt = (s.stepNo ?? 0) + 4;

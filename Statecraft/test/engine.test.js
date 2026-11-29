@@ -174,10 +174,6 @@ test('one click: attacking a country we are allied with declares war, leaves the
   // Without "declare" the order is refused and nothing changes
   assert.match(g.command('tur', { type: 'armyOrder', id: army.id, kind: 'attack', target: 'irq-ms' }), /not at war/);
   assert.equal(g.s.wars.length, 0);
-  // A landing on a landlocked province is refused before any war starts
-  justify(g, 'tur', g.s.regions['irq-ms'].ctrl);
-  assert.match(g.command('tur', { type: 'armyOrder', id: army.id, kind: 'invade', target: 'irq-ms', declare: true }), /landlocked|port/);
-  assert.equal(g.s.wars.length, 0, 'an impossible attack does not start a war');
   justify(g, 'tur', g.s.regions['irq-ms'].ctrl);
   assert.equal(g.command('tur', { type: 'armyOrder', id: army.id, kind: 'attack', target: 'irq-ms', declare: true, aggr: 'allout' }), null);
   assert.ok(g.s.wars.some((w) => w.a === 'tur' && w.b === 'irq'), 'war declared');
@@ -491,23 +487,6 @@ test('navies are fleets on the map: patrols, blockades and sea battles come from
   assert.ok(s.countries.twn.refitUntil > s.week, 'and is refitting in port');
 });
 
-test("a landing needs a fleet in the sea off the coast, at least as strong as the enemy's", async () => {
-  const { landingProblem } = await import('../public/js/engine/military.js');
-  const g = game(4, 'jpn');
-  const s = g.s;
-  justify(g, 'jpn', 'kor');
-  g.command('jpn', { type: 'war', target: 'kor', goal: 'conquest' });
-  const from = Object.keys(s.regions).find((id) => id.startsWith('jpn-') && GEO[id].coast);
-  const target = Object.keys(s.regions).find((id) => id.startsWith('kor-') && GEO[id].coast);
-  assert.match(landingProblem(s, { id: 'jpn' }, from, target), /no fleet of ours/, 'our fleet is still in home waters');
-  for (const k of Object.values(s.fleets)) if (k.owner === 'kor') delete s.fleets[k.id]; // Korea's navy is in port
-  const { PORTS } = await import('../public/js/engine/navy.js');
-  const f = Object.values(s.fleets).filter((x) => x.owner === 'jpn').sort((a, b) => b.ships - a.ships)[0];
-  assert.equal(g.command('jpn', { type: 'fleetOrder', id: f.id, x: PORTS[target][0], y: PORTS[target][1], mission: 'hold' }), null);
-  for (let i = 0; i < 90 && f.route.length; i++) { g.step(1 / 9); if (i % 9 === 8) g.tick(); }
-  assert.equal(landingProblem(s, { id: 'jpn' }, from, target), null, "with Japan's fleet off the Korean coast, the landing can go ahead");
-});
-
 /* ---------- Peoples ---------- */
 
 test('conquered peoples resist, movements can vote to leave, and a winning uprising takes the province away', async () => {
@@ -720,26 +699,29 @@ test('a settled network can trace where a country gets its raw materials, but it
 
 /* ---------- Military access ---------- */
 
-test('crossing another country takes its permission: granted, the army marches on; refused, only war opens the way', async () => {
+test('crossing another country takes its permission: granted, the army marches through; without it, it goes round by sea', async () => {
   const { respond } = await import('../public/js/engine/diplomacy.js');
   const g = game(61, 'fra');
   const s = g.s;
-  for (const f of Object.values(s.fleets)) if (f.owner === 'fra') delete s.fleets[f.id]; // no landing by sea
   justify(g, 'fra', 'pol');
   g.command('fra', { type: 'war', target: 'pol', goal: 'conquest' });
   g.command('fra', { type: 'armyCreate', region: 'fra-es', troops: 60, tanks: 0 });
   const army = Object.values(s.armies).find((a) => a.owner === 'fra');
-  assert.match(g.command('fra', { type: 'armyOrder', id: army.id, kind: 'go', target: 'pol-wp' }) ?? '', /Germany|access|through|cross/i, 'Germany is in the way');
-  // Fighting on the same side is no longer a free pass
+  // Germany is in the way and hasn't let us through: the army takes ship and sails round to Poland's coast
+  assert.equal(g.command('fra', { type: 'armyOrder', id: army.id, kind: 'go', target: 'pol-wp' }), null);
+  assert.ok(army.op.voyage, 'it goes round by sea');
+  // Fighting on the same side is no longer a free pass over land
   justify(g, 'deu', 'pol');
   g.command('deu', { type: 'war', target: 'pol', goal: 'conquest' });
-  assert.ok(g.command('fra', { type: 'armyOrder', id: army.id, kind: 'go', target: 'pol-wp' }), 'still needs Germany\'s permission');
-  // Ask; Germany agrees; the army sets off by itself
+  assert.equal(g.command('fra', { type: 'armyOrder', id: army.id, kind: 'go', target: 'pol-wp' }), null);
+  assert.ok(army.op.voyage, 'still by sea without Germany\'s permission');
+  // Ask; Germany agrees; the army sets off by itself, now over land through Germany
   s.countries.deu.human = { name: 'Berlin' };
   assert.equal(g.command('fra', { type: 'propose', to: 'deu', kind: 'access', terms: { army: army.id, target: 'pol-wp' } }), null);
   const p = Object.values(s.proposals).find((x) => x.kind === 'access');
   assert.equal(respond(s, 'deu', p.id, true), null);
   assert.equal(army.op.target, 'pol-wp', 'the army is on its way');
+  assert.ok(!army.op.voyage, 'over land, through Germany');
   assert.ok(s.countries.fra.inbox.some((m) => /granted access/.test(m.text)));
   // A refusal says so plainly
   g.command('fra', { type: 'propose', to: 'che', kind: 'access', terms: {} });
@@ -885,7 +867,7 @@ test('cargo ships are at sea: only a fleet that reaches one can stop it, and str
   assert.ok(!escorted.done || escorted.left <= 0, 'the escorts got it through');
 });
 
-test('automatic capture keeps an army attacking province after province; a prepared landing crosses without the sea', () => {
+test('automatic capture keeps an army attacking province after province', () => {
   const g = game(5, 'rus');
   const s = g.s;
   g.tick();
@@ -897,19 +879,6 @@ test('automatic capture keeps an army attacking province after province; a prepa
   const held = () => Object.values(s.regions).filter((r) => r.id.startsWith('kaz-') && r.ctrl === 'rus').length;
   for (let w = 0; w < 30 && s.armies[a.id]; w++) { for (let k = 0; k < 8; k++) g.step(0.125); g.tick(); }
   assert.ok(held() >= 2, `took several provinces on its own (${held()})`);
-
-  // Turkey prepares a landing on its own coast: it costs money, takes weeks, and Greece-side spies see it
-  const g2 = game(6, 'tur');
-  const s2 = g2.s;
-  g2.tick();
-  assert.equal(g2.command('tur', { type: 'armyCreate', region: 'tur-ag', troops: 60, tanks: 100 }), null);
-  const t = Object.values(s2.armies).find((x) => x.owner === 'tur');
-  s2.countries.egy.spies.tur = { agents: 5, since: -50, lastReport: -50 };
-  const before = s2.countries.tur.treasury + s2.countries.tur.milFunds;
-  assert.equal(g2.command('tur', { type: 'armyLanding', id: t.id }), null);
-  assert.ok(s2.countries.tur.treasury + s2.countries.tur.milFunds < before, 'it costs money');
-  assert.ok(s2.countries.egy.inbox.some((m) => /build-up/.test(m.text)), 'spies report it');
-  assert.match(g2.command('tur', { type: 'armyLanding', id: t.id }), /under way/);
 });
 
 test('an occupied province works for its occupier, not its home country', () => {

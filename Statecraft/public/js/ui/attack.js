@@ -5,7 +5,7 @@
 import { h, regionName, nationName, troops } from './dom.js';
 import { modal } from './dialogs.js';
 import { GEO } from '../engine/data/geo.js';
-import { route, hypotheticalWar, landingProblem, blockers, noRouteReason, distanceKm, terrainOf, previewPath, checkOrder } from '../engine/military.js';
+import { route, hypotheticalWar, blockers, noRouteReason, distanceKm, terrainOf, previewPath, checkOrder } from '../engine/military.js';
 import { nearestLand, regionAt, holderAt, cellX, cellY } from '../engine/land.js';
 import { barrels } from './panels/military.js';
 import { atWar, friendlyGround } from '../engine/core.js';
@@ -25,7 +25,8 @@ export function attackable(ctx, id) {
   return true;
 }
 
-// How an army would get to a province: { friendly, foe, declare, world, path, sea, seaWhy, shared }
+// How an army would get to a province: { friendly, foe, declare, world, path, sea, seaWhy, shared }. Where there is
+// no way over land it goes by sea (it marches to a port and sails), so only an army already at sea can't go.
 export function goOptions(ctx, army, target) {
   const s = ctx.state;
   const faux = fauxState(s);
@@ -38,7 +39,7 @@ export function goOptions(ctx, army, target) {
     path = friendly ? route(world, s.me, army.region, target, { offensive: false }) : null;
     path ??= route(world, s.me, army.region, target, { offensive: true });
   }
-  const seaWhy = army.sea ? 'The army is at sea.' : friendly ? 'It is friendly ground.' : landingProblem(world, { id: s.me, ships: s.you.ships, carriers: s.you.carriers }, army.region, target);
+  const seaWhy = army.sea ? 'The army is at sea.' : null;
   const shared = s.alliances.filter((al) => al.members.includes(s.me) && al.members.includes(foe));
   return { friendly, foe, declare, world, path, ground: Boolean(path), sea: !seaWhy, seaWhy, shared };
 }
@@ -57,9 +58,9 @@ export function goBlocker(ctx, army, target) {
   if (s.countries[holder]?.exile) return `${name}'s government has fallen.`;
   const o = goOptions(ctx, army, target);
   if (o.ground || o.sea) return null;
-  const land = noRouteReason(o.world, s.me, army.region, target).replace(' Try an amphibious landing.', '');
+  const land = noRouteReason(o.world, s.me, army.region, target);
   if (o.friendly) return land;
-  return `Can't reach ${regionName(target)}. ${land} ${GEO[target].coast ? `No landing either: ${o.seaWhy}` : ''}`.trim();
+  return `Can't reach ${regionName(target)}. ${land}`;
 }
 export const attackBlocker = goBlocker;
 export const canGo = (ctx, army, target) => !goBlocker(ctx, army, target);
@@ -181,7 +182,7 @@ export async function sendArmy(ctx, army, target) {
     return false;
   }
   const o = goOptions(ctx, army, target);
-  const verb = o.friendly ? 'moving to' : o.ground ? 'attacking' : 'landing at';
+  const verb = o.friendly ? 'moving to' : o.ground ? 'attacking' : 'sailing to';
   const est = o.ground ? marchEstimate(ctx, army, o.path, !o.friendly) : null;
   const go = async () => {
     const err = await ctx.send({ type: 'armyOrder', id: army.id, kind: 'go', target, declare: true });
@@ -196,7 +197,7 @@ export async function sendArmy(ctx, army, target) {
   const notice = warNotice(ctx, o.foe, o.shared);
   modal({
     title: `War with ${nationName(s, o.foe)}?`,
-    body: h('div.stack', h('p.small', `${army.name} (${troops(army.troops)} troops) will ${o.ground ? 'attack' : 'land at'} ${regionName(target)} as soon as war is declared.${estimateText(est)}`), notice.el),
+    body: h('div.stack', h('p.small', `${army.name} (${troops(army.troops)} troops) will ${o.ground ? 'attack' : 'take ship and land at'} ${regionName(target)} as soon as war is declared.${estimateText(est)}`), notice.el),
     actions: [{ label: 'Cancel', kind: 'ghost' }, {
       label: 'Declare war & send', kind: 'danger', onClick: async () => {
         if (!(await notice.justify())) return false;

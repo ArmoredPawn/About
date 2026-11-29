@@ -166,6 +166,27 @@ export function neighbours4(i) {
 }
 const STEPS8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
 
+// Which stretch of land a cell is on: cells an army could walk between (over land, or across a strait by bridge or
+// ferry) share a number; -1 is sea. Malaysia and Sumatra, say, are on different ones: between them is open sea.
+let LANDMASS = null;
+export function landmassOf(i) {
+  if (!LANDMASS) {
+    LANDMASS = new Int32Array(GW * GH).fill(-1);
+    let n = 0;
+    for (let start = 0; start < LANDMASS.length; start++) {
+      if (LANDMASS[start] >= 0 || !isLand(start)) continue;
+      const q = [start];
+      LANDMASS[start] = n;
+      while (q.length) {
+        const k = q.pop();
+        for (const j of neighbours4(k)) if (isLand(j) && LANDMASS[j] < 0) { LANDMASS[j] = n; q.push(j); }
+      }
+      n++;
+    }
+  }
+  return i >= 0 && i < LANDMASS.length ? LANDMASS[i] : -1;
+}
+
 const TERRAIN_OF = Object.fromEntries(PROVINCES.map((p) => [p.id, p.terrain]));
 export const terrainAt = (i) => TERRAIN[TERRAIN_OF[regionAt(i)] ?? MINOR_TERRAIN[regionAt(i)] ?? 'plains'];
 

@@ -9,7 +9,7 @@ import { clamp, news, alert, alive, nameOf, money, nextId, atWar, friendlyGround
 import { nearestLand, holderAt } from './land.js';
 import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, lineProblem, hasLine, LINE_SETUP } from './economy.js';
 import {
-  createArmy, orderArmy, disbandArmy, reinforceArmy, mergeArmies, missileStrike, nuclearStrike, setAuto, prepareLanding,
+  createArmy, orderArmy, disbandArmy, reinforceArmy, mergeArmies, missileStrike, nuclearStrike, setAuto,
   setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, setSupplyLine, repairSupplyLine, cutSupplyLine,
 } from './military.js';
 import { formFleet, fleetOrder, reinforceFleet, mergeFleets, disbandFleet, renameFleet, recallFleets, setFleetRaid } from './navy.js';
@@ -329,7 +329,6 @@ const HANDLERS = {
   armySurrender(s, c, { id }) { return surrenderArmy(s, c, s.armies[id]); },
   doctrine(s, c, { picks, name }) { return planDoctrine(s, c, { picks, name }); },
   doctrineCancel(s, c) { return cancelDoctrine(s, c); },
-  armyLanding(s, c, { id }) { return prepareLanding(s, c, s.armies[id]); },
   // Supply lines: pay for one or stop, rebuild one the enemy cut, or cut an enemy army's
   armyLine(s, c, { id, on }) { return setSupplyLine(s, c, s.armies[id], Boolean(on)); },
   armyLineRepair(s, c, { id }) { return repairSupplyLine(s, c, s.armies[id]); },
