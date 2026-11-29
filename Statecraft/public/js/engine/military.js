@@ -609,7 +609,8 @@ function nextGround(s, a) {
 }
 
 function autoCapture(s, a, c) {
-  if (!a.auto || a.sea || a.battle) return;
+  // (not while it marches to a port to take ship: once ashore across the sea it carries on from there)
+  if (!a.auto || a.sea || a.battle || a.op?.voyage) return;
   const busy = a.path.length && a.op.kind === 'advance';
   if (busy || (a.autoAt ?? 0) > (s.stepNo ?? 0)) return;
   a.autoAt = (s.stepNo ?? 0) + 4;

@@ -20,7 +20,8 @@ import { government } from './ui/panels/government.js';
 import { market } from './ui/panels/market.js';
 import { spies } from './ui/panels/spies.js';
 import { news } from './ui/panels/news.js';
-import { SPEEDS } from './engine/room.js';
+import { SPEEDS, SOLO_POOLS } from './engine/room.js';
+import { COUNTRIES, COUNTRY_IDS } from './engine/data/countries.js';
 import { rangeProblem } from './engine/science.js';
 import { RESOURCES, RESOURCE_INFO } from './engine/data/regions.js';
 import { GEO } from './engine/data/geo.js';
@@ -717,12 +718,33 @@ $('join').addEventListener('click', () => {
 });
 $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('join').click(); });
 
+// Solo: which countries the player may be handed, at random: the largest 50, 20 or 7 economies (remembered)
+const POOL_KEY = 'statecraft.soloPool';
+function soloPool() {
+  let v = 50;
+  try { v = Number(localStorage.getItem(POOL_KEY)) || 50; } catch { /* storage unavailable */ }
+  return SOLO_POOLS.includes(v) ? v : 50;
+}
+function renderSoloPool() {
+  const now = soloPool();
+  const names = (n) => COUNTRY_IDS.slice(0, n).map((id) => COUNTRIES[id].name);
+  const note = now <= 7 ? `One of ${names(now).join(', ')}.` : `Any of the ${now} largest economies, from ${names(1)[0]} down to ${names(now).at(-1)}.`;
+  $('solo-pool').replaceChildren(
+    h('span', 'Your country, picked at random from'),
+    h('div.seg', SOLO_POOLS.map((n) => h('button', {
+      type: 'button', 'aria-pressed': String(n === now),
+      onclick: () => { try { localStorage.setItem(POOL_KEY, String(n)); } catch { /* ignore */ } renderSoloPool(); },
+    }, `Top ${n}`))),
+    h('p.muted.small', { style: { marginTop: '4px' } }, note));
+}
+renderSoloPool();
+
 $('solo').addEventListener('click', async () => {
   if (loadSolo() && !(await confirmBox('Start a new solo game?', 'Your saved solo game will be replaced.', { ok: 'Start new' }))) return;
   clearSolo();
   const net = connect('local');
   app.myName = myName() || 'You';
-  net.open({ name: app.myName });
+  net.open({ name: app.myName, pool: soloPool() });
 });
 $('solo-continue').addEventListener('click', () => {
   const net = connect('local');

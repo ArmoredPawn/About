@@ -16,7 +16,7 @@ import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, debtRatio, de
 import { aiSupplyLines } from './military.js';
 import { createArmy, orderArmy, freeForces, garrisons, defenceEstimate, armyAttackEstimate, route, setAirCampaign, missileStrike, settleMinor, breakOut, setAirlift, regionName, MAX_ARMIES, CONTACT, holdFactor, terrainOf } from './military.js';
 import { CELLS_OF, holderAt, neighbours4, isLand, cellX, cellY, cellAt, regionAt, provinceCell, dist } from './land.js';
-import { aiNavy } from './navy.js';
+import { aiNavy, PORTS, controlAt, mapDistance, KM_PER_PX, OFF_COAST } from './navy.js';
 import { aiPeoples } from './peoples.js';
 import { aiAid } from './proxy.js';
 import { aiEnergy } from './energy.js';
@@ -344,7 +344,7 @@ function war(s, c, gar) {
     if (!(c.airlifts ?? []).some((x) => x.army === a.id) && freeAir > 30) setAirlift(s, c, a, Math.floor(Math.min(freeAir * 0.5, a.troops * 1.3)));
   }
   // Armies already in a battle or on an attack keep at it
-  for (const a of mineLand()) if (a.battle || ((a.op.kind === 'advance' || a.op.kind === 'attack') && s.week - (a.orderedAt ?? 0) < 6)) assigned.add(a.id);
+  for (const a of mineLand()) if (a.battle || a.op.voyage || ((a.op.kind === 'advance' || a.op.kind === 'attack') && s.week - (a.orderedAt ?? 0) < 6)) assigned.add(a.id);
 
   // Every sector of the line gets an army: the most threatened first, each from the nearest free army
   const holders = new Map();
@@ -363,11 +363,13 @@ function war(s, c, gar) {
   // Counter-attacks and taking back our own land may pull an army off the line (it is retaking the line's own
   // ground); an offensive into enemy country only uses armies the line can spare
   const committed = new Set();
-  const able = mineLand().filter((a) => !a.battle && !(a.pocket && !a.pocketSea) && !(a.op.kind !== 'hold' && s.week - (a.orderedAt ?? 0) < 6));
+  const able = mineLand().filter((a) => !a.battle && !a.op.voyage && !(a.pocket && !a.pocketSea) && !(a.op.kind !== 'hold' && s.week - (a.orderedAt ?? 0) < 6));
   counterAttacks(s, c, able, committed, gar);
   liberate(s, c, able.filter((a) => !committed.has(a.id)), committed);
   const spare = able.filter((a) => !committed.has(a.id) && (!assigned.has(a.id) || (holders.has(a.id) && holders.get(a.id).threat < a.troops * 0.5)));
   if ((ratio > 1.4 && c.gov !== 'democracy') || ratio > 1.8 || (s.wars.some((w) => w.a === c.id) && ratio > 1.15)) offensive(s, c, spare, enemySet, committed);
+  // Across the sea: the only way to fight an enemy with no land front, and a second front for the strong
+  invasion(s, c, enemySet, ratio, lost, sectors.length > 0, gar);
 
   // Air, sea and missiles
   if (!c.airOps.length && c.aircraft > 40) {
@@ -618,6 +620,50 @@ function offensive(s, c, spare, enemySet, assigned) {
 }
 
 const CAPITALS = new Set(PROVINCES.filter((p) => p.capital).map((p) => p.id));
+
+// A seaborne invasion, every couple of months at most: an expeditionary army raised in our port nearest a rich,
+// weakly held enemy coast within reach of our ships, sent across to land there and take province after province.
+// The only way to fight an enemy we share no land front with; a second front only when we are clearly the
+// stronger. Never into waters the enemy's fleets command, never with forces the country can't spare.
+function invasion(s, c, enemySet, ratio, lost, hasFront, gar) {
+  if ((s.week - (c.ai.invasionAt ?? -99)) < 8) return;
+  if (ratio < 1 || lost > 0.05) return;
+  if (hasFront && !(ratio > 1.6 && chance(s, 0.3))) return;
+  if (Object.values(s.armies).filter((a) => a.owner === c.id).length >= MAX_ARMIES - 1) return;
+  const spare = freeForces(s, c);
+  const force = Math.floor(spare.troops * 0.4);
+  if (force < 40) return;
+  const ports = Object.keys(PORTS).filter((id) => s.regions[id]?.ctrl === c.id && s.regions[id].owner === c.id);
+  if (!ports.length) return;
+  // How far our ships go: carriers give the navy an ocean's reach
+  const reach = (c.carriers > 0 ? 9500 : 3500) / KM_PER_PX;
+  const punch = force * (0.6 + 0.08 * (c.tech?.army ?? 5));
+  let best = null;
+  for (const id of Object.keys(PORTS)) {
+    const reg = s.regions[id];
+    if (!reg || !enemySet.has(reg.ctrl) || !enemySet.has(holderAt(s, provinceCell(id)))) continue;
+    const [px, py] = PORTS[id];
+    const from = ports.reduce((m, p) => { const d = mapDistance(PORTS[p][0], PORTS[p][1], px, py); return !m || d < m.d ? { id: p, d } : m; }, null);
+    if (!from || from.d > reach) continue;
+    // Enemy fleets off that coast would sink the transports: only where they don't command the water
+    const { mine, theirs } = controlAt(s, c.id, px, py, OFF_COAST + 8);
+    if (theirs > mine * 1.2 + 2) continue;
+    const defence = defenceEstimate(s, id, gar);
+    if (punch < defence * 1.3) continue;
+    const score = reg.gdp * (CAPITALS.has(id) ? 2.5 : 1) / (1 + defence / punch) / (1 + from.d / reach);
+    if (!best || score > best.score) best = { id, from: from.id, score };
+  }
+  if (!best) return;
+  const earlier = Object.values(s.armies).filter((a) => a.owner === c.id && /^Expeditionary Force/.test(a.name)).length;
+  const name = earlier ? `Expeditionary Force ${earlier + 1}` : 'Expeditionary Force';
+  if (createArmy(s, c, { region: best.from, troops: force, tanks: Math.floor(spare.tanks * 0.4), name })) return;
+  const army = Object.values(s.armies).filter((a) => a.owner === c.id && a.region === best.from).sort((a, b) => (a.id < b.id ? 1 : -1))[0];
+  if (!army || orderArmy(s, c, army, { kind: 'advance', target: best.id, aggr: 'balanced' })) return;
+  // Ashore, it takes one province after another on its own
+  army.auto = true;
+  army.orderedAt = s.week;
+  c.ai.invasionAt = s.week;
+}
 
 // Dig in on the most threatened stretch of the line, and round the capital if the enemy is close to it
 function fortifyFront(s, c, sectors) {

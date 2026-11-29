@@ -3,7 +3,7 @@
 //   LocalLink runs a room right here in the browser for solo play, and saves it as it goes.
 
 import { CONFIG } from './config.js';
-import { Room } from './engine/room.js';
+import { Room, POOLS } from './engine/room.js';
 
 // Browsers refuse timer functions called as methods of another object, so wrap them
 const BROWSER_TIMERS = {
@@ -124,7 +124,7 @@ export class LocalLink {
   get available() { return true; }
 
   // The world runs in a background worker so the map stays smooth; on the page itself if workers are missing
-  open({ name, restore }) {
+  open({ name, restore, pool }) {
     latestSolo = this;
     const state = restore ? loadSolo()?.state ?? null : null;
     this.onStatus('open');
@@ -132,7 +132,7 @@ export class LocalLink {
     try {
       worker = new Worker(new URL('./solo-worker.js', import.meta.url), { type: 'module' });
     } catch { /* no module workers here */ }
-    if (!worker) { this.#openHere(name, state); return; }
+    if (!worker) { this.#openHere(name, state, pool); return; }
     this.worker = worker;
     let heard = false;
     worker.addEventListener('message', ({ data }) => {
@@ -151,12 +151,12 @@ export class LocalLink {
       e.preventDefault?.();
       worker.terminate();
       this.worker = null;
-      this.#openHere(name, state);
+      this.#openHere(name, state, pool);
     });
-    worker.postMessage({ open: { name, state, v: SAVE_VERSION } });
+    worker.postMessage({ open: { name, state, v: SAVE_VERSION, pool } });
   }
 
-  #openHere(name, state) {
+  #openHere(name, state, pool) {
     const deliver = (msg) => queueMicrotask(() => { if (!this.left) this.onMessage(structuredClone(msg)); });
     this.room = new Room({
       code: 'SOLO',
@@ -170,6 +170,7 @@ export class LocalLink {
       return;
     }
     this.room.settings.speed = 'normal';
+    if (POOLS.includes(pool)) this.room.settings.pool = pool;
     this.room.start();
     this.save();
   }

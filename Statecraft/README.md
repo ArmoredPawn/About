@@ -22,7 +22,8 @@ every few seconds, armies glide across the map and front lines creep through con
   blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Enemy fleets that come within
   about 450 km fight; a beaten fleet runs into port to refit. An army sent anywhere it can't reach over land takes
   ship by itself: it marches to a port, sails at 60% of a fleet's speed and lands; enemy fleets on the way sink
-  transports, ours shield them.
+  transports, ours shield them. Computer-run countries invade across the sea too: an enemy they share no land
+  front with, or a second front when they are clearly stronger.
 - **Peoples:** every province has a people and a loyalty to whoever rules it. Conquered peoples resist with partisans
   and uprisings that can hand a province back; real independence movements (Catalonia, Scotland, Quebec, Kashmir,
   Tibet, Kurdistan, Balochistan…) can be granted autonomy, cracked down on or offered a referendum. Wars drive
@@ -117,7 +118,8 @@ every few seconds, armies glide across the map and front lines creep through con
   from a country further ahead.
 - **News:** everything the world has seen, searchable by country. Secret moves never appear there.
 - **Chat:** a world channel, one-to-one messages, group chats, and a chat for every alliance.
-- **Solo play** runs entirely in the browser and saves as you go.
+- **Solo play** runs entirely in the browser and saves as you go. Choose whether your country is picked at random
+  from the top 50, top 20 or top 7 economies (the US, China, Germany, India, Japan, the UK and France).
 
 Figures are rounded real-world values from around 2025 (IMF, IISS, SIPRI, FAS, USGS, EIA). The map is Natural Earth; the cities are Natural Earth and GeoNames (CC BY 4.0).
 

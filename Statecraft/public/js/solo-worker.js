@@ -3,7 +3,7 @@
 // Talks to LocalLink (net.js): { open: { name, state, v } }, { msg }, { leave: true } in;
 // { msg } (the room's messages), { save } (the game, ready for localStorage) and { left: true } out.
 
-import { Room } from './engine/room.js';
+import { Room, POOLS } from './engine/room.js';
 
 let room = null;
 let player = null;
@@ -19,7 +19,7 @@ function save() {
 
 onmessage = ({ data }) => {
   if (data.open) {
-    const { name, state, v } = data.open;
+    const { name, state, v, pool } = data.open;
     version = v;
     room = new Room({
       code: 'SOLO',
@@ -30,6 +30,8 @@ onmessage = ({ data }) => {
     player = room.addPlayer({ id: 'me', token: 'solo', name: name || 'You', conn: { send: (msg) => postMessage({ msg }) } });
     if (state) { room.restore(state, player); return; }
     room.settings.speed = 'normal';
+    // Which countries the player may be handed: the largest 50, 20 or 7 economies
+    if (POOLS.includes(pool)) room.settings.pool = pool;
     room.start();
     save();
     return;

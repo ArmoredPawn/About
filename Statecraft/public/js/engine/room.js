@@ -12,7 +12,9 @@ import { alliancesOf, alive } from './core.js';
 
 export const MAX_PLAYERS = 20;
 export const SPEEDS = { slow: 15000, normal: 9000, fast: 5000, blitz: 2500 };
-export const POOLS = [50, 20, 10];
+// The countries leaders are handed out from: the largest N economies. A solo game offers 50, 20 or 7.
+export const POOLS = [50, 20, 10, 7];
+export const SOLO_POOLS = [50, 20, 7];
 // Armies march and battles are fought in steps this often (at least 8 a game week), so the war runs in real time
 export const stepMs = (speed) => Math.min(1000, (SPEEDS[speed] ?? SPEEDS.normal) / 8);
 const CHAT_KEEP = 150;
