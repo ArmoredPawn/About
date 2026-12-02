@@ -178,8 +178,17 @@ export function onSameSide(s, a, b) {
 /* ---------- News (public) and alerts (to one country) ---------- */
 
 const ROUTINE = new Set(['election', 'incident']);
+function repeated(list, text, week) {
+  for (let i = list.length - 1; i >= 0 && i >= list.length - 40; i--) {
+    if (list[i].w < week) return false;
+    if (list[i].text === text) return true;
+  }
+  return false;
+}
 export function news(s, text, kind = 'info', about = []) {
   if (ROUTINE.has(kind) && about.length && about.every((id) => s.countries[id]?.minor)) return;
+  // The same report from the front twice in a week is one report
+  if (kind === 'war' && repeated(s.news, text, s.week)) return;
   const item = { id: s.nextId++, w: s.week, text, kind, about };
   s.news.push(item);
   if (s.news.length > 300) s.news.splice(0, s.news.length - 300);
@@ -189,6 +198,7 @@ export function news(s, text, kind = 'info', about = []) {
 export function alert(s, cid, text, kind = 'info', extra = {}) {
   const c = s.countries[cid];
   if (!c) return;
+  if (extra.front && repeated(c.inbox, text, s.week)) return;
   const item = { id: s.nextId++, w: s.week, text, kind, ...extra };
   c.inbox.push(item);
   if (c.inbox.length > 120) c.inbox.splice(0, c.inbox.length - 120);

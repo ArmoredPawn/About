@@ -94,7 +94,8 @@ export function garrisons(s) {
     const weights = regs.map((reg) => {
       const front = GEO[reg.id].adj.some((id) => enemies.has(s.regions[id]?.ctrl));
       const capital = PROVINCES.find((p) => p.id === reg.id)?.capital || reg.id === holder;
-      return 1 + (front ? 5 : 0) + (capital ? 2 : 0) + (reg.owner === holder ? 0 : 0.5);
+      // Troops are rushed to a province in revolt, to put the uprising down
+      return 1 + (front ? 5 : 0) + (capital ? 2 : 0) + (reg.owner === holder ? 0 : 0.5) + (reg.revolt ? 4 : 0);
     });
     const total = weights.reduce((a, b) => a + b, 0) || 1;
     regs.forEach((reg, i) => out.set(reg.id, { troops: (troops * weights[i]) / total, tanks: (tanks * weights[i]) / total, holder }));
@@ -1144,7 +1145,9 @@ function engage(s, armies, targets) {
       if (score > best) { best = score; target = b; }
     }
     if (!target) continue;
-    const prev = Object.values(s.battles).find((x) => x.def === target.id);
+    // A battle that broke off moments ago (the armies lost touch for a step) carries on where it was, rather than
+    // starting over and announcing itself again
+    const prev = Object.values(s.battles).find((x) => x.def === target.id) ?? s.endedBattles?.[`b${target.id}`];
     const id = prev?.id ?? `b${target.id}`;
     battles[id] ??= { ...(prev ?? {}), id, def: target.id, att: [], since: prev?.since ?? s.week };
     battles[id].att.push(a.id);
@@ -1153,9 +1156,13 @@ function engage(s, armies, targets) {
     byArmy.set(b.def, b.id);
     for (const id of b.att) byArmy.set(id, b.id);
   }
-  // Battles that have ended
+  // Battles that have ended (remembered for a week, in case they flare up again)
+  const now = s.week + (s.stepped ?? 0);
+  s.endedBattles ??= {};
+  for (const [id, b] of Object.entries(s.endedBattles)) if (battles[id] || !s.armies[b.def] || now - b.ended > 1) delete s.endedBattles[id];
   for (const b of Object.values(s.battles)) {
     if (battles[b.id]) continue;
+    if (b.started) s.endedBattles[b.id] = { ...b, ended: now, swamp: 0, badSince: null };
     const d = s.armies[b.def];
     if (d && b.trend === 'advancing' && b.att.every((id) => !s.armies[id] || !intends(s.armies[id]))) d.status = `Holding near ${regionName(d.region)}`;
   }
@@ -1570,6 +1577,13 @@ function cityFalls(s, cell, to, from) {
     if (share < 0.04 && !city.capital) continue;
     const pct = Math.round(share * 100);
     const back = reg.owner === to;
+    // Where the line wavers, a city can change hands and change back within moments: that is told once, not
+    // as a string of falls and retakes
+    const now = s.week + (s.stepped ?? 0);
+    s.cityNews ??= {};
+    const last = s.cityNews[city.name];
+    if (last && now - last < 0.5) continue;
+    s.cityNews[city.name] = now;
     news(s, back ? `${nameOf(s, to)} retakes ${city.name}.` : `${city.name} falls to ${nameOf(s, to)}${city.capital && reg.owner === from ? `: ${nameOf(s, from)}'s capital is lost` : ''}.`, 'war', [to, from]);
     briefing(s, from, `${city.name} has fallen to ${nameOf(s, to)}. We have lost its factories and workers (about ${pct}% of ${regionName(city.region)}'s output).`, 'bad', { region: city.region, front: true });
     briefing(s, to, `Our troops have ${back ? 'retaken' : 'taken'} ${city.name} (about ${pct}% of ${regionName(city.region)}'s output).`, 'good', { region: city.region, front: true });
@@ -1714,11 +1728,13 @@ function fight(s, b, gar, dt) {
 
   // Losses. Besides those the enemy inflicts, the fighting itself wears both sides down (the sick, the stragglers,
   // the exhausted): that too is counted in men, never as a hidden loss of effectiveness.
+  // An attacker that vastly outnumbers the defence loses few men: only the part of it actually in contact
+  // fights, so the wear of battle shrinks with the odds too.
   let attackLoss = 0;
   for (const a of attackers) {
     const style = AGGRESSION[a.op.aggr ?? 'balanced'].losses * (a.gen.trait === 'aggressive' ? 1.2 : a.gen.trait === 'cautious' ? 0.75 : 1) * Math.max(0.5, 1 + (dfx(s, a.owner).attackLoss ?? 0));
-    const rate = 0.016 * dt * clamp(1 / ratio, 0.35, 2.5) * style * ((a.landing ?? -1) > s.week ? 1.8 : 1);
-    const wear = ((a.op.aggr ?? 'balanced') === 'allout' ? 0.02 : 0.015) * dt;
+    const rate = 0.016 * dt * clamp(1 / ratio, 0.03, 2.5) * style * ((a.landing ?? -1) > s.week ? 1.8 : 1);
+    const wear = ((a.op.aggr ?? 'balanced') === 'allout' ? 0.02 : 0.015) * dt * clamp(2 / ratio, 0.05, 1);
     const lost = a.troops * (rate + wear);
     a.troops -= lost;
     a.tanks *= 1 - rate * 1.4;
@@ -1727,14 +1743,15 @@ function fight(s, b, gar, dt) {
   }
   // A defender with nowhere to fall back to (cut off behind) takes far heavier losses, and one hopelessly
   // outnumbered is overrun
-  const overrun = ratio > 2 ? 1 + Math.min(6, ratio - 2) : 1;
+  // (the more hopeless the odds, the faster it goes: 7 times as fast at 8:1, over 30 times at 30:1)
+  const overrun = ratio > 2 ? 1 + Math.min(30, ratio - 2) : 1;
   const defRate = 0.016 * dt * clamp(ratio, 0.35, 2.5) * Math.max(0.5, 1 + (fh.defendLoss ?? 0)) * (pincer ? 1.25 : 1) * (cut ? 1.8 : 1) * overrun;
   let defendLoss = 0;
   for (const x of defenders) {
     const share = x === d ? 1 : 0.5;
     // Worn down the more for being caught in a pincer, cut off, or swamped
     const wear = ((pincer ? 9 : 6) + (cut ? 6 : 0) + (overrun - 1) * 10) / 400 * dt * share;
-    const lost = x.troops * (defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)) + wear);
+    const lost = x.troops * Math.min(0.9, defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)) + wear);
     x.troops -= lost;
     const xn = nation(s, x.owner);
     if (xn) xn.troops = Math.max(0, xn.troops - lost);
@@ -1743,8 +1760,8 @@ function fight(s, b, gar, dt) {
     defendLoss += lost;
   }
   const hn = nation(s, holder);
-  if (garTroops > 0 && hn) { const gl = garTroops * defRate; hn.troops = Math.max(0, hn.troops - gl); defendLoss += gl; }
-  if (militia > 0) { const ml = militia * defRate * 1.6; reg.militiaLost = (reg.militiaLost ?? 0) + ml; defendLoss += ml; }
+  if (garTroops > 0 && hn) { const gl = garTroops * Math.min(0.9, defRate); hn.troops = Math.max(0, hn.troops - gl); defendLoss += gl; }
+  if (militia > 0) { const ml = militia * Math.min(0.9, defRate * 1.6); reg.militiaLost = (reg.militiaLost ?? 0) + ml; defendLoss += ml; }
   for (const a of attackers) {
     const n = s.countries[a.owner];
     n.troops = Math.max(0, n.troops - attackLoss * (a.troops / Math.max(1, attackTroops)));
@@ -1781,9 +1798,32 @@ function fight(s, b, gar, dt) {
       alert(s, a.owner, `${a.gen.name} has called off ${a.name}'s attack near ${regionName(a.region)}: the enemy there is more than twice as strong. It is holding where it stands.`, 'warn', { region: a.region });
     }
   }
+  // Swamped: a defender facing odds of 8:1 or worse breaks within days (at once, the more hopeless the odds), and
+  // its men are killed or taken prisoner. A handful of men can't hold up an army many times its size for weeks.
+  b.swamp = ratio >= ROUT ? (b.swamp ?? 0) + dt * Math.min(4, ratio / ROUT) : Math.max(0, (b.swamp ?? 0) - dt);
+  if (b.swamp >= 0.5 && s.armies[d.id]) overwhelmed(s, d, lead, regionId, ratio);
   for (const a of Object.values(s.armies)) if (a.troops < 1) destroyArmy(s, a, 'was destroyed in battle');
   // How far the line gives way, in map pixels (the ground of each cell it crosses slows it again there)
   return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move };
+}
+
+// The odds at which a defending army breaks (see fight)
+const ROUT = 8;
+function overwhelmed(s, d, by, regionId, ratio) {
+  const men = d.troops;
+  const c = s.countries[d.owner];
+  if (c) c.troops = Math.max(0, c.troops - men);
+  record(s, d.owner, men);
+  bury(s, d.owner, men);
+  const war = warBetween(s, by, d.owner);
+  if (war) { if (war.a === by) war.lossB += men; else war.lossA += men; }
+  const where = regionName(regionId);
+  const odds = `${Math.round(ratio)} to 1`;
+  news(s, `${nameOf(s, d.owner)}'s ${d.name} is overwhelmed near ${where}: against odds of ${odds}, its last ~${troopsLabel(approx(men))} men are killed or taken prisoner by ${nameOf(s, by)}.`, 'war', [d.owner, by]);
+  briefing(s, d.owner, `${d.name} (${d.gen.name}) has been overwhelmed near ${where}: the enemy was ${odds} stronger. About ${troopsLabel(approx(men))} of our soldiers are dead or prisoners.`, 'bad', { region: regionId, front: true });
+  briefing(s, by, `We have overwhelmed ${nameOf(s, d.owner)}'s ${d.name} near ${where} (odds of ${odds}): about ${troopsLabel(approx(men))} of its men are dead or our prisoners.`, 'good', { region: regionId, front: true });
+  delete s.armies[d.id];
+  if (c?.airlifts) c.airlifts = c.airlifts.filter((x) => x.army !== d.id);
 }
 
 const unwrapNear = (x, ref) => (x - ref > MAPW / 2 ? x - MAPW : ref - x > MAPW / 2 ? x + MAPW : x);

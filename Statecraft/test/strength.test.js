@@ -102,3 +102,25 @@ test('battle costs both sides men, and some of the wounded come back to the rank
     assert.ok(d.troops > men * 0.99 && d.wounded < wounded, `wounded rejoin (${(wounded - d.wounded).toFixed(2)}K back)`);
   }
 });
+
+test('a huge army overwhelms a small one within days, and losses show in the counts', () => {
+  for (const small of [10, 100]) {
+    const g = game(3);
+    const s = g.s;
+    startWar(s, 'deu', 'pol');
+    s.countries.deu.troops += 5000;
+    const big = army(s, 'deu', 'deu-be', 4000);
+    const p = army(s, 'pol', 'pol-wp', small);
+    p.op = { kind: 'hold', target: p.region, at: [p.x, p.y], aggr: 'balanced' };
+    s.countries.pol.human = { name: 'Warsaw' };
+    assert.equal(g.command('deu', { type: 'armyOrder', id: big.id, kind: 'attack', enemy: p.id }), null);
+    let i = 0;
+    for (; i < 16 && s.armies[p.id]; i++) g.step(0.125);
+    assert.ok(!s.armies[p.id], `${small}K against 4M is gone within two weeks (took ${i} steps)`);
+    assert.ok(big.troops > 3900, `the big army barely notices (${big.troops.toFixed(0)}K left)`);
+    const told = s.news.filter((n) => n.text.includes('overwhelmed'));
+    assert.equal(told.length, 1, 'its end is reported once');
+    const texts = s.news.filter((n) => n.kind === 'war').map((n) => `${n.w}|${n.text}`);
+    assert.equal(new Set(texts).size, texts.length, 'no report from the front appears twice in a week');
+  }
+});

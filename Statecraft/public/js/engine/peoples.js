@@ -88,7 +88,7 @@ export function loyaltyTarget(s, reg) {
 
 /* ---------- Once a week ---------- */
 
-export function peoplesTick(s) {
+export function peoplesTick(s, gar = null) {
   for (const reg of Object.values(s.regions)) {
     if (reg.people == null) continue;
     // A new ruler: liberation is greeted, conquest resented
@@ -111,20 +111,36 @@ export function peoplesTick(s) {
       ruler.treasury -= Math.max(0.01, reg.pop * 0.004);
       ruler.rep = Math.max(0, ruler.rep - (ruler.gov === 'democracy' ? 0.05 : 0.02));
     }
-    breakaway(s, reg);
+    breakaway(s, reg, gar);
   }
   refugeesTick(s);
 }
 
-// An uprising that has outlasted the ruler's grip ends with the province gone
-function breakaway(s, reg) {
+// Weeks an uprising must last before it can drive the ruler out, and the warnings counting down to it
+export const BREAKAWAY_WEEKS = 10;
+const WARN_AT = [4, 2, 1];
+
+// An uprising that has outlasted the ruler's grip ends with the province gone. What holds it: the armies standing
+// in it, and half its garrison.
+function breakaway(s, reg, gar) {
   const rv = reg.revolt;
-  if (!rv || s.week - rv.since < 10 || reg.loyalty > 25) return;
+  if (!rv) return;
   const ruler = reg.ctrl;
   if (!s.countries[ruler]) return;
   let hold = 0;
   for (const a of Object.values(s.armies)) if (a.region === reg.id && a.owner === ruler && !a.sea) hold += a.troops;
-  if (rv.rebels < Math.max(3, hold * 0.6)) return;
+  const g = gar?.get(reg.id);
+  if (g && g.holder === ruler) hold += g.troops * 0.5;
+  const losing = rv.rebels >= Math.max(3, hold * 0.6) && reg.loyalty <= 25;
+  const goesTo = reg.people !== ruler && alive(s, reg.people) ? nameOf(s, reg.people) : reg.people === ruler && MOVEMENTS[reg.id] ? 'independence' : null;
+  const left = BREAKAWAY_WEEKS - (s.week - rv.since);
+  // Counting down: the ruler is told while there is still time to act, with what it would take
+  if (losing && goesTo && left > 0 && WARN_AT.includes(left) && rv.warned !== left) {
+    rv.warned = left;
+    const need = Math.ceil(Math.max(3, rv.rebels / 0.6) - hold);
+    alert(s, ruler, `${regionName(reg.id)} will break away ${goesTo === 'independence' ? 'and declare independence' : `and go back to ${goesTo}`} in ${left} week${left === 1 ? '' : 's'} unless the uprising is put down: about ${Math.round(rv.rebels)}K rebels against the ${Math.round(hold)}K holding it. Send an army of at least ${Math.max(5, need)}K to hold it, crush the uprising, or offer an amnesty.`, 'bad', { region: reg.id, front: true });
+  }
+  if (left > 0 || !losing) return;
   if (reg.people !== ruler && alive(s, reg.people)) {
     // Partisans hand the province back to its own nation
     evict(s, reg, ruler);

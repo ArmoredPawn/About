@@ -103,7 +103,7 @@ export class Game {
       ['military', () => { s.stepped = 0; militaryTick(s); }],
       ['doctrine', () => doctrineTick(s)],
       ['government', () => governmentTick(s, garrisons(s))],
-      ['peoples', () => peoplesTick(s)],
+      ['peoples', () => peoplesTick(s, garrisons(s))],
       ['aid', () => aidTick(s)],
       ['spies', () => spiesTick(s)],
       ['coups', () => coupsTick(s)],

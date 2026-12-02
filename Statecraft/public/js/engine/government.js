@@ -267,7 +267,9 @@ function revoltsTick(s, gar) {
     const quality = c ? 0.6 + 0.08 * c.tech.army : 0.6;
     const growth = rv.rebels * 0.035 * (reg.unrest / 80) + reg.pop * 0.05;
     // Rebels armed from abroad are much harder to put down
-    const suppress = (g * 0.012 + army * 0.06) * quality / (1 + (rv.armed ?? 0) / 400);
+    // The garrison polices its province (more of it is sent wherever there is an uprising: see garrisons); an
+    // army holding it hunts the rebels down faster
+    const suppress = (g * 0.025 + army * 0.06) * quality / (1 + (rv.armed ?? 0) / 400);
     rv.rebels = Math.max(0, rv.rebels + growth - suppress);
     // Fighting rebels costs soldiers too
     if (army > 0) for (const a of Object.values(s.armies)) if (a.region === reg.id && a.owner === holder) a.troops = Math.max(1, a.troops - Math.min(a.troops * 0.01, rv.rebels * 0.01));
