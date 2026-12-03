@@ -14,7 +14,7 @@ import { PROVINCES } from './data/regions.js';
 import { aiDoctrine } from './doctrine.js';
 import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, debtRatio, debtLimit, navalPower, upkeep, lineProblem, hasLine, LINE_SETUP } from './economy.js';
 import { aiSupplyLines } from './military.js';
-import { createArmy, orderArmy, freeForces, garrisons, defenceEstimate, armyAttackEstimate, route, setAirCampaign, missileStrike, settleMinor, breakOut, setAirlift, regionName, MAX_ARMIES, CONTACT, holdFactor, terrainOf } from './military.js';
+import { createArmy, orderArmy, freeForces, garrisons, defenceEstimate, armyAttackEstimate, route, setAirCampaign, missileStrike, settleMinor, breakOut, setAirlift, regionName, MAX_ARMIES, CONTACT, holdFactor, terrainOf, zocOf } from './military.js';
 import { CELLS_OF, holderAt, neighbours4, isLand, cellX, cellY, cellAt, regionAt, provinceCell, dist } from './land.js';
 import { aiNavy, PORTS, controlAt, mapDistance, KM_PER_PX, OFF_COAST } from './navy.js';
 import { aiPeoples } from './peoples.js';
@@ -561,7 +561,8 @@ function liberate(s, c, spare, assigned) {
     if (!cells.length) continue;
     const mx = cells.reduce((t, i) => t + cellX(i), 0) / cells.length;
     const my = cells.reduce((t, i) => t + cellY(i), 0) / cells.length;
-    const guard = Object.values(s.armies).filter((b) => !b.sea && enemies.has(b.owner) && dist(b.x, b.y, mx, my) < CONTACT * 1.5).reduce((t, b) => t + b.troops, 0);
+    // Every enemy army standing on it or close by (a big one guards a wide stretch)
+    const guard = Object.values(s.armies).filter((b) => !b.sea && enemies.has(b.owner) && (dist(b.x, b.y, mx, my) < CONTACT * 3 || cells.some((i) => dist(b.x, b.y, cellX(i), cellY(i)) < zocOf(b) + CONTACT))).reduce((t, b) => t + b.troops, 0);
     const score = reg.gdp * share * (CAPITALS.has(reg.id) ? 3 : 1) / (1 + guard / 50);
     if (!target || score > target.score) target = { reg, x: mx, y: my, guard, score };
   }
@@ -571,7 +572,7 @@ function liberate(s, c, spare, assigned) {
   let sum = 0;
   const go = [];
   for (const a of team) { if (sum >= need) break; go.push(a); sum += a.troops; }
-  if (!go.length || sum < target.guard) return;
+  if (!go.length || sum < target.guard * 1.4) return;
   c.ai.liberateAt = s.week;
   for (const a of go) {
     assigned.add(a.id);

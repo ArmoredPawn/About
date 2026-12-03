@@ -118,9 +118,10 @@ const wound = (a, lost) => { a.wounded = (a.wounded ?? 0) + lost * WOUNDED; };
 // three to one: mountains count about 1.55 times, a fully fortified line half as much again.
 export const holdFactor = (terrain, fort = 0) => terrain.defend ** 0.75 * (1 + 0.1 * fort);
 
-// Sheer mass: a side with two, three, four times the men can attack everywhere at once, feed in fresh units and
-// outflank. Worth nothing at even numbers, about +15% at 2:1, +33% at 3:1 and +45% at 4:1 or more.
-export const massBonus = (mine, theirs) => 1 + 0.3 * clamp(Math.log2(Math.max(1, mine) / Math.max(1, theirs)) - 0.5, 0, 1.5);
+// Sheer mass: a side with two, five, fifteen times the men attacks everywhere at once, feeds in fresh units, goes
+// round every flank and never lets the enemy rest. Worth nothing at even numbers, +19% at 2:1, +41% at 4:1, about
+// double at 15:1 and triple at 80:1: no ground, fort or doctrine makes up for being swamped.
+export const massBonus = (mine, theirs) => Math.max(1, Math.max(1, mine) / Math.max(1, theirs)) ** 0.25;
 
 function genBonus(gen, role) {
   let m = 1 + 0.04 * (gen.skill - 1);
@@ -994,8 +995,8 @@ export const CONTACT = 9;
 // Friendly armies standing this close to a defender (about 130 km, with a little to spare) fight beside it
 const GAP = 5.5;
 // The stretch of front an army holds or presses on, measured from where it stands: about 130 km either side for a
-// small one, up to 280 km for a big one
-export const zocOf = (a) => clamp(5 + Math.sqrt(Math.max(1, a.troops)) * 0.35, 6.5, 14);
+// small one, up to 400 km for a huge one (two million men or more)
+export const zocOf = (a) => clamp(5 + Math.sqrt(Math.max(1, a.troops)) * 0.35, 6.5, 20);
 // An army this close to enemy ground (about 140 km) is on the line
 const ON_LINE = 7;
 const MAPW = 2000;
@@ -1099,13 +1100,14 @@ export function militaryTick(s) {
       a.wounded = (a.wounded - back) * 0.95;
       if (a.wounded < 0.05) a.wounded = 0;
     }
-    // Unpaid (defence funds run out), men desert
-    if ((c.readiness ?? 1) < 1) a.troops *= 0.99;
+    // Unpaid (defence funds run out), men desert: the more the shortfall, the more of them (up to 3% a week)
+    if ((c.readiness ?? 1) < 1) a.troops *= 1 - 0.03 * (1 - c.readiness);
     // Short of supply, it doesn't fight worse: it loses men (the sick, the hungry, the stragglers), up to about 5% a
-    // week with nothing getting through. An army cut off from its fuel, food or munitions lives on what it carries
-    // and then starves (runningOut), and a surrounded one bleeds by the pocket's clock: those losses are counted there.
+    // week with nothing getting through; a little short (90% or more) costs nothing. An army cut off from its fuel,
+    // food or munitions lives on what it carries and then starves (runningOut), and a surrounded one bleeds by the
+    // pocket's clock: those losses are counted there.
     const cutOff = (a.pocket && !a.pocketSea) || Object.keys(a.out ?? {}).length > 0;
-    if (a.supply < 1 && !cutOff) a.troops *= 1 - 0.05 * (1 - a.supply);
+    if (a.supply < 0.9 && !cutOff) a.troops *= 1 - 0.05 * (0.9 - a.supply) / 0.9;
     // Out of fuel, tanks are abandoned where they stand
     const fuel = fuelCut(c);
     if (fuel > 0) a.tanks *= 1 - 0.12 * fuel;
@@ -1482,24 +1484,41 @@ function takeCell(s, by, i, from, front) {
   return true;
 }
 
-// The line stays a line: a cell left jutting out into the other side's ground (three of its four sides theirs),
-// with no army of its own side right there to hold it, goes to them. Only round where the line has just moved,
-// so borders nobody is fighting over stay where they are.
+// The eight cells round a cell (on the grid only; the map wraps east to west)
+function neighbours8(i) {
+  const gx = i % GRID_W;
+  const gy = Math.floor(i / GRID_W);
+  const out = [];
+  for (let dy = -1; dy <= 1; dy++) {
+    const y = gy + dy;
+    if (y < 0 || y >= GRID_H) continue;
+    for (let dx = -1; dx <= 1; dx++) if (dx || dy) out.push(y * GRID_W + ((gx + dx + GRID_W) % GRID_W));
+  }
+  return out;
+}
+
+// The line stays a clean line, as on a history map: a cell left jutting out into the other side's ground (three of
+// its four sides theirs, or five of the eight cells round it), with no army of its own side right there to hold
+// it, goes to them. Only round where the line has just moved, so borders nobody is fighting over stay put.
 function smoothFront(s, front) {
   const guards = Object.values(s.armies).filter((b) => !b.sea && b.x != null);
-  for (let round = 0; round < 2; round++) {
+  for (let round = 0; round < 3; round++) {
     const look = new Set();
     for (const i of front.changed) for (const j of [i, ...neighbours4(i)]) for (const k of [j, ...neighbours4(j)]) if (isLand(k)) look.add(k);
     let flipped = 0;
     for (const k of look) {
       const h = holderAt(s, k);
       if (!h) continue;
+      const tally = (cells) => {
+        const count = new Map();
+        for (const j of cells) { if (!isLand(j)) continue; const hj = holderAt(s, j); if (hj && hj !== h && atWar(s, hj, h)) count.set(hj, (count.get(hj) ?? 0) + 1); }
+        return [...count.entries()].sort((x, y) => y[1] - x[1])[0];
+      };
       const nb = neighbours4(k).filter(isLand);
-      if (nb.length < 3) continue;
-      const count = new Map();
-      for (const j of nb) { const hj = holderAt(s, j); if (hj && hj !== h && atWar(s, hj, h)) count.set(hj, (count.get(hj) ?? 0) + 1); }
-      const top = [...count.entries()].sort((x, y) => y[1] - x[1])[0];
-      if (!top || top[1] < 3) continue;
+      const four = nb.length >= 3 ? tally(nb) : null;
+      const eight = tally(neighbours8(k));
+      const top = four && four[1] >= 3 ? four : eight && eight[1] >= 5 ? eight : null;
+      if (!top) continue;
       const x = cellX(k);
       const y = cellY(k);
       if (guards.some((b) => onSameSide(s, b.owner, h) && !atWar(s, b.owner, h) && dist(b.x, b.y, x, y) < CELL_SIZE * 1.6)) continue;
@@ -1726,36 +1745,35 @@ function fight(s, b, gar, dt) {
   // The line gives way where the attackers press (militaryStep); a defender surrounded has nowhere to fall back to
   const cut = Boolean(d.pocket && !d.pocketSea);
 
-  // Losses. Besides those the enemy inflicts, the fighting itself wears both sides down (the sick, the stragglers,
-  // the exhausted): that too is counted in men, never as a hidden loss of effectiveness.
-  // An attacker that vastly outnumbers the defence loses few men: only the part of it actually in contact
-  // fights, so the wear of battle shrinks with the odds too.
+  // Losses, by the square law (Lanchester): each side loses men in proportion to the strength of the other, so
+  // the share of its men a side loses each week goes with the odds against it. At even odds both lose about 3% a
+  // week; at 2:1 the defender loses 6% and the attacker 1.5%; a defence many times stronger shreds an attack in
+  // days while barely losing a man, and a huge army destroys a small one for the loss of a few thousand. A big
+  // army is never worn down by a small one just for being big.
+  const BLOOD = 0.03;
+  // Beyond 2:1 the losing side also falls apart: units cut off, routed, captured
+  const collapse = (r) => 1 + 0.25 * Math.max(0, r - 2);
+  const attackRate = BLOOD * dt / Math.max(ratio, 0.01) * collapse(1 / ratio);
   let attackLoss = 0;
   for (const a of attackers) {
     const style = AGGRESSION[a.op.aggr ?? 'balanced'].losses * (a.gen.trait === 'aggressive' ? 1.2 : a.gen.trait === 'cautious' ? 0.75 : 1) * Math.max(0.5, 1 + (dfx(s, a.owner).attackLoss ?? 0));
-    const rate = 0.016 * dt * clamp(1 / ratio, 0.03, 2.5) * style * ((a.landing ?? -1) > s.week ? 1.8 : 1);
-    const wear = ((a.op.aggr ?? 'balanced') === 'allout' ? 0.02 : 0.015) * dt * clamp(2 / ratio, 0.05, 1);
-    const lost = a.troops * (rate + wear);
+    const rate = Math.min(0.9, attackRate * style * ((a.landing ?? -1) > s.week ? 1.8 : 1));
+    const lost = a.troops * rate;
     a.troops -= lost;
-    a.tanks *= 1 - rate * 1.4;
+    a.tanks *= 1 - Math.min(0.9, rate * 1.4);
     wound(a, lost);
     attackLoss += lost;
   }
-  // A defender with nowhere to fall back to (cut off behind) takes far heavier losses, and one hopelessly
-  // outnumbered is overrun
-  // (the more hopeless the odds, the faster it goes: 7 times as fast at 8:1, over 30 times at 30:1)
-  const overrun = ratio > 2 ? 1 + Math.min(30, ratio - 2) : 1;
-  const defRate = 0.016 * dt * clamp(ratio, 0.35, 2.5) * Math.max(0.5, 1 + (fh.defendLoss ?? 0)) * (pincer ? 1.25 : 1) * (cut ? 1.8 : 1) * overrun;
+  // A defender with nowhere to fall back to (cut off behind) or caught from two sides loses more
+  const defRate = BLOOD * dt * ratio * collapse(ratio) * Math.max(0.5, 1 + (fh.defendLoss ?? 0)) * (pincer ? 1.25 : 1) * (cut ? 1.8 : 1);
   let defendLoss = 0;
   for (const x of defenders) {
     const share = x === d ? 1 : 0.5;
-    // Worn down the more for being caught in a pincer, cut off, or swamped
-    const wear = ((pincer ? 9 : 6) + (cut ? 6 : 0) + (overrun - 1) * 10) / 400 * dt * share;
-    const lost = x.troops * Math.min(0.9, defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)) + wear);
+    const lost = x.troops * Math.min(0.9, defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)));
     x.troops -= lost;
     const xn = nation(s, x.owner);
     if (xn) xn.troops = Math.max(0, xn.troops - lost);
-    x.tanks *= 1 - defRate * 1.3 * share;
+    x.tanks *= 1 - Math.min(0.9, defRate * 1.3 * share);
     wound(x, lost);
     defendLoss += lost;
   }
@@ -1788,9 +1806,10 @@ function fight(s, b, gar, dt) {
   // an army fights as hard with half its men gone as a fresh army of the same size. A swamped or cut-off defender
   // doesn't give up all at once: it loses men far faster (above) until it is destroyed or gets away.
   const now = s.week + (s.stepped ?? 0);
-  // An attack that has faced hopeless odds (the enemy twice as strong) for a week is called off
+  // An attack that has faced hopeless odds (the enemy twice as strong) for a week is called off; against an enemy
+  // five times as strong, as soon as the general sees it
   b.badSince = ratio < 0.5 ? b.badSince ?? now : null;
-  if (b.badSince != null && now - b.badSince >= 1) {
+  if (b.badSince != null && (now - b.badSince >= 1 || (ratio < 0.2 && now - b.badSince >= 0.1))) {
     for (const a of attackers) {
       a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
       a.path = [];

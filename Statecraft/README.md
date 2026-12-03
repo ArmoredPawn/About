@@ -59,7 +59,9 @@ every few seconds, armies glide across the map and front lines creep through con
   in the US, Canada, Russia, India and elsewhere.
 - **Armies are their numbers:** no hidden morale or organisation. Fighting, hunger, encirclement and bombing cost
   men; about a third of battle casualties are wounded who rejoin later. An army fights as the men it has, however
-  many it has lost: only the odds decide a battle.
+  many it has lost: only the odds decide a battle. Losses follow the square law: each side loses men in proportion
+  to the other's strength, and sheer mass multiplies the odds (about double at 15:1), so 3 million men crush
+  200,000 within days for a few thousand casualties, while a small army that attacks a huge one is shredded.
 - **War, on a front line:** provinces are what the economy counts (output, resources, cities, garrisons, forts);
   the ground is a grid of 50 km cells, and it changes hands only along the front line where the two sides meet, so
   a front runs through the middle of a province, each side gets the output of what it holds, and nothing behind

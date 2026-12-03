@@ -124,3 +124,36 @@ test('a huge army overwhelms a small one within days, and losses show in the cou
     assert.equal(new Set(texts).size, texts.length, 'no report from the front appears twice in a week');
   }
 });
+
+test('a small army that attacks a huge one is shredded, and the huge one barely notices', () => {
+  const g = game(4);
+  const s = g.s;
+  startWar(s, 'deu', 'pol');
+  s.countries.deu.troops += 3000;
+  s.countries.pol.troops += 300;
+  const big = army(s, 'deu', 'deu-be', 3000);
+  const small = army(s, 'pol', 'pol-wp', 200);
+  s.countries.pol.human = { name: 'Warsaw' };
+  assert.equal(g.command('pol', { type: 'armyOrder', id: small.id, kind: 'attack', enemy: big.id }), null);
+  let fought = false;
+  for (let i = 0; i < 12; i++) { g.step(0.125); fought ||= Boolean(big.battle); }
+  assert.ok(fought, 'they fight');
+  assert.ok(!s.armies[small.id] || small.troops < 40, `the attackers are cut to pieces (${(s.armies[small.id]?.troops ?? 0).toFixed(0)}K left of 200K)`);
+  assert.ok(big.troops > 2995, `the defenders lose almost nothing (${(3000 - big.troops).toFixed(1)}K)`);
+});
+
+test('the square law: 3 million men destroy 200,000 for the loss of a few thousand', () => {
+  const g = game(8);
+  const s = g.s;
+  startWar(s, 'deu', 'pol');
+  s.countries.deu.troops += 3000;
+  const big = army(s, 'deu', 'deu-be', 3000);
+  const p = army(s, 'pol', 'pol-wp', 200);
+  p.op = { kind: 'hold', target: p.region, at: [p.x, p.y], aggr: 'balanced' };
+  s.countries.pol.human = { name: 'Warsaw' };
+  assert.equal(g.command('deu', { type: 'armyOrder', id: big.id, kind: 'attack', enemy: p.id }), null);
+  let i = 0;
+  for (; i < 7 && s.armies[p.id]; i++) g.step(0.125);
+  assert.ok(!s.armies[p.id], `200K against 3M are gone within days (${i} steps)`);
+  assert.ok(3000 - big.troops < 10, `the attacker loses under 10,000 men (${(3000 - big.troops).toFixed(1)}K)`);
+});
