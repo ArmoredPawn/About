@@ -213,6 +213,25 @@ test('a draft with no reason brings protests; a nation under attack accepts it',
   assert.ok(g.s.countries.deu.troops > COUNTRIES.deu.troops + 50, 'conscripts arrive');
 });
 
+test('a war the leader has made the case for gives people a reason to accept the draft, before it is declared', () => {
+  const draftProtest = (g, id) => g.s.countries[id].protests.find((p) => p.cause === 'draft')?.size ?? 0;
+  const run = (why) => {
+    const g = game(21, 'deu');
+    g.tick();
+    if (why) { justify(g, 'deu', 'pol'); if (why === 'hostile') setRel(g.s, 'deu', 'pol', -70); }
+    assert.equal(g.command('deu', { type: 'conscription', level: 'national' }), null);
+    for (let i = 0; i < 10; i++) g.tick();
+    return { protest: draftProtest(g, 'deu'), threat: g.s.countries.deu.threat };
+  };
+  const none = run(null);
+  const made = run('case');
+  const good = run('hostile');
+  assert.ok(made.threat.reasons.some((r) => /case for war/.test(r)), made.threat.reasons.join('; '));
+  assert.ok(made.protest < none.protest, `a case calms the streets (${Math.round(none.protest)} → ${Math.round(made.protest)})`);
+  assert.ok(good.threat.value >= 0.7, `a good reason convinces (${good.threat.value})`);
+  assert.ok(good.protest < 12, `with a good reason few protest (${Math.round(good.protest)})`);
+});
+
 test('an invaded computer-run country calls up its people and drafts reservists', () => {
   const g = game(22, 'rus');
   const k = g.s.countries.kaz;

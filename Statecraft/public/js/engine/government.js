@@ -82,15 +82,29 @@ const powerOf = (s, id) => {
   return (c.troops + c.tanks * 0.05) * (0.6 + 0.08 * c.tech.army) + c.aircraft * 0.6;
 };
 
-// How threatened the people feel, 0 (safe) to 1 (fighting for survival), and why
+// How well the public accepts a war on `target` that its leader has made the case for: a claim on land it
+// holds, or a long-hostile country, is a good reason; a friend is a hard sell
+export function caseStrength(s, c, target) {
+  const claim = (c.claims ?? []).some((rid) => s.regions[rid]?.ctrl === target);
+  const r = rel(s, c.id, target);
+  return clamp(0.5 + (claim ? 0.25 : 0) + Math.min(0.2, Math.max(0, -r) / 300) - (r > 20 ? 0.15 : 0), 0.3, 0.85);
+}
+
+// How threatened the people feel, 0 (safe) to 1 (fighting for survival), and why. A war the leader has made
+// the case for counts too: people who were told why will send their sons.
 export function threatTo(s, c) {
   const reasons = [];
   let t = 0;
   const add = (v, why) => { if (v > 0.05) reasons.push(why); t = Math.max(t, v); };
   const enemies = enemiesOf(s, c.id);
   for (const w of s.wars) {
+    const other = w.a === c.id ? w.b : w.a;
     if (w.b === c.id && w.goal !== 'defence') add(0.9, `${s.countries[w.a]?.name ?? s.minors[w.a]?.name} attacked us`);
-    else if (w.a === c.id || w.b === c.id) add(w.goal === 'defence' ? 0.7 : w.justified === c.id ? 0.65 : 0.45, `at war with ${s.countries[w.a === c.id ? w.b : w.a]?.name ?? s.minors[w.a === c.id ? w.b : w.a]?.name}`);
+    else if (w.a === c.id || w.b === c.id) add(w.goal === 'defence' ? 0.7 : w.justified === c.id ? Math.max(0.65, caseStrength(s, c, other)) : 0.45, `at war with ${nameOf(s, other)}`);
+  }
+  for (const target of Object.keys(c.warCases ?? {})) {
+    if (atWar(s, c.id, target) || !warCaseMade(s, c, target) || !alive(s, target)) continue;
+    add(caseStrength(s, c, target), `the case for war against ${nameOf(s, target)}`);
   }
   let lost = 0;
   let total = 0;

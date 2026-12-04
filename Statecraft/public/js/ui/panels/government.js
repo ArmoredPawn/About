@@ -171,7 +171,7 @@ function homeFront(ctx) {
     h('div.item',
       h('div.item-head', h('span.name', 'Justify a war'),
         h('div.row.gap', pickRival, h('button.btn.small', { disabled: !rivals.length, onclick: () => justifyDialog(ctx, pickRival.value) }, 'Prepare…'))),
-      h('div.meta', 'No war can be declared without a case for it. It takes about 45 seconds to prepare and is kept secret: only a country with a deep spy network inside our government finds out before the declaration. Once ready, it stands for six months.'),
+      h('div.meta', 'No war can be declared without a case for it. It takes about 45 seconds to prepare and is kept secret: only a country with a deep spy network inside our government finds out before the declaration. Once ready, it stands for six months, and gives our people a reason to accept a draft: a strong one with a claim on its land, or against a country we are already hostile to.'),
       cases.length ? h('div.meta', cases.map(([x, st]) => h('div', { class: st.state === 'ready' ? 'good' : '' }, `${nationName(s, x)}: ${st.state === 'ready' ? `ready (until week ${st.until})` : `being prepared, about ${st.secs} s`}`))) : null),
     row('Martial law', 'Troops on the streets: stability up, approval and world standing down.', toggle(me.martial, (on) => ({ type: 'martial', on }), true)),
     me.gov !== 'autocracy' ? row('Snap election', `Go to the polls in four weeks while you are popular. Approval is ${Math.round(me.approval)}%.`,

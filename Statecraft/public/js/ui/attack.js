@@ -124,7 +124,7 @@ export async function justifyDialog(ctx, foe, then = '') {
       title: `Justify a war on ${nationName(s, foe)}?`,
       body: h('div.stack',
         h('p', `No country can be attacked without a case for war. Our staff will build one (the grievances, the legal grounds, the story for the public) in about 45 seconds. ${then}`),
-        h('p.muted.small', 'It is prepared in secret: no one is told. Only a country with a deep, well-established spy network inside our government will find out before we declare war; everyone else learns of it when war comes. Once ready, the case stands for six months.')),
+        h('p.muted.small', 'It is prepared in secret: no one is told. Only a country with a deep, well-established spy network inside our government will find out before we declare war; everyone else learns of it when war comes. Once ready, the case stands for six months, and our own people accept a call-up for it: most of all with a claim on its land, or against a country we are already hostile to.')),
       actions: [
         { label: 'Not now', kind: 'ghost', onClick: () => resolve(false) },
         { label: 'Start preparing the case', kind: 'danger', onClick: async () => {
