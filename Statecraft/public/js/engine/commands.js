@@ -260,7 +260,7 @@ const HANDLERS = {
     const st = d ? designStats(d.kind, d.parts) : { cost: 1, weeks: 1 };
     batches = Math.floor(num(batches));
     if (!(batches >= 1 && batches <= 20)) return 'Order 1 to 20 batches.';
-    if (b.tech && c.tech[b.tech[0]] < b.tech[1]) return `Carriers need ${TECH_FIELDS[b.tech[0]].name} level ${b.tech[1]}.`;
+    if (b.tech && c.tech[b.tech[0]] < b.tech[1]) return `${b.unit[0].toUpperCase()}${b.unit.slice(1)}s need ${TECH_FIELDS[b.tech[0]].name} level ${b.tech[1]}.`;
     if (kind === 'nukes' && c.nukes <= 0) return 'You need a working nuclear weapon first: start a weapons programme.';
     const coast = Object.values(s.regions).some((r) => r.ctrl === c.id && GEO[r.id]?.coast);
     const noLine = lineProblem(c, kind, coast);
@@ -347,9 +347,9 @@ const HANDLERS = {
   nuke(s, c, { region }) { return nuclearStrike(s, c, region); },
   blockade(s, c, { target }) { return recallFleets(s, c, { target }); },
   /* ---------- Navy ---------- */
-  fleetForm(s, c, { region, sea, ships, carriers, name }) { return formFleet(s, c, { region, sea, ships, carriers, name }); },
+  fleetForm(s, c, { region, sea, ships, destroyers, carriers, name }) { return formFleet(s, c, { region, sea, ships, destroyers, carriers, name }); },
   fleetOrder(s, c, { id, x, y, to, mission, mode, target }) { return fleetOrder(s, c, { id, x, y, to, mission, mode, target }); },
-  fleetReinforce(s, c, { id, ships, carriers }) { return reinforceFleet(s, c, { id, ships, carriers }); },
+  fleetReinforce(s, c, { id, ships, destroyers, carriers }) { return reinforceFleet(s, c, { id, ships, destroyers, carriers }); },
   fleetMerge(s, c, { ids }) { return mergeFleets(s, c, ids); },
   fleetDisband(s, c, { id }) { return disbandFleet(s, c, { id }); },
   fleetRename(s, c, { id, name }) { return renameFleet(s, c, { id, name }); },
@@ -425,13 +425,13 @@ const HANDLERS = {
   marketOffer(s, c, { res, qty, markup }) { return setOffer(s, c, { res, qty, markup }); },
   // At sea a fleet has to sail out and meet the cargo; overland, a country it crosses seizes it at the border
   // fleet: one of ours at sea, or 'new' (warships in port put to sea from the best port)
-  intercept(s, c, { id, how, fleet, ships, carriers }) {
+  intercept(s, c, { id, how, fleet, ships, destroyers, carriers }) {
     const sh = (s.shipments ?? []).find((x) => x.id === id);
     if (sh?.mode !== 'sea') return orderIntercept(s, c, { id, how });
     const why = interceptProblem(s, c, sh);
     if (why) return why;
     how = how === 'sink' ? 'sink' : 'seize';
-    return huntCargo(s, c, sh, fleet === 'new' ? 'new' : s.fleets?.[fleet], how, { ships, carriers });
+    return huntCargo(s, c, sh, fleet === 'new' ? 'new' : s.fleets?.[fleet], how, { ships, destroyers, carriers });
   },
   huntCancel(s, c, { fleet }) { return callOffHunt(s, c, { fleet }); },
   // The seller of a resource deal plans its convoys' route: checkpoints [[x, y], ...], or auto for the shortest way

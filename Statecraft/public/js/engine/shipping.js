@@ -236,7 +236,7 @@ function oddsAt(s, sh, cid, attack, p) {
 export function huntOptions(s, cid, sh) {
   const out = [];
   for (const f of Object.values(s.fleets ?? {})) {
-    if (f.owner !== cid || f.ships + (f.carriers ?? 0) < 1) continue;
+    if (f.owner !== cid || f.ships + (f.destroyers ?? 0) + (f.carriers ?? 0) < 1) continue;
     const m = meeting(s, sh, f, 0.02);
     if (!m) { out.push({ fleet: f.id, weeks: null }); continue; }
     out.push({ fleet: f.id, weeks: Math.round(m.weeks * 10) / 10, ...oddsAt(s, sh, cid, fleetStrength(s, f), m.p), busy: f.mission !== 'hold' ? f.mission : null });
@@ -250,7 +250,7 @@ export function spawnOption(s, cid, sh) {
   const c = s.countries[cid];
   if (!c || sh.mode !== 'sea' || sh.done) return null;
   const pool = inPort(s, c);
-  if (pool.ships + pool.carriers < 1) return null;
+  if (pool.ships + pool.destroyers + pool.carriers < 1) return null;
   if (Object.values(s.fleets ?? {}).filter((f) => f.owner === cid).length >= MAX_FLEETS) return null;
   const now = voyage(s, sh);
   const ahead = [0, 0.25, 0.5, 0.75, 1].map((k) => shipAt(s, sh, now + (0.97 - now) * k)).filter(Boolean);
@@ -264,8 +264,8 @@ export function spawnOption(s, cid, sh) {
     if (m && (!best || m.weeks < best.weeks)) best = { port: p.region, weeks: m.weeks, p: m.p };
   }
   if (!best) return null;
-  const attack = fleetStrength(s, { owner: cid, ships: pool.ships, carriers: pool.carriers, org });
-  return { port: best.port, weeks: Math.round(best.weeks * 10) / 10, ships: pool.ships, carriers: pool.carriers, ...oddsAt(s, sh, cid, attack, best.p) };
+  const attack = fleetStrength(s, { owner: cid, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, org });
+  return { port: best.port, weeks: Math.round(best.weeks * 10) / 10, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, ...oddsAt(s, sh, cid, attack, best.p) };
 }
 
 // The fleet of ours already hunting a cargo, and how soon it meets it
@@ -287,15 +287,16 @@ export function callOffHunt(s, c, { fleet }) {
 }
 
 // Send one of our fleets after a cargo: one at sea, or (fleet 'new') a new one put to sea from the best port
-export function huntCargo(s, c, sh, f, how, { ships, carriers } = {}) {
+export function huntCargo(s, c, sh, f, how, { ships, destroyers, carriers } = {}) {
   if (f === 'new') {
     const opt = spawnOption(s, c.id, sh);
     if (!opt) return 'None of our ports can put a fleet in its way before it docks, or we have no warships in port.';
     const pool = inPort(s, c);
     ships = Math.floor(Number(ships ?? pool.ships));
+    destroyers = Math.floor(Number(destroyers ?? pool.destroyers) || 0);
     carriers = Math.floor(Number(carriers ?? pool.carriers) || 0);
     const before = new Set(Object.keys(s.fleets ?? {}));
-    const err = formFleet(s, c, { region: opt.port, ships, carriers, name: `${how === 'sink' ? 'Strike' : 'Boarding'} Group` });
+    const err = formFleet(s, c, { region: opt.port, ships, destroyers, carriers, name: `${how === 'sink' ? 'Strike' : 'Boarding'} Group` });
     if (err) return err;
     const made = Object.values(s.fleets).find((x) => x.owner === c.id && !before.has(x.id));
     const problem = huntCargo(s, c, sh, made, how);
@@ -303,7 +304,7 @@ export function huntCargo(s, c, sh, f, how, { ships, carriers } = {}) {
     return null;
   }
   if (!f || f.owner !== c.id) return 'Pick one of your fleets.';
-  if (f.ships + (f.carriers ?? 0) < 1) return 'That fleet has no warships.';
+  if (f.ships + (f.destroyers ?? 0) + (f.carriers ?? 0) < 1) return 'That fleet has no warships.';
   const p = interceptPoint(s, sh, f);
   if (!p) return `${f.name} can't catch it before it reaches port. A fleet closer to its route might.`;
   const way = waterRoute([f.x, f.y], p);

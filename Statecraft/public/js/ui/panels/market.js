@@ -4,9 +4,9 @@
 import { h, flag, money, nationName, regionName, spark, RES_COLORS, RES_LETTERS, num } from '../dom.js';
 import { RESOURCES, RESOURCE_INFO } from '../../engine/data/regions.js';
 import { CHOKEPOINTS } from '../../engine/data/world.js';
-import { fmtQty, TOLLS, STRAIT_POLICIES, PATROL_MODES, PRIVATE_PREMIUM } from '../../engine/trade.js';
+import { fmtQty, TOLLS, STRAIT_POLICIES, PATROL_MODES, PRIVATE_PREMIUM, SHUN_BELOW, SHUN_BELOW_REFUSE, MIDDLEMEN } from '../../engine/trade.js';
 import { modal, numberField, confirmBox, selectField } from '../dialogs.js';
-import { myFleets, patrolDialog } from './navy.js';
+import { myFleets, patrolDialog, fleetMix } from './navy.js';
 import { energy } from './energy.js';
 
 export function market(ctx) {
@@ -46,7 +46,15 @@ function buy(ctx) {
       h('div.kpi', h('span', 'We need'), h('b', fmt(dem)), h('small', `${info.unit} a year`)),
       h('div.kpi', h('span', 'Reserves'), h('b', { class: (me.short[r] ?? 0) > 0.02 ? 'bad' : weeks != null && weeks < 4 ? 'warn' : '' }, (me.short[r] ?? 0) > 0.02 ? `short ${Math.round(me.short[r] * 100)}%` : weeks == null ? '—' : `${weeks.toFixed(0)} wk`), h('small', `price ${Math.round(s.market.price[r] * 100)}`))),
     h('p.muted.small', { style: { marginTop: '10px' } }, 'Pick who to buy from. You pay now; the money is held until the cargo arrives and refunded if someone stops it on the way. Sanctions close the front door, but intermediaries will sell at a premium, with a risk the deal is exposed.'),
-    h('div.list', { style: { marginTop: '10px' } }, list.length ? list.map((x) => sellerCard(ctx, r, x)) : [h('div.empty', 'Nobody has any to spare right now.')]));
+    h('div.list', { style: { marginTop: '10px' } }, list.length ? list.map((x) => sellerCard(ctx, r, x)) : [h('div.empty', noSellers(s))]));
+}
+
+// Why the list is empty: most often, the world has turned against us
+function noSellers(s) {
+  const others = Object.values(s.countries).filter((c) => c.id !== s.me && !c.human);
+  const refuse = others.filter((c) => (s.rel?.[c.id] ?? 0) < SHUN_BELOW_REFUSE).length;
+  if (others.length && refuse >= others.length / 2) return `Nobody will sell to us: ${refuse} countries think so badly of us (relations below ${SHUN_BELOW_REFUSE}) that they refuse to trade at all. Make peace, send aid or sign treaties to win some back.`;
+  return 'Nobody has any to spare right now.';
 }
 
 function sellerCard(ctx, r, x) {
@@ -55,10 +63,11 @@ function sellerCard(ctx, r, x) {
   const human = s.countries[x.id]?.human;
   const perWeek = (me.demand[r] ?? 0) * x.price;
   return h('div.item',
-    h('div.item-head', flag(x.id), h('span.name', nationName(s, x.id)), human ? h('span.chip.accent', human) : null, x.covert ? h('span.chip.warn', 'Under sanctions') : null,
+    h('div.item-head', flag(x.id), h('span.name', nationName(s, x.id)), human ? h('span.chip.accent', human) : null, x.covert ? h('span.chip.warn', 'Under sanctions') : x.shunned ? h('span.chip.warn', 'Through middlemen') : null,
       h('span.mono.small', { style: { marginLeft: 'auto' } }, perWeek > 0 ? `${money(perWeek)}/wk of need` : `${money(x.price)}/unit`)),
     h('div.meta', `Can sell ${fmtQty(r, x.qty)}${weeksOf(me, r, x.qty) != null ? ` (${weeksOf(me, r, x.qty).toFixed(1)} weeks of our need)` : ''} · ${routeText(s, x.route)}`),
     x.covert ? h('div.meta.faint', 'Through shell companies and front firms: about 35% dearer, and the cargo can be exposed and seized.') : null,
+    x.shunned ? h('div.meta.faint', `Its government thinks too badly of us (relations below ${SHUN_BELOW}) to deal openly, but its traders sell through middlemen: about ${Math.round(MIDDLEMEN * 100)}% dearer, and off the books.`) : null,
     h('div.actions', h('button.btn.small.primary', { disabled: !x.route, onclick: () => buyDialog(ctx, r, x) }, x.covert ? 'Buy through intermediaries…' : 'Buy…')));
 }
 
@@ -74,13 +83,13 @@ function buyDialog(ctx, r, x) {
   const note = h('p.small');
   // An ordinary purchase can be kept private, at a premium; one around sanctions is private anyway
   const quiet = h('input', { type: 'checkbox' });
-  const quietRow = x.covert ? null : h('label.row.gap', { style: { alignItems: 'flex-start', cursor: 'pointer' } }, quiet,
+  const quietRow = x.covert || x.shunned ? null : h('label.row.gap', { style: { alignItems: 'flex-start', cursor: 'pointer' } }, quiet,
     h('span', h('b', `Buy privately (${Math.round(PRIVATE_PREMIUM * 100)}% dearer)`), h('span.muted.small', { style: { display: 'block' } }, 'Off the books, on unflagged ships: the cargo and its route are hidden from everyone but the seller, spies inside either country, spy satellites, and warships that come very close. A neutral country whose spies find out may broadcast it.')));
   quiet.addEventListener('change', () => update());
   const qtyOf = () => Math.min(x.qty, dem > 0 ? Number(f.input.value) * dem : Number(f.input.value));
   const update = () => {
     const q = qtyOf();
-    const cost = q * x.price * (quiet.checked ? 1 + PRIVATE_PREMIUM : 1);
+    const cost = q * x.price * (quiet.checked && !x.shunned ? 1 + PRIVATE_PREMIUM : 1);
     note.className = cost > me.treasury ? 'small bad' : 'small muted';
     note.textContent = `${fmtQty(r, q)} for ${money(cost)} (treasury ${money(me.treasury)}). Arrives ${routeText(s, x.route)}.`;
   };
@@ -88,7 +97,7 @@ function buyDialog(ctx, r, x) {
   update();
   modal({
     title: `Buy ${info.name.toLowerCase()} from ${nationName(s, x.id)}`,
-    body: h('div.stack', f.el, note, quietRow, x.covert ? h('div.warning', 'This goes around sanctions, so it is private: if it is exposed, the cargo is seized and the world will know.') : null),
+    body: h('div.stack', f.el, note, quietRow, x.shunned ? h('p.muted.small', 'Bought through middlemen, so it is private: hidden from everyone but the seller, spies inside either country, spy satellites, and warships that come very close.') : null, x.covert ? h('div.warning', 'This goes around sanctions, so it is private: if it is exposed, the cargo is seized and the world will know.') : null),
     actions: [{ label: 'Cancel', kind: 'ghost' }, {
       label: x.covert ? 'Buy quietly' : 'Buy', kind: 'primary', onClick: async () => {
         const err = await ctx.send({ type: 'marketBuy', res: r, qty: qtyOf(), from: x.id, covert: x.covert, private: quiet.checked });
@@ -239,11 +248,11 @@ function huntDialog(ctx, x, how) {
     let title;
     let detail;
     if (c.kind === 'fleet') {
-      title = `${c.f.name} · ${num(c.f.ships)} warships${c.f.carriers ? `, ${c.f.carriers} carriers` : ''}`;
+      title = `${c.f.name} · ${fleetMix(c.f)}`;
       detail = disabled ? 'Too far: it cannot get there before the ship docks.'
         : `Meets it in ${daysText(c.o.weeks)} · ${c.o.escort > 0 ? `escorts ${c.o.escort} against our ${c.o.attack}` : 'no escorts near'}${c.busy ? ` · pulls it off its ${c.busy === 'raid' ? 'hunt' : c.busy}` : ''}`;
     } else if (c.kind === 'new') {
-      title = `Form a new fleet at ${regionName(c.o.port)} · ${num(c.o.ships)} warships${c.o.carriers ? `, ${c.o.carriers} carriers` : ''} from port`;
+      title = `Form a new fleet at ${regionName(c.o.port)} · ${fleetMix(c.o)} from port`;
       detail = `Our port nearest the cargo's route. Puts to sea at once and meets it in ${daysText(c.o.weeks)} · ${c.o.escort > 0 ? `escorts ${c.o.escort} against ${c.o.attack}` : 'no escorts near'}`;
     }
     const el = h('button.pick-card', { type: 'button', disabled, 'aria-pressed': String(c === pick), class: disabled ? 'off' : '' },

@@ -311,7 +311,7 @@ export function pointOptions(ctx, army, target) {
   const friendly = holder === s.me || friendlyGround(faux, s.me, holder);
   const declare = !friendly && !atWar(faux, s.me, holder);
   const order = target.enemy ? { kind: 'attack', enemy: target.enemy } : { kind: 'go', x, y };
-  const me = { id: s.me, ships: s.you.ships, carriers: s.you.carriers, tech: s.you.tech };
+  const me = { id: s.me, ships: s.you.ships, destroyers: s.you.destroyers ?? 0, carriers: s.you.carriers, tech: s.you.tech };
   const world = declare ? hypotheticalWar(faux, s.me, holder) : faux;
   let why = null;
   if (s.minors[holder]?.capitulated) why = `${nationName(s, holder)} has already surrendered. Decide its fate in Diplomacy.`;

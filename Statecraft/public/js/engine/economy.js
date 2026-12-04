@@ -9,7 +9,7 @@ import { clamp, news, alert, alive, atWar, allied, enemiesOf, alliancesOf, treat
 import { REGION_NAMES } from './names.js';
 import { researchTick, rangeTick } from './science.js';
 import { patrolBlocks } from './trade.js';
-import { seasOf, fleetStrength } from './navy.js';
+import { seasOf, fleetStrength, DESTROYER_WEIGHT } from './navy.js';
 import { cartelOutput, embargoCut, pipelineShare, bypassShare } from './energy.js';
 import { climateYield } from './climate.js';
 import { delivered } from './designs.js';
@@ -27,6 +27,7 @@ export const BUILD = {
   vehicles: { name: 'Armoured vehicles', batch: 100, unit: 'vehicles', cost: 0.12, weeks: 10, needs: ['iron'] },
   aircraft: { name: 'Combat aircraft', batch: 10, unit: 'aircraft', cost: 1.0, weeks: 52, needs: ['chip', 'rare', 'metal'] },
   ships: { name: 'Warship', batch: 1, unit: 'warship', cost: 1.1, weeks: 104, needs: ['iron', 'metal', 'chip'] },
+  destroyers: { name: 'Destroyer', batch: 1, unit: 'destroyer', cost: 2.2, weeks: 104, needs: ['iron', 'metal', 'chip'], tech: ['naval', 4] },
   carriers: { name: 'Aircraft carrier', batch: 1, unit: 'carrier', cost: 12, weeks: 260, needs: ['iron', 'chip'], tech: ['naval', 7] },
   missiles: { name: 'Missiles', batch: 50, unit: 'missiles', cost: 0.2, weeks: 16, needs: ['chip', 'rare'] },
   nukes: { name: 'Nuclear warheads', batch: 10, unit: 'warheads', cost: 0.8, weeks: 26, needs: ['uran'] },
@@ -39,6 +40,7 @@ export const NEW_LINE = {
   tanks: { needs: [['industry', 6]] },
   aircraft: { needs: [['industry', 6], ['air', 4]] },
   ships: { needs: [['industry', 5], ['naval', 3]], coast: true },
+  destroyers: { needs: [['industry', 5], ['naval', 4]], coast: true },
   carriers: { needs: [['industry', 8], ['naval', 7]], coast: true },
   missiles: { needs: [['industry', 5], ['missile', 4]] },
 };
@@ -67,8 +69,8 @@ export const researchCost = (level) => 1.5 * Math.pow(1.55, level);
 export const debtRatio = (c) => (c.debt / Math.max(1, c.gdp)) * 100;
 export const debtLimit = (c) => (c.id === 'jpn' ? 260 : 90 + (perCapita(c) > 25 ? 60 : 0));
 
-export function navalPower(c, ships = c.ships, carriers = c.carriers) {
-  return (ships + carriers * 8) * (0.6 + 0.08 * (c.tech?.naval ?? 4));
+export function navalPower(c, ships = c.ships, carriers = c.carriers, destroyers = c.destroyers ?? 0) {
+  return (ships + destroyers * DESTROYER_WEIGHT + carriers * 8) * (0.6 + 0.08 * (c.tech?.naval ?? 4));
 }
 
 export function upkeep(s, c) {
@@ -76,7 +78,7 @@ export function upkeep(s, c) {
   const perK = 0.004 + 0.13 * Math.min(1.3, pc / 80);
   const gear = 0.4 + 0.6 * Math.min(1, pc / 50);
   const yearly = c.troops * perK
-    + gear * (c.tanks * 0.0012 + c.aircraft * 0.012 + c.ships * 0.07 + c.carriers * 1.2 + c.nukes * 0.005 + c.missiles * 0.0003);
+    + gear * (c.tanks * 0.0012 + c.aircraft * 0.012 + c.ships * 0.07 + (c.destroyers ?? 0) * 0.14 + c.carriers * 1.2 + c.nukes * 0.005 + c.missiles * 0.0003);
   // upkeepScale: set at the start so each country's real defence budget pays for its real forces (conscript
   // armies and cheap local labour cost less than the formula says)
   return (yearly * 1.6 / 52) * (enemiesOf(s, c.id).size ? 1.3 : 1) * (c.upkeepScale ?? 1);
@@ -121,7 +123,7 @@ export function blockadeEffect(s, target) {
   for (const c of Object.values(s.countries)) {
     const ships = c.blockades[target];
     if (!ships || !atWar(s, c.id, target)) continue;
-    const p = navalPower(c, ships, c.blockadeCarriers?.[target] ?? 0);
+    const p = navalPower(c, ships, c.blockadeCarriers?.[target] ?? 0, 0); // destroyers are counted in with the ships here
     // A navy that rules the waters off the coast stops nearly every ship; a contested one, far fewer
     open *= 1 - (p / (p + defence * 1.2 + 0.01)) * 0.97;
   }
@@ -468,9 +470,13 @@ function budget(s, c) {
   c.milFunds += defence - keep;
   c.readiness = 1;
   if (c.milFunds < 0) {
+    // The reserves pay what the defence budget doesn't; only what they can't cover goes unpaid
+    const short = -c.milFunds;
+    const had = Math.max(0, c.treasury);
     c.treasury += c.milFunds;
     c.milFunds = 0;
-    c.readiness = 0.85;
+    const unpaid = Math.max(0, short - had);
+    if (unpaid > 0) c.readiness = 1 - 0.15 * Math.min(1, unpaid / Math.max(1e-6, keep));
   }
   const cap = (y * sp.defence) / 100 * 1.5;
   if (c.milFunds > cap) { c.treasury += c.milFunds - cap; c.milFunds = cap; }

@@ -325,7 +325,7 @@ function spyView(s, cid, c) {
 // Adds whatever an older saved game is missing, so it carries on under the current rules
 function upgrade(s) {
   promoteMinors(s);
-  for (const c of Object.values(s.countries)) { initGovernment(c); initSpies(c); initRange(c); initCoups(c); initDoctrine(c); if (!c.minor) calibrateUpkeep(s, c); }
+  for (const c of Object.values(s.countries)) { c.destroyers ??= 0; initGovernment(c); initSpies(c); initRange(c); initCoups(c); initDoctrine(c); if (!c.minor) calibrateUpkeep(s, c); }
   initFinance(s);
   initCrises(s);
   if (!s.fleets) { initFleets(s); applyFleets(s); }
@@ -407,7 +407,7 @@ export function view(s, cid, { gar, ranks }) {
       dead: r0(c.dead ?? 0),
       stability: open ? r0(c.stability) : null,
       rep: r0(c.rep), mob: c.mob, rate: c.rate, tax: c.tax,
-      mil: { troops: r0(c.troops), tanks: r0(c.tanks), vehicles: r0(c.vehicles ?? 0), aircraft: r0(c.aircraft), ships: r0(c.ships), carriers: c.carriers, missiles: r0(c.missiles), nukes: c.nukes },
+      mil: { troops: r0(c.troops), tanks: r0(c.tanks), vehicles: r0(c.vehicles ?? 0), aircraft: r0(c.aircraft), ships: r0(c.ships), destroyers: r0(c.destroyers ?? 0), carriers: c.carriers, missiles: r0(c.missiles), nukes: c.nukes },
       nukeProgram: c.nukeProgram.on ? (open ? r1(c.nukeProgram.progress * 100) : true) : false,
       treasury: open ? r0(c.treasury) : null,
       tech: open || friend(c.id) ? c.tech : null,
@@ -492,7 +492,7 @@ function own(s, c) {
   const out = pick(c, [
     'id', 'name', 'gov', 'title', 'gdp', 'pot', 'pop', 'growth', 'trend', 'treasury', 'debt', 'milFunds', 'tax', 'spend', 'rate',
     'infl', 'bond', 'approval', 'stability', 'rep', 'base', 'mob', 'mobTroops', 'reserves', 'troops', 'tanks', 'aircraft', 'ships',
-    'carriers', 'missiles', 'nukes', 'losses', 'warWeariness', 'tech', 'focus', 'progress', 'stock', 'prod', 'demand', 'short', 'net',
+    'destroyers', 'carriers', 'missiles', 'nukes', 'losses', 'warWeariness', 'tech', 'focus', 'progress', 'stock', 'prod', 'demand', 'short', 'net',
     'queue', 'projects', 'nukeProgram', 'intel', 'cooldown', 'claims', 'electionWeek', 'exile', 'blockades', 'airOps', 'history',
     'deficit', 'revenue', 'spending', 'interest', 'upkeep', 'ration', 'martial', 'stimulus', 'readiness', 'rally', 'windfall',
     'conscription', 'conscripts', 'security', 'press', 'protests', 'threat', 'draftDrag', 'protestDrag', 'strike', 'civilWar', 'rebels',

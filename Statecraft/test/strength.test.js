@@ -157,3 +157,24 @@ test('the square law: 3 million men destroy 200,000 for the loss of a few thousa
   assert.ok(!s.armies[p.id], `200K against 3M are gone within days (${i} steps)`);
   assert.ok(3000 - big.troops < 10, `the attacker loses under 10,000 men (${(3000 - big.troops).toFixed(1)}K)`);
 });
+
+test('a huge army destroys a small one for almost nothing, and is not worn down just for being big', () => {
+  const g = game(5, 'rus');
+  const s = g.s;
+  g.tick();
+  const c = s.countries.rus;
+  for (const a of Object.values(s.armies)) if (a.owner === 'rus' || a.owner === 'kaz') delete s.armies[a.id];
+  // Eighty million men, far more than Russia's war industry can keep supplied
+  c.troops += 80000;
+  const big = army(s, 'rus', 'rus-ur', 80000);
+  const kz = Object.keys(s.regions).find((r) => r.startsWith('kaz-'));
+  s.countries.kaz.troops = Math.max(s.countries.kaz.troops, 300);
+  const small = army(s, 'kaz', kz, 200);
+  c.warCases = { kaz: { ready: 0, until: 99999, since: 0 } };
+  assert.equal(g.command('rus', { type: 'war', target: 'kaz' }), null);
+  assert.equal(g.command('rus', { type: 'armyOrder', id: big.id, kind: 'attack', enemy: small.id }), null);
+  for (let w = 0; w < 2 && s.armies[small.id]; w++) { for (let i = 0; i < 8; i++) g.step(0.125); g.tick(); }
+  assert.ok(!s.armies[small.id], 'the 200,000 are destroyed');
+  assert.ok(c.logistics.factories < 0.1, 'more men than the factories can supply');
+  assert.ok(big.troops > 80000 * 0.995, `the 80 million barely lose a man (${Math.round(80000 - big.troops)}K lost)`);
+});

@@ -9,13 +9,25 @@ import { NODES, PATROL_MODES, RAID_MODES, nodeName, isStrait, fleetSpeed, MAX_FL
 export const myFleets = (s) => (s.fleets ?? []).filter((f) => f.owner === s.me);
 const enemySet = (s) => new Set(s.wars.filter((w) => w.a === s.me || w.b === s.me).map((w) => (w.a === s.me ? w.b : w.a)));
 
-// Warships and carriers built but not in any fleet
+// Warships, destroyers and carriers built but not in any fleet
 export function inPort(s) {
   const me = s.you;
   let ships = me.ships;
+  let destroyers = me.destroyers ?? 0;
   let carriers = me.carriers;
-  for (const f of myFleets(s)) { ships -= f.ships; carriers -= f.carriers; }
-  return { ships: Math.max(0, Math.floor(ships + 0.01)), carriers: Math.max(0, Math.round(carriers)) };
+  for (const f of myFleets(s)) { ships -= f.ships; destroyers -= f.destroyers ?? 0; carriers -= f.carriers; }
+  return { ships: Math.max(0, Math.floor(ships + 0.01)), destroyers: Math.max(0, Math.floor(destroyers + 0.01)), carriers: Math.max(0, Math.round(carriers)) };
+}
+const anyIn = (p) => p.ships + p.destroyers + p.carriers;
+
+// What a fleet (or a port) holds, in words: "12 warships, 4 destroyers, 1 carrier"
+export function fleetMix(f, approx = '') {
+  const parts = [];
+  const d = f.destroyers ?? 0;
+  if (f.ships || !d) parts.push(`${approx}${num(f.ships)} warship${f.ships === 1 ? '' : 's'}`);
+  if (d) parts.push(`${approx}${num(d)} destroyer${d === 1 ? '' : 's'}`);
+  if (f.carriers) parts.push(`${num(f.carriers)} carrier${f.carriers === 1 ? '' : 's'}`);
+  return parts.join(', ');
 }
 
 // Our ports: the coastal provinces we hold, with the open water off each
@@ -53,23 +65,23 @@ export function navy(ctx) {
   const ports = ourPorts(ctx);
   const enemies = enemySet(s);
   const foes = (s.fleets ?? []).filter((f) => enemies.has(f.owner));
-  const atSea = mine.reduce((t, f) => t + f.ships, 0);
+  const atSea = mine.reduce((t, f) => t + f.ships + (f.destroyers ?? 0), 0);
   const refit = (me.refitUntil ?? -1) > s.week ? me.refitUntil - s.week : 0;
   if (!ports.length) return h('div.empty', `${nationName(s, s.me)} holds no coast, so it has no navy.`);
   return h('div',
     h('div.kpis', { style: { marginBottom: '10px' } },
       h('div.kpi', h('span', 'At sea'), h('b', num(atSea)), h('small', `${mine.length} fleet${mine.length === 1 ? '' : 's'}`)),
-      h('div.kpi', h('span', 'In port'), h('b', num(port.ships)), h('small', `${port.carriers} carrier${port.carriers === 1 ? '' : 's'}${refit ? ` · refit ${refit} wk` : ''}`)),
+      h('div.kpi', h('span', 'In port'), h('b', num(port.ships + port.destroyers)), h('small', `${port.destroyers} destroyer${port.destroyers === 1 ? '' : 's'} · ${port.carriers} carrier${port.carriers === 1 ? '' : 's'}${refit ? ` · refit ${refit} wk` : ''}`)),
       h('div.kpi', h('span', 'Speed'), h('b', `${num(Math.round(fleetSpeed(s, s.me) / 10) * 10)} km`), h('small', `a week (naval research ${s.countries[s.me].tech?.naval ?? '—'})`))),
     h('div.howto',
       h('div', h('b', '1. Select'), ' a fleet: click it on the map, or "Send…" below.'),
       h('div', h('b', '2. Click'), ' anywhere on the water, a strait (◆) or an enemy coast.'),
       h('div', h('b', '3. Choose'), ' what it does there: hold, blockade, patrol, or hunt enemy shipping across that whole sea.')),
-    h('p.muted.small', { style: { marginTop: '6px' } }, 'Enemy fleets that come within about 450 km fight. To land an army overseas, a fleet of ours must be lying off that coast, at least as strong as the enemy\'s there.'),
+    h('p.muted.small', { style: { marginTop: '6px' } }, 'Warships do every job: blockades, patrols, escorts and hunting cargo, and they fight too. Destroyers are built to sink other warships: in a battle between fleets each counts as three warships, so a fleet with destroyers in it wins its fights and loses fewer ships. Enemy fleets that come within about 450 km fight. To land an army overseas, a fleet of ours must be lying off that coast, at least as strong as the enemy\'s there.'),
     h('div.list', { style: { marginTop: '10px' } }, mine.length ? mine.map((f) => fleetCard(ctx, f)) : [h('div.empty', 'No fleets at sea.')]),
     h('div.actions', { style: { marginTop: '8px' } },
-      h('button.btn.small.primary', { disabled: port.ships + port.carriers < 1 || mine.length >= MAX_FLEETS, onclick: () => formDialog(ctx) }, `Form a fleet (${num(port.ships)} ships${port.carriers ? `, ${port.carriers} carriers` : ''} in port)`),
-      h('button.btn.small.ghost', { onclick: () => ctx.go('military', 'weapons') }, 'Build warships…')),
+      h('button.btn.small.primary', { disabled: anyIn(port) < 1 || mine.length >= MAX_FLEETS, onclick: () => formDialog(ctx) }, `Form a fleet (${fleetMix(port)} in port)`),
+      h('button.btn.small.ghost', { onclick: () => ctx.go('military', 'weapons') }, 'Build warships or destroyers…')),
     foes.length ? h('div.section', h('h3', 'Enemy fleets'), h('div.list', foes.map((f) => fleetCard(ctx, f)))) : null);
 }
 
@@ -85,7 +97,7 @@ export function fleetCard(ctx, f, compact = false) {
   return h('div.item', { class: compact ? '' : 'clickable', onclick: compact ? null : () => ctx.selectFleet(f.id, true) },
     h('div.item-head', mine ? h('span.swatch', { style: { background: 'var(--accent)' } }) : flag(f.owner), h('span.name', f.name),
       f.battle ? h('span.chip.bad', 'In battle') : null,
-      h('span.mono.small', { style: { marginLeft: 'auto' } }, `${f.exact || f.seen ? '' : '~'}${num(f.ships)} ships${f.carriers ? ` · ${f.carriers} carriers` : ''}`)),
+      h('span.mono.small', { style: { marginLeft: 'auto' } }, fleetMix(f, f.exact || f.seen ? '' : '~'))),
     !mine ? h('div.meta', nationName(s, f.owner)) : null,
     h('div.meta', `${where(f)} · ${missionText(s, f)}`),
     mine && f.moving && f.dest ? h('div.meta', `Arrives in ${weeksText(sailWeeks(s, f, f.dest))}`) : null,
@@ -97,7 +109,7 @@ export function fleetCard(ctx, f, compact = false) {
     mine ? h('div.actions', { onclick: (e) => e.stopPropagation() },
       h('button.btn.small.primary', { onclick: () => ctx.selectFleet(f.id, true) }, 'Send…'),
       h('button.btn.small', { onclick: () => destinationDialog(ctx, f) }, 'To a sea or strait…'),
-      docked && port.ships + port.carriers > 0 ? h('button.btn.small.ghost', { onclick: () => reinforceDialog(ctx, f) }, 'Add ships') : null,
+      docked && anyIn(port) > 0 ? h('button.btn.small.ghost', { onclick: () => reinforceDialog(ctx, f) }, 'Add ships') : null,
       others.length ? h('button.btn.small.ghost', { onclick: () => ctx.send({ type: 'fleetMerge', ids: [f.id, ...others.map((o) => o.id)] }) }, 'Merge here') : null,
       h('button.btn.small.ghost', { onclick: () => rename(ctx, f) }, 'Rename'),
       h('button.btn.small.ghost', { onclick: async () => { if (await confirmBox(`Bring ${f.name} home?`, 'Its ships return to port, ready to form a new fleet.')) ctx.send({ type: 'fleetDisband', id: f.id }); } }, 'To port')) : null);
@@ -194,7 +206,7 @@ export function blockadeDialog(ctx, enemies) {
   const targets = enemies.filter((e) => Object.entries(ctx.regionIndex).some(([id, i]) => s.regions[i][1] === e && PORTS[id]));
   if (!mine.length) return ctx.hint('No fleets at sea. Form one in Military → Navy.', 'bad');
   if (!targets.length) return ctx.hint('None of our enemies has a coast to blockade.', 'bad');
-  const fleetSel = selectField('Fleet', mine.map((f) => [f.id, `${f.name} (${num(f.ships)} ships${f.carriers ? `, ${f.carriers} carriers` : ''})`]));
+  const fleetSel = selectField('Fleet', mine.map((f) => [f.id, `${f.name} (${fleetMix(f)})`]));
   const enemySel = selectField('Enemy', targets.map((e) => [e, nationName(s, e)]));
   modal({
     title: 'Naval blockade',
@@ -211,7 +223,7 @@ export function patrolDialog(ctx, key) {
   const to = [NODES[key].x, NODES[key].y];
   const sorted = mine.map((f) => [f, sailWeeks(s, f, to)]).filter(([, w]) => w != null).sort((a, b) => a[1] - b[1]);
   if (!sorted.length) return ctx.hint(`None of our fleets can reach the ${nodeName(key)}.`, 'bad');
-  const fleetSel = selectField('Fleet', sorted.map(([f, w]) => [f.id, `${f.name} (${num(f.ships)} ships, ${weeksText(w)} away)`]));
+  const fleetSel = selectField('Fleet', sorted.map(([f, w]) => [f.id, `${f.name} (${fleetMix(f)}, ${weeksText(w)} away)`]));
   let mode = 'escort';
   const segEl = h('div.seg', Object.entries(PATROL_MODES).map(([k, label]) => {
     const b = h('button', { type: 'button', 'aria-pressed': String(k === mode), onclick: () => { mode = k; for (const x of segEl.children) x.setAttribute('aria-pressed', String(x === b)); } }, label);
@@ -231,20 +243,21 @@ export function formDialog(ctx, region) {
   const port = inPort(s);
   const ports = ourPorts(ctx);
   if (!ports.length) return ctx.hint('We hold no coast.', 'bad');
-  if (port.ships + port.carriers < 1) return ctx.hint('All our warships are at sea. Build more in Military → Weapons.', 'bad', 5000);
+  if (anyIn(port) < 1) return ctx.hint('All our warships are at sea. Build more in Military → Weapons.', 'bad', 5000);
   const from = selectField('Put to sea from', ports.map((p) => [p.id, `${regionName(p.id)} (${nodeName(p.sea)})`]), region ?? ports[0].id);
   const ships = numberField('Warships', { value: port.ships, min: 0, max: port.ships, step: 1 });
+  const destroyers = numberField('Destroyers', { value: port.destroyers, min: 0, max: port.destroyers, step: 1 });
   const carriers = numberField('Aircraft carriers', { value: port.carriers, min: 0, max: port.carriers, step: 1 });
   const name = h('input', { placeholder: 'Name (optional)', maxlength: 28 });
   const refit = (s.you.refitUntil ?? -1) > s.week;
   modal({
     title: 'Form a fleet',
-    body: h('div.stack', from.el, ships.el, port.carriers ? carriers.el : null, h('label.field', h('span', 'Name'), name),
+    body: h('div.stack', from.el, ships.el, port.destroyers ? destroyers.el : null, port.carriers ? carriers.el : null, h('label.field', h('span', 'Name'), name),
       refit ? h('div.warning.warn', `Ships back from a lost battle are still refitting for ${s.you.refitUntil - s.week} more weeks: a fleet formed now starts badly disorganised.`) : null,
-      h('p.muted.small', 'The fleet puts to sea off that province. Then click it, and click anywhere on the water to send it. A carrier counts as eight warships in battle.')),
+      h('p.muted.small', 'The fleet puts to sea off that province. Then click it, and click anywhere on the water to send it. In a battle between fleets a destroyer counts as three warships and a carrier as eight.')),
     actions: [{ label: 'Cancel', kind: 'ghost' }, {
       label: 'Put to sea', kind: 'primary',
-      onClick: async () => !(await ctx.send({ type: 'fleetForm', region: from.input.value, ships: Number(ships.input.value), carriers: Number(carriers.input.value) || 0, name: name.value.trim() || undefined })) || false,
+      onClick: async () => !(await ctx.send({ type: 'fleetForm', region: from.input.value, ships: Number(ships.input.value), destroyers: Number(destroyers.input.value) || 0, carriers: Number(carriers.input.value) || 0, name: name.value.trim() || undefined })) || false,
     }],
   });
 }
@@ -253,11 +266,13 @@ function reinforceDialog(ctx, f) {
   const s = ctx.state;
   const port = inPort(s);
   const ships = numberField(`Warships (−${f.ships} to +${port.ships})`, { value: port.ships, min: -f.ships, max: port.ships, step: 1 });
+  const fd = f.destroyers ?? 0;
+  const destroyers = numberField(`Destroyers (−${fd} to +${port.destroyers})`, { value: port.destroyers, min: -fd, max: port.destroyers, step: 1 });
   const carriers = numberField(`Carriers (−${f.carriers} to +${port.carriers})`, { value: port.carriers, min: -f.carriers, max: port.carriers, step: 1 });
   modal({
     title: `Ships for ${f.name}`,
-    body: h('div.stack', ships.el, carriers.el, h('p.muted.small', 'Ships join or leave a fleet in port. A negative number sends ships back to port.')),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Done', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'fleetReinforce', id: f.id, ships: Number(ships.input.value) || 0, carriers: Number(carriers.input.value) || 0 })) || false }],
+    body: h('div.stack', ships.el, destroyers.el, carriers.el, h('p.muted.small', 'Ships join or leave a fleet in port. A negative number sends ships back to port.')),
+    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Done', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'fleetReinforce', id: f.id, ships: Number(ships.input.value) || 0, destroyers: Number(destroyers.input.value) || 0, carriers: Number(carriers.input.value) || 0 })) || false }],
   });
 }
 

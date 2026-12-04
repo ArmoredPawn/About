@@ -14,12 +14,15 @@ every few seconds, armies glide across the map and front lines creep through con
   iron, grain, rare earths, uranium, critical metals and Taiwan's chip fabs. Capture a province and its output, and
   its people, are yours. Empty deserts (Iran's Kavir and Lut, Arabia's Empty Quarter, the Outback, the Thar) are
   provinces of their own with little worth taking.
-- **Market:** buy from the country you choose, or around sanctions through intermediaries; sell surplus or list it
-  for other leaders. Every cargo sails through the real straits or goes overland, and can be seized or sunk on the
+- **Market:** buy from the country you choose, or around sanctions through intermediaries; a country that thinks
+  badly of you sells only through middlemen (dearer, off the books), and one that hates you not at all. Sell surplus
+  or list it for other leaders. Every cargo sails through the real straits or goes overland, and can be seized or sunk on the
   way, with both sides told who did it. Hold a strait's shores to close it, charge a toll or attack enemy cargoes. Send any fleet that can reach a cargo (best first) or a new one from the nearest port; fleets can hunt shipping across a whole sea, seizing or sinking as each is set to.
 - **Navies:** every fleet sits at its exact spot on the water. Form one at any of your ports, click it, then click
   anywhere on the sea: it sails the shortest way round the land (through the straits and canals) to hold position,
-  blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Enemy fleets that come within
+  blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Warships do every job;
+  destroyers, twice the price, are built to sink them and count as three warships in a fight between fleets (the
+  US, China, Japan, India, Korea, Russia and others start with their real destroyers). Enemy fleets that come within
   about 450 km fight; a beaten fleet runs into port to refit. An army sent anywhere it can't reach over land takes
   ship by itself: it marches to a port, sails at 60% of a fleet's speed and lands; enemy fleets on the way sink
   transports, ours shield them. Computer-run countries invade across the sea too: an enemy they share no land

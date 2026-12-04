@@ -130,7 +130,9 @@ function economy(s, c) {
   // Only what the defence budget can also keep up afterwards (a microstate doesn't buy a 10,000-man brigade)
   const roomToGrow = upkeepShare < c.spend.defence * 0.8;
   if (c.milFunds > c.gdp * 0.004 && c.queue.length < maxOrders(c) && (roomToGrow || atWar_)) {
-    const options = (atWar_ ? ['tanks', 'tanks', 'troops', 'aircraft', 'missiles'] : ['tanks', 'aircraft', 'missiles', 'ships', 'troops'])
+    // At war with a navy: destroyers to fight its fleets
+    const navalWar = atWar_ && [...enemiesOf(s, c.id)].some((e) => (s.countries[e]?.ships ?? 0) + (s.countries[e]?.destroyers ?? 0) >= 5);
+    const options = (atWar_ ? ['tanks', 'tanks', 'troops', 'aircraft', 'missiles', ...(navalWar ? ['destroyers', 'destroyers'] : [])] : ['tanks', 'aircraft', 'missiles', 'ships', 'destroyers', 'troops'])
       .filter((k) => k !== 'troops' || BUILD.troops.batch <= Math.max(5, c.troops * 0.2))
       // Only what its factories can make (or can be tooled up to make)
       .filter((k) => !lineProblem(c, k, Object.values(s.regions).some((r) => r.ctrl === c.id && GEO[r.id]?.coast)));
@@ -751,7 +753,7 @@ function straitGrievance(s, c) {
     if (!closer || closer === c.id || allied(s, closer, c.id) || atWar(s, closer, c.id) || !alive(s, closer)) continue;
     if (s.week - (st.closedBy ? st.closedAt ?? 0 : st.toll?.since ?? 0) < 8) continue;
     const them = s.countries[closer];
-    if (them && navalPower(c, c.ships, c.carriers) < navalPower(them, them.ships, them.carriers) * 1.2) continue;
+    if (them && navalPower(c) < navalPower(them) * 1.2) continue;
     return closer;
   }
   return null;

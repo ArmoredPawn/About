@@ -185,9 +185,9 @@ export function rangeProblem(s, c, target, kind) {
   if (dist <= reach) return null;
   // Carriers carry aircraft, and warships carry cruise missiles, to coastal targets
   if (GEO[target].coast && kind !== 'nuke') {
-    const seaReach = c.carriers > 0 ? 20000 : 1500 + c.ships * 25;
+    const seaReach = c.carriers > 0 ? 20000 : 1500 + (c.ships + (c.destroyers ?? 0)) * 25;
     if (kind === 'air' && c.carriers > 0 && dist <= seaReach) return null;
-    if (kind === 'missile' && c.ships >= 10 && dist <= Math.min(seaReach, reach + 1600)) return null;
+    if (kind === 'missile' && c.ships + (c.destroyers ?? 0) >= 10 && dist <= Math.min(seaReach, reach + 1600)) return null;
   }
   const label = { air: 'Our aircraft', missile: 'Our missiles', nuke: 'Our nuclear delivery systems' }[kind];
   return `${regionName(target)} is ${Math.round(dist).toLocaleString('en-US')} km from our nearest base${base ? ` (${regionName(base)})` : ''}. ${label} reach ${Math.round(reach).toLocaleString('en-US')} km: extend range in Research, or win basing rights from an ally.`;

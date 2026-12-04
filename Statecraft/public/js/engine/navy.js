@@ -212,6 +212,12 @@ export const raidStatus = (f) => (f.huntLabel
   : `Hunting ${f.mode === 'hostile' ? 'enemy and sanctioned' : 'enemy'} shipping in the ${nodeName(f.raidSea)}`);
 export const MAX_FLEETS = 8;
 export const CARRIER_WEIGHT = 8; // a carrier group counts as eight warships
+// A destroyer counts as three warships in a fight between fleets: it is built to hunt and sink other warships.
+// Blockading, patrolling a strait and escorting take hulls, not firepower, so there a destroyer is one ship.
+export const DESTROYER_WEIGHT = 3;
+const dd = (f) => f.destroyers ?? 0;
+// Every ship of the fleet that isn't a carrier
+export const hullsOf = (f) => f.ships + dd(f);
 export const REFIT_WEEKS = 6;
 // In map pixels (about 20 km each)
 export const ENGAGE = 22; // enemy fleets this close fight
@@ -224,7 +230,7 @@ export const fleetSpeed = (s, owner) => (0.9 + 0.1 * navalTech(s, owner)) * 1500
 const speedPx = (s, owner) => fleetSpeed(s, owner) / KM_PER_PX;
 
 export function fleetStrength(s, f) {
-  return (f.ships + f.carriers * CARRIER_WEIGHT) * (0.6 + 0.08 * navalTech(s, f.owner)) * (0.5 + 0.5 * (f.org ?? 70) / 100) * edgeOf(s.countries[f.owner], 'ships');
+  return (f.ships + dd(f) * DESTROYER_WEIGHT + f.carriers * CARRIER_WEIGHT) * (0.6 + 0.08 * navalTech(s, f.owner)) * (0.5 + 0.5 * (f.org ?? 70) / 100) * edgeOf(s.countries[f.owner], 'ships');
 }
 
 const fleets = (s) => Object.values(s.fleets ?? {});
@@ -263,12 +269,13 @@ export function seaControl(s, cid, sea) {
   return { mine, theirs };
 }
 
-// Warships and carriers in port: built but not in any fleet
+// Warships, destroyers and carriers in port: built but not in any fleet
 export function inPort(s, c) {
   let ships = c.ships;
+  let destroyers = c.destroyers ?? 0;
   let carriers = c.carriers;
-  for (const f of fleets(s)) if (f.owner === c.id) { ships -= f.ships; carriers -= f.carriers; }
-  return { ships: Math.max(0, Math.floor(ships + 1e-6)), carriers: Math.max(0, Math.round(carriers)) };
+  for (const f of fleets(s)) if (f.owner === c.id) { ships -= f.ships; destroyers -= dd(f); carriers -= f.carriers; }
+  return { ships: Math.max(0, Math.floor(ships + 1e-6)), destroyers: Math.max(0, Math.floor(destroyers + 1e-6)), carriers: Math.max(0, Math.round(carriers)) };
 }
 
 /* ---------- Setting up ---------- */
@@ -278,7 +285,7 @@ export function inPort(s, c) {
 export function initFleets(s) {
   s.fleets ??= {};
   for (const c of Object.values(s.countries)) {
-    if (!alive(s, c.id) || c.ships + c.carriers <= 0) continue;
+    if (!alive(s, c.id) || c.ships + (c.destroyers ?? 0) + c.carriers <= 0) continue;
     if (c.minor && c.ships < 3) continue; // a coastguard of a ship or two stays in harbour
     if (fleets(s).some((f) => f.owner === c.id)) continue;
     const ports = portsOf(s, c.id);
@@ -290,13 +297,17 @@ export function initFleets(s) {
     const shares = use.map((_, i) => (i === 0 ? 1.5 : 1));
     const total = shares.reduce((a, b) => a + b, 0);
     let left = Math.floor(c.ships);
+    let leftD = Math.floor(c.destroyers ?? 0);
     use.forEach((sea, i) => {
-      const ships = i === use.length - 1 ? left : Math.floor(c.ships * shares[i] / total);
+      const last = i === use.length - 1;
+      const ships = last ? left : Math.floor(c.ships * shares[i] / total);
+      const destroyers = last ? leftD : Math.floor((c.destroyers ?? 0) * shares[i] / total);
       left -= ships;
+      leftD -= destroyers;
       const carriers = i === 0 ? c.carriers : 0;
-      if (ships + carriers <= 0) return;
+      if (ships + destroyers + carriers <= 0) return;
       const port = ports.filter((p) => p.sea === sea).sort((a, b) => b.gdp - a.gdp)[0];
-      addFleet(s, c, { x: port.x, y: port.y, ships, carriers, name: `${NODES[sea].name} Fleet`, port: port.region });
+      addFleet(s, c, { x: port.x, y: port.y, ships, destroyers, carriers, name: `${NODES[sea].name} Fleet`, port: port.region });
     });
   }
 }
@@ -318,10 +329,10 @@ export function placeFleets(s) {
   }
 }
 
-function addFleet(s, c, { x, y, ships, carriers, name, port }) {
+function addFleet(s, c, { x, y, ships, destroyers = 0, carriers, name, port }) {
   const id = nextId(s, 'f');
   s.fleets[id] = {
-    id, owner: c.id, name: String(name || 'Fleet').slice(0, 28), ships, carriers, x, y, route: [], dest: null, at: seaAt(x, y),
+    id, owner: c.id, name: String(name || 'Fleet').slice(0, 28), ships, destroyers, carriers, x, y, route: [], dest: null, at: seaAt(x, y),
     port: port ?? null, mission: 'hold', mode: null, target: null, org: 80, status: `In port at ${regionLabel(port)}`,
   };
   return s.fleets[id];
@@ -330,7 +341,7 @@ function addFleet(s, c, { x, y, ships, carriers, name, port }) {
 /* ---------- Orders ---------- */
 
 // A new fleet puts to sea off one of our coastal provinces (or, given only a sea, our best port in it)
-export function formFleet(s, c, { region, sea, ships, carriers = 0, name }) {
+export function formFleet(s, c, { region, sea, ships, destroyers = 0, carriers = 0, name }) {
   if (fleets(s).filter((f) => f.owner === c.id).length >= MAX_FLEETS) return `You can have at most ${MAX_FLEETS} fleets. Merge or disband one first.`;
   const ports = portsOf(s, c.id);
   if (!ports.length) return 'We hold no coast, so we have no navy.';
@@ -340,10 +351,11 @@ export function formFleet(s, c, { region, sea, ships, carriers = 0, name }) {
   if (!port) port = ports.sort((a, b) => b.gdp - a.gdp)[0];
   const pool = inPort(s, c);
   ships = Math.floor(Number(ships) || 0);
+  destroyers = Math.floor(Number(destroyers) || 0);
   carriers = Math.floor(Number(carriers) || 0);
-  if (ships < 0 || carriers < 0 || ships + carriers < 1) return 'A fleet needs at least one ship.';
-  if (ships > pool.ships || carriers > pool.carriers) return `In port: ${pool.ships} warships and ${pool.carriers} carriers.`;
-  const f = addFleet(s, c, { x: port.x, y: port.y, ships, carriers, name: name || `${ordinal(fleets(s).filter((x) => x.owner === c.id).length + 1)} Fleet`, port: port.region });
+  if (ships < 0 || destroyers < 0 || carriers < 0 || ships + destroyers + carriers < 1) return 'A fleet needs at least one ship.';
+  if (ships > pool.ships || destroyers > pool.destroyers || carriers > pool.carriers) return `In port: ${poolText(pool)}.`;
+  const f = addFleet(s, c, { x: port.x, y: port.y, ships, destroyers, carriers, name: name || `${ordinal(fleets(s).filter((x) => x.owner === c.id).length + 1)} Fleet`, port: port.region });
   // Ships back from a lost battle are still being repaired
   if ((c.refitUntil ?? -1) > s.week) f.org = 25;
   return null;
@@ -393,20 +405,23 @@ export function fleetOrder(s, c, { id, x, y, to, mission = 'hold', mode = null, 
   return null;
 }
 
-export function reinforceFleet(s, c, { id, ships = 0, carriers = 0 }) {
+export function reinforceFleet(s, c, { id, ships = 0, destroyers = 0, carriers = 0 }) {
   const f = s.fleets?.[id];
   if (!f || f.owner !== c.id) return 'That fleet is not yours.';
   const port = nearestPort(s, c.id, f.x, f.y);
   if (moving(f) || !port || mapDistance(f.x, f.y, port.x, port.y) > IN_PORT) return 'Ships join or leave a fleet in one of our ports. Send it home first.';
   ships = Math.floor(Number(ships) || 0);
+  destroyers = Math.floor(Number(destroyers) || 0);
   carriers = Math.floor(Number(carriers) || 0);
   const pool = inPort(s, c);
-  if (ships > pool.ships || carriers > pool.carriers) return `In port: ${pool.ships} warships and ${pool.carriers} carriers.`;
-  if (f.ships + ships < 0 || f.carriers + carriers < 0) return 'The fleet doesn\'t have that many ships.';
-  if (f.ships + ships + f.carriers + carriers < 1) return 'A fleet needs at least one ship. Send it to port instead.';
+  if (ships > pool.ships || destroyers > pool.destroyers || carriers > pool.carriers) return `In port: ${poolText(pool)}.`;
+  if (f.ships + ships < 0 || dd(f) + destroyers < 0 || f.carriers + carriers < 0) return 'The fleet doesn\'t have that many ships.';
+  if (f.ships + ships + dd(f) + destroyers + f.carriers + carriers < 1) return 'A fleet needs at least one ship. Send it to port instead.';
   f.ships += ships;
+  f.destroyers = dd(f) + destroyers;
   f.carriers += carriers;
-  if (ships + carriers > 0) f.org = Math.max(40, f.org - 10 * (ships + carriers) / (f.ships + f.carriers));
+  const added = Math.max(0, ships) + Math.max(0, destroyers) + Math.max(0, carriers);
+  if (added > 0) f.org = Math.max(40, f.org - 10 * added / (hullsOf(f) + f.carriers));
   return null;
 }
 
@@ -417,8 +432,11 @@ export function mergeFleets(s, c, ids) {
   const [keep, ...rest] = list;
   if (list.some((f) => moving(f) || mapDistance(f.x, f.y, keep.x, keep.y) > IN_PORT)) return 'Fleets must be together, and stopped, to merge.';
   for (const f of rest) {
-    keep.org = (keep.org * (keep.ships + keep.carriers) + f.org * (f.ships + f.carriers)) / (keep.ships + keep.carriers + f.ships + f.carriers);
+    const a = hullsOf(keep) + keep.carriers;
+    const b = hullsOf(f) + f.carriers;
+    keep.org = (keep.org * a + f.org * b) / Math.max(1, a + b);
     keep.ships += f.ships;
+    keep.destroyers = dd(keep) + dd(f);
     keep.carriers += f.carriers;
     delete s.fleets[f.id];
   }
@@ -501,7 +519,7 @@ export function applyFleets(s) {
     const c = s.countries[f.owner];
     if (!c) continue;
     if (f.mission === 'blockade' && f.target && atWar(s, f.owner, f.target) && offCoastOf(s, f, f.target)) {
-      c.blockades[f.target] = (c.blockades[f.target] ?? 0) + f.ships;
+      c.blockades[f.target] = (c.blockades[f.target] ?? 0) + hullsOf(f);
       c.blockadeCarriers[f.target] = (c.blockadeCarriers[f.target] ?? 0) + f.carriers;
     }
     if (f.mission === 'patrol' && isStrait(f.at) && PATROL_MODES[f.mode] && s.chokepoints[f.at]) {
@@ -509,8 +527,8 @@ export function applyFleets(s) {
       const was = patrolsBefore[f.at]?.[f.owner];
       const cur = st.patrols[f.owner];
       // One patrol per navy per strait; with several fleets there, the biggest one's orders stand
-      if (!cur || f.ships > cur.lead) st.patrols[f.owner] = { ships: (cur?.ships ?? 0) + f.ships, carriers: (cur?.carriers ?? 0) + f.carriers, mode: f.mode, since: was?.since ?? s.week, lead: f.ships };
-      else { cur.ships += f.ships; cur.carriers += f.carriers; }
+      if (!cur || hullsOf(f) > cur.lead) st.patrols[f.owner] = { ships: (cur?.ships ?? 0) + hullsOf(f), carriers: (cur?.carriers ?? 0) + f.carriers, mode: f.mode, since: was?.since ?? s.week, lead: hullsOf(f) };
+      else { cur.ships += hullsOf(f); cur.carriers += f.carriers; }
     }
   }
   // News when a blockade or a patrol begins
@@ -619,15 +637,18 @@ function battles(s, dt) {
     const lost = f.ships * rate;
     f.ships -= lost;
     c.ships = Math.max(0, c.ships - lost);
+    const lostD = dd(f) * rate;
+    if (lostD) { f.destroyers -= lostD; c.destroyers = Math.max(0, (c.destroyers ?? 0) - lostD); }
     const sunk = sinkCarriers(s, f, rate * 0.5);
     if (sunk) {
       c.carriers = Math.max(0, c.carriers - sunk);
       news(s, `${nameOf(s, f.owner)} loses ${sunk === 1 ? 'an aircraft carrier' : `${sunk} aircraft carriers`} in the ${nodeName(f.at)}.`, 'war', [f.owner]);
     }
-    f.org = Math.max(0, f.org - 22 * dt);
+    // The outgunned side loses its order faster, and breaks off first (an even fight: 22 points a week)
+    f.org = Math.max(0, f.org - 44 * dt * foe / (foe + own + 0.1));
     f.battle = s.week;
     f.status = `Fighting in the ${nodeName(f.at)}`;
-    if (f.ships < 0.5 && f.carriers <= 0) {
+    if (hullsOf(f) < 0.5 && f.carriers <= 0) {
       delete s.fleets[f.id];
       news(s, `${nameOf(s, f.owner)}'s ${f.name} is sunk in the ${nodeName(f.at)}.`, 'war', [f.owner]);
       alert(s, f.owner, `${f.name} has been destroyed in the ${nodeName(f.at)}.`, 'bad', { front: true });
@@ -672,7 +693,7 @@ function withdraw(s, f) {
   const c = s.countries[f.owner];
   if (c) c.refitUntil = s.week + REFIT_WEEKS;
   news(s, `${nameOf(s, f.owner)}'s ${f.name} is beaten in the ${nodeName(f.at)} and withdraws into port.`, 'war', [f.owner]);
-  alert(s, f.owner, `${f.name} lost the battle for the ${nodeName(f.at)} and has withdrawn into port. Its ${Math.round(f.ships)} ships${f.carriers ? ` and ${Math.round(f.carriers)} carriers` : ''} need ${REFIT_WEEKS} weeks to refit before they can sail again.`, 'bad', { front: true });
+  alert(s, f.owner, `${f.name} lost the battle for the ${nodeName(f.at)} and has withdrawn into port. Its ${Math.round(hullsOf(f))} ships${f.carriers ? ` and ${Math.round(f.carriers)} carriers` : ''} need ${REFIT_WEEKS} weeks to refit before they can sail again.`, 'bad', { front: true });
 }
 
 /* ---------- Once a week: readiness, shore batteries and blockade attrition ---------- */
@@ -693,10 +714,10 @@ export function navyTick(s) {
       for (const h of shoreHolders(s, f.at)) {
         if (!atWar(s, h, f.owner)) continue;
         const shore = s.countries[h];
-        const lost = f.ships * 0.012 * (shore ? 0.5 + shore.tech.missile / 10 : 0.5) * (0.5 + rand(s));
+        const share = 0.012 * (shore ? 0.5 + shore.tech.missile / 10 : 0.5) * (0.5 + rand(s));
+        const lost = hullsOf(f) * share;
         if (lost >= 0.5) {
-          f.ships = Math.max(0, f.ships - lost);
-          c.ships = Math.max(0, c.ships - lost);
+          wear(c, f, share);
           alert(s, f.owner, `Shore missiles from ${nameOf(s, h)} sank ${Math.round(lost)} of ${f.name}'s ships in the ${nodeName(f.at)}.`, 'bad', { front: true });
         }
       }
@@ -704,22 +725,36 @@ export function navyTick(s) {
     // Lying off an enemy coast: its missiles and aircraft wear the fleet down
     if (f.mission === 'blockade' && f.target && !moving(f)) {
       const t = s.countries[f.target];
-      const lost = f.ships * 0.004 * (t ? 0.5 + t.tech.missile / 12 + Math.min(1, t.aircraft / 1500) : 0.3);
-      f.ships = Math.max(0, f.ships - lost);
-      c.ships = Math.max(0, c.ships - lost);
+      wear(c, f, 0.004 * (t ? 0.5 + t.tech.missile / 12 + Math.min(1, t.aircraft / 1500) : 0.3));
     }
-    if (f.ships < 0.5 && f.carriers <= 0) delete s.fleets[f.id];
+    if (hullsOf(f) < 0.5 && f.carriers <= 0) delete s.fleets[f.id];
   }
   // A country's fleets can never hold more ships than it has (ships sunk by other means come off the biggest fleet)
   for (const c of Object.values(s.countries)) {
     const mine = fleets(s).filter((f) => f.owner === c.id).sort((a, b) => b.ships - a.ships);
     let extra = mine.reduce((t, f) => t + f.ships, 0) - c.ships;
     for (const f of mine) { if (extra <= 0) break; const cut = Math.min(f.ships, extra); f.ships -= cut; extra -= cut; }
+    let extraD = mine.reduce((t, f) => t + dd(f), 0) - (c.destroyers ?? 0);
+    for (const f of [...mine].sort((a, b) => dd(b) - dd(a))) { if (extraD <= 0) break; const cut = Math.min(dd(f), extraD); f.destroyers = dd(f) - cut; extraD -= cut; }
     let extraC = mine.reduce((t, f) => t + f.carriers, 0) - c.carriers;
     for (const f of mine) { if (extraC <= 0) break; const cut = Math.min(f.carriers, extraC); f.carriers -= cut; extraC -= cut; }
-    for (const f of mine) if (f.ships < 0.5 && f.carriers <= 0) delete s.fleets[f.id];
+    for (const f of mine) if (hullsOf(f) < 0.5 && f.carriers <= 0) delete s.fleets[f.id];
   }
   applyFleets(s);
+}
+
+// A share of a fleet's warships and destroyers sunk (by shore missiles, aircraft...)
+function wear(c, f, share) {
+  const ships = f.ships * share;
+  const destroyers = dd(f) * share;
+  f.ships = Math.max(0, f.ships - ships);
+  c.ships = Math.max(0, c.ships - ships);
+  if (destroyers) { f.destroyers = Math.max(0, dd(f) - destroyers); c.destroyers = Math.max(0, (c.destroyers ?? 0) - destroyers); }
+}
+
+// What is in port, in words
+export function poolText(pool) {
+  return [`${pool.ships} warship${pool.ships === 1 ? '' : 's'}`, `${pool.destroyers ?? 0} destroyer${pool.destroyers === 1 ? '' : 's'}`, `${pool.carriers} carrier${pool.carriers === 1 ? '' : 's'}`].join(', ');
 }
 
 export function shoreHolders(s, key) {
@@ -735,14 +770,14 @@ export function aiNavy(s, c) {
   const main = [...ports].sort((a, b) => b.gdp - a.gdp)[0];
   const pool = inPort(s, c);
   // New ships join a fleet in port, or put to sea as a new one
-  if (pool.ships + pool.carriers >= 3 && !((c.refitUntil ?? -1) > s.week)) {
+  if (pool.ships + pool.destroyers + pool.carriers >= 3 && !((c.refitUntil ?? -1) > s.week)) {
     const idle = mine.find((f) => !moving(f) && ports.some((p) => mapDistance(f.x, f.y, p.x, p.y) <= IN_PORT));
-    if (idle) reinforceFleet(s, c, { id: idle.id, ships: pool.ships, carriers: pool.carriers });
+    if (idle) reinforceFleet(s, c, { id: idle.id, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers });
     else if (mine.length < MAX_FLEETS) {
       // Put to sea only where the enemy doesn't hold the water: otherwise the ships stay safe in harbour
-      const strength = fleetStrength(s, { owner: c.id, ships: pool.ships, carriers: pool.carriers, org: 80 });
+      const strength = fleetStrength(s, { owner: c.id, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, org: 80 });
       const port = [...ports].sort((a, b) => b.gdp - a.gdp).find((p) => controlAt(s, c.id, p.x, p.y, ENGAGE * 2).theirs < strength * 0.8);
-      if (port) formFleet(s, c, { region: port.region, ships: pool.ships, carriers: pool.carriers, name: `${nodeName(port.sea)} Fleet` });
+      if (port) formFleet(s, c, { region: port.region, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, name: `${nodeName(port.sea)} Fleet` });
     }
   }
   const enemies = [...enemiesOf(s, c.id)].filter((e) => alive(s, e));
@@ -824,9 +859,10 @@ export function fleetsFor(s, cid, { seen = false, look = null } = {}) {
       carriers: Math.round(f.carriers), mission: f.mission, target: f.mission === 'raid' || f.mission === 'intercept' ? null : f.target, mode: f.mode, battle: f.battle === s.week,
     };
     return own
-      ? { ...base, ships: Math.round(f.ships), org: Math.round(f.org), route: f.route.map(([x, y]) => [Math.round(x), Math.round(y)]), dest: f.dest, status: f.status, exact: true, raid: f.raid ?? 'seize', raidSea: f.raidSea ?? null, chasing: f.target ?? null }
+      ? { ...base, ships: Math.round(f.ships), destroyers: Math.round(dd(f)), org: Math.round(f.org), route: f.route.map(([x, y]) => [Math.round(x), Math.round(y)]), dest: f.dest, status: f.status, exact: true, raid: f.raid ?? 'seize', raidSea: f.raidSea ?? null, chasing: f.target ?? null }
       : {
-        ...base, ships: seen || l?.exact ? Math.round(f.ships) : Math.max(1, Math.round(f.ships / 5) * 5), exact: false, seen: seen || Boolean(l?.exact),
+        ...base, ships: seen || l?.exact ? Math.round(f.ships) : Math.max(dd(f) ? 0 : 1, Math.round(f.ships / 5) * 5),
+        destroyers: seen || l?.exact ? Math.round(dd(f)) : Math.round(dd(f) / 5) * 5, exact: false, seen: seen || Boolean(l?.exact),
         // Spies inside its navy know where some of its fleets are bound
         ...(l?.heading ? { spied: true, dest: f.dest, route: f.route.map(([x, y]) => [Math.round(x), Math.round(y)]), status: f.status } : {}),
       };

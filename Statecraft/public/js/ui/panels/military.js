@@ -70,7 +70,7 @@ function overview(ctx) {
         h('span', 'Armies in the field'), h('span.num', `−${money(l?.cost ?? 0)}/yr`),
         h('span.total', 'Defence funds now'), h('span.num.total', money(me.milFunds))),
       l && l.ratio < 0.95 ? h('div.warning', { style: { marginTop: '8px' } }, `Supply lines are strained: armies get ${Math.round(l.ratio * 100)}% of what they need. See Logistics.`) : null,
-      me.readiness < 1 ? h('div.warning.bad', { style: { marginTop: '8px' } }, 'Defence funds ran out: readiness is falling. Raise defence spending in Economy.') : null),
+      me.readiness < 1 ? h('div.warning.bad', { style: { marginTop: '8px' } }, 'Defence funds and reserves ran out: unpaid troops are deserting. Raise defence spending in Economy.') : null),
     h('div.section', h('h3', 'Reach'),
       h('p.small', `Aircraft ${num(me.range?.air)} km · missiles ${num(me.range?.missile)} km${me.range?.nuke ? ` · nuclear delivery ${num(me.range.nuke)} km` : ''} from our nearest base. Allies' and access partners' bases count too.`),
       h('button.btn.small', { style: { marginTop: '6px' }, onclick: () => ctx.setSub('military', 'weapons') }, 'Extend range…')),
@@ -86,7 +86,7 @@ function logistics(ctx) {
   const pctOf = (v) => `${Math.round(v * 100)}%`;
   const abroad = myArmies(s).filter((a) => a.sea || s.regions[ctx.regionIndex[a.region]]?.[0] !== s.me);
   return h('div',
-    h('p.muted.small', 'An army far from home needs three things, as Germany found in Russia in 1941: money for fuel, food and ammunition; factories to make the shells and spare parts; and soldiers to guard the roads and railways behind the front. Run short of any and every army\'s supply falls.'),
+    h('p.muted.small', 'An army far from home needs three things, as Germany found in Russia in 1941: money for fuel, food and ammunition; factories to make the shells and spare parts; and soldiers to guard the roads and railways behind the front. Run short of any and every army moves slower (up to 30%), however many men it has. Men are lost only to what happens where an army is: distance from home, partisans, bombed roads, a cut supply line or encirclement.'),
     h('div.kpis', { style: { marginTop: '10px' } },
       h('div.kpi', h('span', 'Money'), h('b', money(l.cost)), h('small', 'a year on armies in the field')),
       h('div.kpi', h('span', 'Factories'), h('b', { class: l.factories < 0.8 ? 'bad' : l.factories < 1 ? 'warn' : 'good' }, pctOf(l.factories)), h('small', 'of munitions needed')),
@@ -367,7 +367,8 @@ function forces(ctx) {
         row('Tanks', num(me.tanks), `${num(free.tanks)} at home`),
         row('Armoured vehicles', num(me.vehicles ?? 0), 'trucks and carriers: faster marches, better supply'),
         row('Combat aircraft', num(me.aircraft), `${num(me.airOps.reduce((t, o) => t + o.aircraft, 0))} on campaigns`),
-        row('Warships & submarines', num(me.ships), `${num(Object.values(me.blockades).reduce((t, v) => t + v, 0))} blockading`),
+        row('Warships & submarines', num(me.ships), `${num(Object.values(me.blockades).reduce((t, v) => t + v, 0))} ships blockading`),
+        row('Destroyers', num(me.destroyers ?? 0), 'each fights other fleets like three warships'),
         row('Aircraft carriers', num(me.carriers), me.carriers ? 'aircraft reach any distance at sea' : 'aircraft reach limited by range'),
         row('Missiles', num(me.missiles)),
         row('Nuclear warheads', num(me.nukes), me.nukeProgram.on ? `weapons programme ${Math.round(me.nukeProgram.progress * 100)}%` : ''),

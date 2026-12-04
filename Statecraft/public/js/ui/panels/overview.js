@@ -83,7 +83,7 @@ function warnings(ctx) {
     if (x.kind === 'famine' && x.country === s.me) add('bad', 'Famine: our people are starving.', () => ctx.go('world', 'crises'));
     if (x.kind === 'crash' && x.hit >= 45) add('', `${x.name[0].toUpperCase()}${x.name.slice(1)} is dragging our economy down.`, () => ctx.go('world', 'crises'));
   }
-  if (me.readiness < 1) add('', 'Defence funds ran out: military readiness is falling. Raise defence spending.', () => ctx.go('economy'));
+  if (me.readiness < 1) add('', 'Defence funds and reserves ran out: unpaid troops are deserting. Raise defence spending.', () => ctx.go('economy'));
   const enemies = s.wars.filter((w) => w.a === s.me || w.b === s.me);
   for (const w of enemies) {
     const foe = w.a === s.me ? w.b : w.a;

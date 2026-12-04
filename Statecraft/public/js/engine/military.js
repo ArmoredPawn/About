@@ -248,7 +248,7 @@ export function forcesFuel(s, c) {
   let navy = 0;
   for (const f of Object.values(s.fleets ?? {})) {
     if (f.owner !== c.id) continue;
-    const ships = f.ships + (f.carriers ?? 0) * 8;
+    const ships = f.ships + (f.destroyers ?? 0) + (f.carriers ?? 0) * 8;
     navy += ships * (f.route?.length || f.mission === 'blockade' || f.mission === 'patrol' ? SHIP_FUEL.underway : SHIP_FUEL.idle);
   }
   return { armies, garrisons, air, navy, total: armies + garrisons + air + navy };
@@ -982,7 +982,9 @@ export function marchSpeed(s, a) {
   // Trucks and armoured carriers: full benefit at ten for every thousand men
   const mech = (0.8 + 0.4 * Math.min(1, a.tanks / Math.max(1, a.troops) / 3)) * (1 + 0.15 * trucksFor(c) * edgeOf(c, 'vehicles'));
   const fuel = 1 - 0.85 * fuelCut(c);
-  const factories = 0.7 + 0.3 * (c.logistics?.factories ?? 1);
+  // More armies than our war industry, rear guards and budget can keep supplied: they all move slower (it never
+  // costs them men: an army is not worn down just for being big)
+  const factories = 0.7 + 0.3 * Math.min(1, c.logistics?.ratio ?? 1);
   const doctrine = Math.max(0.6, 1 + (dfx(s, a.owner).speed ?? 0));
   return base * mech * fuel * factories * (a.gen.trait === 'maneuver' ? 1.3 : 1) * doctrine;
 }
@@ -1100,7 +1102,8 @@ export function militaryTick(s) {
       a.wounded = (a.wounded - back) * 0.95;
       if (a.wounded < 0.05) a.wounded = 0;
     }
-    // Unpaid (defence funds run out), men desert: the more the shortfall, the more of them (up to 3% a week)
+    // Unpaid (neither defence funds nor reserves cover their pay), men desert: the more of the bill unpaid, the
+    // more of them (up to 3% a week)
     if ((c.readiness ?? 1) < 1) a.troops *= 1 - 0.03 * (1 - c.readiness);
     // Short of supply, it doesn't fight worse: it loses men (the sick, the hungry, the stragglers), up to about 5% a
     // week with nothing getting through; a little short (90% or more) costs nothing. An army cut off from its fuel,
@@ -2066,7 +2069,6 @@ function logistics(s) {
       briefing(s, c.id, `Fuel crisis: our forces are getting only ${Math.round((1 - cut) * 100)}% of the oil they burn. Tanks are stalling, aircraft are grounded and the advance is slowing. Buy oil (Economy, Market), seize oil fields, or halt operations.`, 'bad');
       if (mine.length) news(s, `${c.name}'s war machine is running out of fuel.`, 'war', [c.id]);
     } else if (cut < 0.1) c.fuelCrisis = false;
-    for (const a of mine) if (!a.sea) a.supply = Math.min(1, a.supply * c.logistics.ratio);
   }
 }
 

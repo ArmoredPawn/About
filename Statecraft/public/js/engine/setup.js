@@ -162,6 +162,11 @@ function region(id, owner, gdp, pop, resources) {
   };
 }
 
+// Destroyers in service (2025), out of each navy's warships: the US Arleigh Burkes and Zumwalts, China's Type 052
+// and 055, Japan's Kongo, Atago, Maya and the rest, Korea's KDX, India's Kolkata and Visakhapatnam, Britain's
+// Type 45, Taiwan's Kee Lung, Australia's Hobart...
+const START_DESTROYERS = { usa: 75, chn: 50, jpn: 36, ind: 13, kor: 12, rus: 11, gbr: 6, ita: 4, twn: 4, aus: 3, fra: 2 };
+
 function country(s, d) {
   const tech = {};
   for (const f of Object.keys(TECH_FIELDS)) tech[f] = TECH_OVERRIDES[d.id]?.[f] ?? d.tech;
@@ -181,7 +186,8 @@ function country(s, d) {
     rep: d.standing,
     base: { tax: d.tax, spend: { ...spend }, rate: d.rate, infl: d.inflation, growth: d.growth, approval: d.approval, rep: d.standing, tech: { ...tech } },
     mob: 0, mobTroops: 0, rally: 0, boost: 0, stimulus: null, martial: false, ration: false,
-    troops: d.troops, reserves: d.reserveTroops, tanks: d.tanks, aircraft: d.aircraft, ships: d.ships,
+    troops: d.troops, reserves: d.reserveTroops, tanks: d.tanks, aircraft: d.aircraft,
+    ships: d.ships - Math.min(d.ships, START_DESTROYERS[d.id] ?? 0), destroyers: Math.min(d.ships, START_DESTROYERS[d.id] ?? 0),
     carriers: d.carriers, missiles: d.missiles, nukes: d.nukes,
     losses: 0, warWeariness: 0,
     tech, focus: 'industry', progress: Object.fromEntries(Object.keys(tech).map((f) => [f, 0])),

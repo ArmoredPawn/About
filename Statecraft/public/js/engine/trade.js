@@ -162,6 +162,11 @@ function minorProd(s, id, r) {
 }
 
 const unitValue = (s, r) => (RESOURCE_INFO[r].value / 52) * s.market.price[r];
+// Computer-run countries' relations with a buyer: below SHUN_BELOW they sell only through middlemen (MIDDLEMEN dearer,
+// and private), below SHUN_BELOW_REFUSE not at all
+export const SHUN_BELOW = -45;
+export const SHUN_BELOW_REFUSE = -80;
+export const MIDDLEMEN = 0.2;
 const keepWeeks = 6;
 
 // What a seller will let go of, and on what terms: { qty, price (per unit), covert, why }
@@ -173,6 +178,7 @@ export function sellerTerms(s, buyerId, sellerId, r) {
   const c = s.countries[sellerId];
   let qty;
   let markup = 0.04;
+  let shunned = false;
   if (c?.human) {
     const offer = c.offers?.[r];
     if (!offer || offer.qty <= 0) return { qty: 0, why: 'Its leader has nothing on offer.' };
@@ -185,14 +191,20 @@ export function sellerTerms(s, buyerId, sellerId, r) {
     qty = Math.max(0, prod - dem) * 4 + Math.max(0, (seller.stock[r] ?? 0) - Math.max(dem, 0.001) * 14);
     if (c) {
       const r0 = rel(s, buyerId, sellerId);
-      if (r0 < -45) return { qty: 0, why: 'Refuses to trade with you.' };
+      if (r0 < SHUN_BELOW_REFUSE) return { qty: 0, why: 'Refuses to trade with you.' };
       markup += Math.max(0, -r0) / 120;
+      // A government that dislikes us won't be seen dealing with us, but its traders still sell, through
+      // middlemen: dearer, and always off the books
+      if (r0 < SHUN_BELOW) shunned = true;
     }
   }
   if (qty <= 0.0001) return { qty: 0, why: 'Nothing to spare.' };
   const banned = sanctioning(s, sellerId, buyerId) || sanctioning(s, buyerId, sellerId);
-  const price = unitValue(s, r) * (1 + markup) * (banned ? 1.35 : 1);
-  return { qty, price, covert: banned, why: banned ? 'Under sanctions: only through intermediaries, at a premium and a risk.' : null };
+  const price = unitValue(s, r) * (1 + markup) * (banned ? 1.35 : shunned ? 1 + MIDDLEMEN : 1);
+  return {
+    qty, price, covert: banned, shunned: shunned && !banned,
+    why: banned ? 'Under sanctions: only through intermediaries, at a premium and a risk.' : shunned ? 'Will not deal with you openly: only through middlemen, quietly and dearer.' : null,
+  };
 }
 
 
@@ -240,11 +252,12 @@ export function topSellers(s, cid, r) {
     for (const id of [...Object.keys(s.countries), ...Object.keys(s.minors)]) {
       if (id === cid || !alive(s, id)) continue;
       const t = sellerTerms(s, cid, id, r);
-      if (t.qty > 0) list.push({ id, qty: Math.round(t.qty * 100) / 100, price: t.price, covert: Boolean(t.covert) });
+      if (t.qty > 0) list.push({ id, qty: Math.round(t.qty * 100) / 100, price: t.price, covert: Boolean(t.covert), shunned: Boolean(t.shunned) });
     }
     list.sort((a, b) => a.price - b.price);
     const open = list.filter((x) => !x.covert).slice(0, 6);
-    const shady = list.filter((x) => x.covert).slice(0, 3);
+    // With no one selling openly, more of those who would go around sanctions
+    const shady = list.filter((x) => x.covert).slice(0, open.length ? 3 : 6);
     return [...open, ...shady].map((x) => {
       const route = routeFor(s, x.id, cid);
       return { ...x, price: Math.round(x.price * 10000) / 10000, route: route ? { mode: route.mode, weeks: route.weeks, straits: route.straits, transit: route.transit } : null };
@@ -271,9 +284,10 @@ export function buy(s, c, { res, qty, from, covert, private: quiet = false }) {
   qty = Math.min(qty, t.qty);
   const route = routeFor(s, sellerId, c.id);
   if (!route) return `There is no way to ship it: no open sea lane or land route from ${nameOf(s, sellerId)}.`;
-  // Around sanctions it is private anyway; otherwise a buyer can choose to keep it quiet, at a premium
-  const secret = Boolean(quiet) && !t.covert;
-  const cost = qty * t.price * (secret ? 1 + PRIVATE_PREMIUM : 1);
+  // Around sanctions it is private anyway; through middlemen it is private too (their premium is in the price);
+  // otherwise a buyer can choose to keep it quiet, at a premium
+  const secret = (Boolean(quiet) || Boolean(t.shunned)) && !t.covert;
+  const cost = qty * t.price * (secret && !t.shunned ? 1 + PRIVATE_PREMIUM : 1);
   if (cost > c.treasury) return `That costs ${money(cost)}; the treasury has ${money(c.treasury)}.`;
   c.treasury -= cost; // held in escrow until delivery
   const seller = nation(s, sellerId);
@@ -327,7 +341,7 @@ export function ship(s, { seller, buyer, res, qty, cost, covert = false, secret 
 }
 
 // The navy a country can put on the water near a strait, if it can reach it
-export const seaReach = (c) => (c.carriers > 0 ? 20000 : 1500 + c.ships * 25);
+export const seaReach = (c) => (c.carriers > 0 ? 20000 : 1500 + (c.ships + (c.destroyers ?? 0)) * 25);
 function nearestCoastKm(s, cid, targetId) {
   const t = GEO[targetId];
   let best = Infinity;
@@ -353,7 +367,7 @@ export function interceptProblem(s, c, sh) {
   if (!sh || sh.done) return 'That shipment has arrived or been stopped.';
   if (sh.seller === c.id || sh.buyer === c.id) return 'That is your own trade.';
   if (allied(s, c.id, sh.buyer) || allied(s, c.id, sh.seller)) return 'You can\'t seize an ally\'s cargo.';
-  if (sh.mode === 'sea' && !Object.values(s.fleets ?? {}).some((f) => f.owner === c.id) && !(c.ships + c.carriers >= 1)) return 'You need warships to go after it.';
+  if (sh.mode === 'sea' && !Object.values(s.fleets ?? {}).some((f) => f.owner === c.id) && !(c.ships + (c.destroyers ?? 0) + c.carriers >= 1)) return 'You need warships to go after it.';
   if (sh.mode === 'land' && !shipmentReach(s, c, sh)) return 'It doesn\'t cross your territory.';
   return null;
 }
@@ -371,7 +385,7 @@ export function orderIntercept(s, c, { id, how, fleet }) {
 }
 
 function navalStrength(c) {
-  return ((c?.ships ?? 0) * (0.6 + 0.08 * (c?.tech?.naval ?? 4)) + (c?.carriers ?? 0) * 6) * (c?.edge?.ships ?? 1);
+  return (((c?.ships ?? 0) + (c?.destroyers ?? 0)) * (0.6 + 0.08 * (c?.tech?.naval ?? 4)) + (c?.carriers ?? 0) * 6) * (c?.edge?.ships ?? 1);
 }
 
 // Escorts: the buyer's and seller's patrols at the straits on the route, plus a share of their navies
@@ -384,7 +398,7 @@ export function escortPower(s, sh) {
   for (const cp of sh.straits) {
     for (const [owner, pt] of Object.entries(s.chokepoints[cp].patrols ?? {})) {
       if (pt.mode !== 'escort') continue;
-      if ([sh.buyer, sh.seller].some((x) => x === owner || allied(s, x, owner))) p += navalStrength({ ...s.countries[owner], ships: pt.ships, carriers: pt.carriers ?? 0 });
+      if ([sh.buyer, sh.seller].some((x) => x === owner || allied(s, x, owner))) p += navalStrength({ ...s.countries[owner], ships: pt.ships, destroyers: 0, carriers: pt.carriers ?? 0 });
     }
   }
   return p;

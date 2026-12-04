@@ -1022,8 +1022,8 @@ export class WorldMap {
       const mine = friendly(f.owner);
       n.g.setAttribute('class', `fleet${this.selectedFleet === f.id ? ' sel' : ''}${mine ? '' : ' foe'}${f.battle ? ' fighting' : ''}`);
       n.g.setAttribute('transform', `translate(${n.x} ${n.y})`);
-      const label = `⚓ ${f.ships}${f.carriers ? ` +${f.carriers}✈` : ''}`;
-      const tip = `${f.name} (${s.countries[f.owner]?.name ?? ''}): ${f.ships} warships${f.carriers ? `, ${f.carriers} aircraft carriers` : ''}${f.status ? ` · ${f.status}` : ''}`;
+      const label = `⚓ ${f.ships}${f.destroyers ? ` +${f.destroyers}DD` : ''}${f.carriers ? ` +${f.carriers}✈` : ''}`;
+      const tip = `${f.name} (${s.countries[f.owner]?.name ?? ''}): ${f.ships} warships${f.destroyers ? `, ${f.destroyers} destroyers` : ''}${f.carriers ? `, ${f.carriers} aircraft carriers` : ''}${f.status ? ` · ${f.status}` : ''}`;
       const key = `${unit}|${colorOf(f.owner)}|${label}|${tip}`;
       if (n.key !== key) {
         n.key = key;
