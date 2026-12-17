@@ -199,6 +199,9 @@ html { scroll-behavior: smooth; }
   line-height: 1.1;
 }
 
+/* The name stands alone beside the photo */
+.intro h1:last-child { margin-bottom: 0; }
+
 .lede {
   max-width: 60ch;
   margin: 0;
