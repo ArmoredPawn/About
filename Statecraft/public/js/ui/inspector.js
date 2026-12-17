@@ -12,7 +12,7 @@ import { PROJECT_WEEKS } from '../engine/economy.js';
 import { modal, numberField, selectField, confirmBox } from './dialogs.js';
 import { armyCard, myArmies, formArmy, suppliesBlock } from './panels/military.js';
 import { declareWar, aidDialog as moneyDialog } from './panels/diplomacy.js';
-import { attackDialog, attackable } from './attack.js';
+import { attackDialog, attackable, attackAllButton } from './attack.js';
 import { fleetCard, formDialog } from './panels/navy.js';
 import { provincePeople } from './panels/peoples.js';
 import { aidDialog as armDialog } from './panels/proxy.js';
@@ -86,10 +86,12 @@ export function showRegion(ctx, id) {
   }
   if (!enemyHeld && attackable(ctx, id)) {
     actions.push(h('button.btn.small.primary', { onclick: () => attackDialog(ctx, { target: id }) }, 'Attack…'));
+    actions.push(attackAllButton(ctx, id));
     actions.push(h('button.btn.small.danger', { onclick: () => declareWar(ctx, ctrl) }, `Declare war on ${nationName(s, ctrl)}…`));
   }
   if (enemyHeld) {
     actions.push(h('button.btn.small.primary', { onclick: () => attackDialog(ctx, { target: id }) }, mineOwned ? 'Liberate…' : 'Attack…'));
+    actions.push(attackAllButton(ctx, id));
     actions.push(h('button.btn.small', { onclick: () => airStrike(ctx, id) }, 'Air campaign…'));
     actions.push(h('button.btn.small', { onclick: () => missile(ctx, id) }, 'Missile strike…'));
     if (s.you?.nukes > 0) actions.push(h('button.btn.small.danger', { onclick: () => nuke(ctx, id) }, '☢ Nuclear strike…'));

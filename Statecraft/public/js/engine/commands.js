@@ -5,12 +5,13 @@ import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
 import { GEO } from './data/geo.js';
 import { TECH_FIELDS } from './data/world.js';
 import { REGION_NAMES } from './names.js';
-import { clamp, news, alert, alive, nameOf, money, nextId, atWar, friendlyGround } from './core.js';
+import { clamp, news, alert, alive, nameOf, money, nextId, atWar, friendlyGround, troopsLabel, warCaseMade, warCasePending } from './core.js';
 import { nearestLand, holderAt } from './land.js';
 import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, lineProblem, hasLine, LINE_SETUP } from './economy.js';
 import {
   createArmy, orderArmy, disbandArmy, reinforceArmy, mergeArmies, missileStrike, nuclearStrike, setAuto,
   setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, cutSupplyLine,
+  freeForces, attackBase, MIN_ARMY, MAX_ARMIES,
 } from './military.js';
 import { formFleet, fleetOrder, reinforceFleet, mergeFleets, disbandFleet, renameFleet, recallFleets, setFleetRaid } from './navy.js';
 import { planDoctrine, cancelDoctrine } from './doctrine.js';
@@ -318,6 +319,48 @@ const HANDLERS = {
       const err = orderArmy(s, c, a, order);
       if (err) return list.length > 1 ? `${a.name}: ${err}` : err;
       a.orderedAt = s.week;
+    }
+    return null;
+  },
+  // "Attack with everything": one army of every free soldier and tank (no reservists drafted), formed in the
+  // province we hold nearest the target, sent straight at it (declaring war first if `declare`). Everything is
+  // checked first, and if the order still fails the army is undone, so a failed attack leaves no army behind.
+  armyAttackAll(s, c, { target, declare }) {
+    const reg = s.regions[target];
+    if (!reg) return 'Pick a province to attack.';
+    const foe = reg.ctrl;
+    const name = nameOf(s, foe);
+    if (friendlyGround(s, c.id, foe)) return `${regionName(target)} is on our side: there is no one to attack there.`;
+    if (s.minors[foe]?.capitulated) return `${name} has already surrendered. Decide its fate in Diplomacy.`;
+    if (!alive(s, foe)) return `${name}'s government has fallen.`;
+    const free = freeForces(s, c);
+    const troops = Math.floor(free.troops);
+    if (troops < MIN_ARMY) return `Only ${troopsLabel(free.troops)} troops are free, and an army needs at least ${MIN_ARMY},000. Draft reservists in Military → Troops.`;
+    if (Object.values(s.armies).filter((a) => a.owner === c.id).length >= MAX_ARMIES) return `You can field at most ${MAX_ARMIES} army groups. Merge or disband one first.`;
+    if (!atWar(s, c.id, foe)) {
+      if (!declare) return `You are not at war with ${name}. Declare war first.`;
+      if (!warCaseMade(s, c, foe)) {
+        const wait = warCasePending(s, c, foe);
+        return wait > 0
+          ? `The case for war against ${name} is still being prepared: ready in about ${Math.ceil(wait)} week${Math.ceil(wait) === 1 ? '' : 's'}.`
+          : `You must justify a war on ${name} before declaring it. Start preparing the case (it takes about 45 seconds).`;
+      }
+    }
+    const region = attackBase(s, c.id, target);
+    if (!region) return 'You hold no ground to form an army on.';
+    // What forming the army changes besides the army itself (the id counter, the dice for its general, the count
+    // of generals), to put back if the order fails
+    const before = { seed: s.seed, nextId: s.nextId, generals: c.generalsUsed };
+    const id = `a${s.nextId}`;
+    const err = createArmy(s, c, { region, troops, tanks: Math.floor(free.tanks) });
+    if (err) return err;
+    const orderErr = HANDLERS.armyOrder(s, c, { id, kind: 'go', target, declare: true });
+    if (orderErr) {
+      delete s.armies[id];
+      s.seed = before.seed;
+      s.nextId = before.nextId;
+      c.generalsUsed = before.generals;
+      return orderErr;
     }
     return null;
   },

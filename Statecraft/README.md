@@ -77,7 +77,8 @@ every few seconds, armies glide across the map and front lines creep through con
   line back and the defenders fall back behind it; overwhelming odds shatter an army. Zoomed out, the map shows a
   war like a history map: solid colours, one smooth front that moves smoothly as the fighting goes,
   and dark arrows for the attacks. Declare war in one click (leaving any alliance you share) once its case
-  is made; armies cross other countries only with their permission. Air missions, missile strikes, blockades,
+  is made; armies cross other countries only with their permission. "Attack with everything" on a province's card
+  forms one army from every free soldier and tank, near the target, and sends it in, with no form to fill in. Air missions, missile strikes, blockades,
   landings, nuclear weapons, peace treaties and armistices.
 - **Encirclement:** every province draws supply over friendly ground from the capital and heartland. Cut the last path
   and the forces beyond are a pocket: fuel and men drain every week until they break out, are relieved,

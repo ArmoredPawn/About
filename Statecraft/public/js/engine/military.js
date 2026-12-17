@@ -348,9 +348,7 @@ export function createArmy(s, c, { region, troops, tanks = 0, name }) {
   if (mine.length >= MAX_ARMIES) return `You can field at most ${MAX_ARMIES} army groups. Merge or disband one first.`;
   const reg = s.regions[region];
   if (!reg || reg.ctrl !== c.id) return 'Armies form in a province you control.';
-  // At the heart of the province, or the nearest ground of it we still hold
-  let spot = provinceCell(region);
-  if (holderAt(s, spot) !== c.id) spot = [...CELLS_OF[region]].find((i) => holderAt(s, i) === c.id) ?? -1;
+  const spot = formingSpot(s, c.id, region);
   if (spot < 0) return 'Armies form on ground you hold.';
   const free = freeForces(s, c);
   troops = Math.floor(Number(troops));
@@ -388,6 +386,54 @@ export function createArmy(s, c, { region, troops, tanks = 0, name }) {
   placeArmy(s.armies[id], ...cellXY(spot));
   c.generalsUsed++;
   return null;
+}
+
+// Where in a province an army forms: at its heart, or the nearest ground of it we still hold (-1 if none)
+function formingSpot(s, owner, region) {
+  const spot = provinceCell(region);
+  if (spot >= 0 && holderAt(s, spot) === owner) return spot;
+  return [...(CELLS_OF[region] ?? [])].find((i) => holderAt(s, i) === owner) ?? -1;
+}
+
+// Where an army thrown at `target` with everything should form up: the province we hold that is nearest to it over
+// land (through our side's ground and the enemy's, as if at war with its holder), favouring provinces on the front
+// with that country. With no way over land, the nearest province we hold, on the coast if possible (the army goes by
+// sea, or waits for access). Null if there is nowhere to form an army. Works on the game or on a player's view of it.
+export function attackBase(s, owner, target) {
+  const foe = s.regions[target]?.ctrl;
+  if (!foe || !GEO[target]) return null;
+  const world = friendlyGround(s, owner, foe) ? s : hypotheticalWar(s, owner, foe);
+  const mine = new Set(Object.values(s.regions).filter((r) => r.ctrl === owner && GEO[r.id] && formingSpot(s, owner, r.id) >= 0).map((r) => r.id));
+  if (!mine.size) return null;
+  const FRONT = 0.8;
+  const score = (id, km) => km * (GEO[id].adj.some((n) => s.regions[n]?.ctrl === foe) ? FRONT : 1);
+  // Distances over land from the target outward, through ground an army could cross
+  let best = null;
+  let bestScore = Infinity;
+  const dist = new Map([[target, 0]]);
+  const open = [[0, target]];
+  const done = new Set();
+  while (open.length) {
+    open.sort((a, b) => a[0] - b[0]);
+    const [d, id] = open.shift();
+    if (done.has(id)) continue;
+    // Nothing further out can beat the best found, even with the front bonus
+    if (d * FRONT >= bestScore) break;
+    done.add(id);
+    if (mine.has(id) && score(id, d) < bestScore) { best = id; bestScore = score(id, d); }
+    for (const next of GEO[id].adj) {
+      const holder = s.regions[next]?.ctrl;
+      if (!holder || done.has(next) || !(friendlyGround(world, owner, holder) || atWar(world, owner, holder))) continue;
+      const nd = d + distanceKm(id, next);
+      if (nd < (dist.get(next) ?? Infinity)) { dist.set(next, nd); open.push([nd, next]); }
+    }
+  }
+  if (best) return best;
+  for (const id of mine) {
+    const sc = distanceKm(id, target) * (GEO[id].coast ? 1 : 1.5);
+    if (sc < bestScore) { best = id; bestScore = sc; }
+  }
+  return best;
 }
 
 export function freeForces(s, c) {

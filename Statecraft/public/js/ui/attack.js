@@ -5,9 +5,9 @@
 import { h, regionName, nationName, troops } from './dom.js';
 import { modal } from './dialogs.js';
 import { GEO } from '../engine/data/geo.js';
-import { route, hypotheticalWar, blockers, noRouteReason, distanceKm, terrainOf, previewPath, checkOrder } from '../engine/military.js';
+import { route, hypotheticalWar, blockers, noRouteReason, distanceKm, terrainOf, previewPath, checkOrder, attackBase, MIN_ARMY, MAX_ARMIES } from '../engine/military.js';
 import { nearestLand, regionAt, holderAt, cellX, cellY } from '../engine/land.js';
-import { barrels } from './panels/military.js';
+import { barrels, freeForces, myArmies, formArmy } from './panels/military.js';
 import { atWar, friendlyGround } from '../engine/core.js';
 import { fauxState } from './map.js';
 
@@ -223,6 +223,119 @@ export async function sendArmy(ctx, army, target) {
   return true;
 }
 
+/* ---------- Attack with everything ---------- */
+//
+// One click: every free soldier and tank forms one army in the province we hold nearest the target, and it goes
+// straight in. Everything is checked before the army is formed, so a failed attack leaves no stray army.
+
+// Can this province be attacked with everything? Foreign ground not on our side (an ally's just gets marched to).
+export function canAttackAll(ctx, id) {
+  return attackable(ctx, id) && !friendlyGround(fauxState(ctx.state), ctx.state.me, holderOf(ctx, id));
+}
+
+// The free troops and tanks at home, in thousands of troops and whole tanks
+const freeNow = (ctx) => {
+  const f = freeForces(ctx.state);
+  return { troops: Math.floor(f.troops), tanks: Math.floor(f.tanks) };
+};
+const forcesText = (f) => `${troops(f.troops)} troops${f.tanks ? ` and ${f.tanks} tanks` : ''}`;
+
+// Why we can't attack with everything right now (before any war question), or null
+function everythingBlocker(ctx, target) {
+  const s = ctx.state;
+  const holder = holderOf(ctx, target);
+  if (!canAttackAll(ctx, target)) {
+    if (s.minors[holder]?.capitulated) return `${nationName(s, holder)} has already surrendered. Decide its fate in Diplomacy.`;
+    if (s.countries[holder]?.exile) return `${nationName(s, holder)}'s government has fallen.`;
+    return `${regionName(target)} is on our side: there is no one to attack there.`;
+  }
+  const free = freeNow(ctx);
+  if (free.troops < MIN_ARMY) {
+    return `Only ${troops(free.troops)} troops are free, and an army needs at least ${MIN_ARMY},000. Draft reservists in Military → Troops, or send an army you already have.`;
+  }
+  if (myArmies(s).length >= MAX_ARMIES) return `You can field at most ${MAX_ARMIES} army groups. Merge or disband one first.`;
+  if (!attackBase(fauxState(s), s.me, target)) return 'You hold no ground to form an army on.';
+  return null;
+}
+
+// The army a command just formed, once the new state arrives (null if it doesn't within a few seconds)
+function newArmy(ctx, before) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const look = () => {
+      const a = ctx.state.armies.find((x) => x.owner === ctx.state.me && !before.has(x.id));
+      if (a || Date.now() - t0 > 4000) return resolve(a ?? null);
+      setTimeout(look, 100);
+    };
+    look();
+  });
+}
+
+// After an attack with everything: say what went where, and ask any neutral country in the way for access.
+// `others`: armies we already had, sent along with it.
+async function announceAttackAll(ctx, before, target, others = 0) {
+  const army = await newArmy(ctx, before);
+  const too = others ? ` ${others > 1 ? `${others} more armies go` : '1 more army goes'} with it.` : '';
+  if (!army) {
+    ctx.hint(`Every free soldier and tank is on the way to ${regionName(target)}.${too}`, 'good', 5000);
+    return;
+  }
+  const o = goOptions(ctx, army, target);
+  const est = o.ground ? marchEstimate(ctx, army, o.path, true) : null;
+  ctx.hint(`${army.name} (${forcesText(army)}) formed in ${regionName(army.region)}: ${o.ground ? 'attacking' : 'sailing to'} ${regionName(target)}.${estimateText(est)}${too}`, 'good', 6000);
+  // No way over land without crossing a neutral country: ask it to let us through
+  if (!o.ground) askAccess(ctx, army, target, true);
+}
+
+// The command itself; true if it went
+async function sendAttackAll(ctx, target, others = 0) {
+  const before = new Set(myArmies(ctx.state).map((a) => a.id));
+  const err = await ctx.send({ type: 'armyAttackAll', target, declare: true });
+  if (err) return false;
+  announceAttackAll(ctx, before, target, others);
+  return true;
+}
+
+// The button: checks, the case for war and the war question first, then forms the army and sends it
+export async function attackWithEverything(ctx, target) {
+  const s = ctx.state;
+  const why = everythingBlocker(ctx, target);
+  if (why) {
+    ctx.hint(why, 'bad', 8000);
+    return false;
+  }
+  const foe = holderOf(ctx, target);
+  if (atWar(fauxState(s), s.me, foe)) return sendAttackAll(ctx, target);
+  if (!caseMade(ctx, foe)) {
+    await justifyDialog(ctx, foe, 'When it is ready, press Attack with everything again.');
+    return false;
+  }
+  const base = attackBase(fauxState(s), s.me, target);
+  const shared = s.alliances.filter((al) => al.members.includes(s.me) && al.members.includes(foe));
+  const notice = warNotice(ctx, foe, shared);
+  modal({
+    title: `War with ${nationName(s, foe)}?`,
+    body: h('div.stack', h('p.small', `Every free soldier and tank (${forcesText(freeNow(ctx))}) forms one army in ${regionName(base)} and attacks ${regionName(target)} as soon as war is declared.`), notice.el),
+    actions: [{ label: 'Cancel', kind: 'ghost' }, {
+      label: 'Declare war & attack', kind: 'danger', onClick: async () => (await sendAttackAll(ctx, target)) || false,
+    }],
+  });
+  return true;
+}
+
+// The province card's button
+export function attackAllButton(ctx, id) {
+  if (!canAttackAll(ctx, id)) return null;
+  return h('button.btn.small.danger', { title: 'Form one army from every free soldier and tank and send it here', onclick: () => attackWithEverything(ctx, id) }, 'Attack with everything');
+}
+
+// Closes the open dialog, then does `then` (which may open another in its place)
+function closeThen(dlg, then) {
+  dlg.close();
+  setTimeout(then, 0);
+  return false;
+}
+
 // From a province's card: choose which army to send there
 export function attackDialog(ctx, { army, target }) {
   const s = ctx.state;
@@ -230,7 +343,23 @@ export function attackDialog(ctx, { army, target }) {
   const candidates = s.armies.filter((a) => a.owner === s.me && !a.sea && canGo(ctx, a, target));
   if (!candidates.length) {
     const mine = s.armies.filter((a) => a.owner === s.me && !a.sea);
-    if (!mine.length) return ctx.hint('No army groups yet. Draft & form one (Military → Troops, or click one of your provinces), then send it.', 'bad');
+    if (!mine.length) {
+      // No armies yet: throw in everything at once, or form one by hand
+      const free = freeNow(ctx);
+      const all = canAttackAll(ctx, target) && free.troops >= MIN_ARMY;
+      const dlg = modal({
+        title: `Attack ${regionName(target)}`,
+        body: h('div.stack', h('p', all
+          ? `No army groups yet. ${forcesText(free)} are free at home: attack with everything forms them into one army near ${regionName(target)} and sends it in.`
+          : `No army groups yet, and only ${troops(free.troops)} troops are free. Draft & form one (reservists can be drafted), then send it.`)),
+        actions: [
+          { label: 'Cancel', kind: 'ghost' },
+          { label: 'Draft & form army…', kind: all ? '' : 'primary', onClick: () => closeThen(dlg, () => formArmy(ctx)) },
+          all ? { label: 'Attack with everything', kind: 'danger', onClick: () => closeThen(dlg, () => attackWithEverything(ctx, target)) } : null,
+        ].filter(Boolean),
+      });
+      return true;
+    }
     const best = mine.reduce((m, a) => (a.troops > m.troops ? a : m));
     return ctx.hint(goBlocker(ctx, best, target) ?? `None of our army groups can reach ${regionName(target)}.`, 'bad');
   }
@@ -253,19 +382,25 @@ function multiAttack(ctx, candidates, target) {
   const total = h('b');
   const odds = h('span.muted.small');
   const sendBtn = h('button.btn.primary', { type: 'button' });
+  // Every free soldier and tank at home can go too, formed into a new army (attack with everything)
+  const FREE = 'free';
+  const free = freeNow(ctx);
+  const base = free.troops >= MIN_ARMY && !everythingBlocker(ctx, target) ? attackBase(fauxState(s), s.me, target) : null;
   const refresh = () => {
-    const sum = sorted.filter((a) => picked.has(a.id)).reduce((t, a) => t + a.troops, 0);
+    const sum = sorted.filter((a) => picked.has(a.id)).reduce((t, a) => t + a.troops, 0) + (picked.has(FREE) ? free.troops : 0);
     total.textContent = troops(sum);
     odds.textContent = ` against about ${troops(defenders)} defenders in ${regionName(target)}${defenders ? ` (${(sum / Math.max(1, defenders)).toFixed(1)} to 1 in numbers; ground, forts, tanks and supply also count)` : ''}.`;
     sendBtn.textContent = picked.size > 1 ? `Send ${picked.size} armies` : 'Send 1 army';
     sendBtn.disabled = !picked.size;
   };
-  const rows = sorted.map((a) => {
-    const box = h('input', { type: 'checkbox', checked: picked.has(a.id), onchange: () => { if (box.checked) picked.add(a.id); else picked.delete(a.id); refresh(); } });
+  const tick = (key, label, size, meta) => {
+    const box = h('input', { type: 'checkbox', checked: picked.has(key), onchange: () => { if (box.checked) picked.add(key); else picked.delete(key); refresh(); } });
     return h('label.item.clickable', { style: { display: 'block' } },
-      h('div.item-head', box, h('span.name', a.name), h('span.mono.small', { style: { marginLeft: 'auto' } }, troops(a.troops))),
-      h('div.meta', `${regionName(a.region)} · ${a.tanks} tanks`));
-  });
+      h('div.item-head', box, h('span.name', label), h('span.mono.small', { style: { marginLeft: 'auto' } }, troops(size))),
+      h('div.meta', meta));
+  };
+  const rows = sorted.map((a) => tick(a.id, a.name, a.troops, `${regionName(a.region)} · ${a.tanks} tanks`));
+  if (base) rows.push(tick(FREE, 'Everything free at home', free.troops, `A new army of every free soldier and tank, formed in ${regionName(base)} · ${free.tanks} tanks`));
   refresh();
   const o = goOptions(ctx, sorted[0], target);
   const notice = o.declare ? warNotice(ctx, o.foe, o.shared) : null;
@@ -282,14 +417,20 @@ function multiAttack(ctx, candidates, target) {
   // Our own send button, so its label can follow the choice
   sendBtn.addEventListener('click', async () => {
     const ids = sorted.filter((a) => picked.has(a.id)).map((a) => a.id);
-    if (!ids.length) return;
+    const withFree = picked.has(FREE);
+    if (!ids.length && !withFree) return;
     sendBtn.disabled = true;
     if (notice && !(await notice.justify())) { sendBtn.disabled = false; return; }
-    const err = await ctx.send({ type: 'armyOrder', ids, kind: 'go', target, declare: true });
+    if (ids.length) {
+      const err = await ctx.send({ type: 'armyOrder', ids, kind: 'go', target, declare: true });
+      if (err) { sendBtn.disabled = false; return; }
+    }
+    // The armies' order declared any war first, so the new army just goes
+    const formed = withFree && (await sendAttackAll(ctx, target, ids.length));
     sendBtn.disabled = false;
-    if (err) return;
+    if (!ids.length && !formed) return;
     dlg.close();
-    ctx.hint(`${ids.length > 1 ? `${ids.length} armies` : '1 army'} on the way to ${regionName(target)}.`, 'good', 3500);
+    if (!formed) ctx.hint(`${ids.length > 1 ? `${ids.length} armies` : '1 army'} on the way to ${regionName(target)}.`, 'good', 3500);
   });
   document.querySelector('#modal .modal-foot')?.append(sendBtn);
 
