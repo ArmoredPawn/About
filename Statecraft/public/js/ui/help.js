@@ -62,7 +62,7 @@ const PAGES = {
       h('li', h('b', 'Plan your convoys'), ': when you sell under a resource deal, you plan the route its ships or trucks take with up to 10 checkpoints on the map (Economy → Trade), see what shipping costs, then go ahead or cancel.'),
       h('li', h('b', 'Private cargo'), ': secret deals and purchases around sanctions are off the map, except to spies inside either country, spy satellites, and warships that come very close (you are asked to seize, sink, broadcast or let it pass).'),
       h('li', h('b', 'Design bureau'), ' (Research → Design): design your own tanks, armoured vehicles, aircraft and warships, name them, and have the factories build them.'),
-      h('li', h('b', 'Supplies and supply lines'), ': every army eats fuel, food and munitions. Beyond your borders it lives at the end of a supply line you pay for, which the enemy can cut. Run out, and two weeks later it starts falling apart.'),
+      h('li', h('b', 'Supplies and supply lines'), ': every army eats fuel, food and munitions. Beyond your borders it lives at the end of a supply line that runs itself: the military budget pays for it, and engineers rebuild it when the enemy cuts it. Run out, and two weeks later it starts falling apart.'),
       h('li', h('b', 'The war bar'), ' (bottom of the map): air strike, missile strike and cutting a supply line, one click each. Spies inside the enemy show what is worth hitting.'),
       h('li', h('b', 'Send money'), ': any country\'s page, or its provinces on the map. It arrives at once.'),
       h('li', h('b', 'Public or secret'), ': tick "In secret" on a country\'s page for free trade, pacts, military access, loans and new alliances; buy privately on the Market. Only the two sides and spies inside either know, and neutral spies may broadcast it.'),
@@ -198,7 +198,7 @@ const PAGES = {
       h('li', h('b', '✈ Air strike'), ' and ', h('b', '🚀 Missile strike'), ': pick an enemy province. With spies inside that country, rings show each province\'s output and the troops there; without them you strike blind. Missiles spread fear (stability falls, people flee) but also fury: the nation rallies and volunteers enlist.'),
       h('li', h('b', '✂ Cut a supply line'), ': click an enemy army deep in foreign land and bomb the depots behind it, with 20 aircraft or 20 missiles.')),
     h('h3', 'Supplies and supply lines'),
-    h('p', 'Every army eats fuel, food and munitions each week; its card shows how much, and how long your stocks last. Beyond your own borders it lives at the end of a supply line that costs money every week (more the farther it goes). The enemy can cut it, and you pay to rebuild it; you can also stop paying for it. With nothing getting through, an army lives off what it carries for two weeks, then loses men, tanks and order fast. Spies inside a country see the same about its armies.'),
+    h('p', 'Every army eats fuel, food and munitions each week; its card shows how much, and how long your stocks last. Beyond your own borders it lives at the end of a supply line that costs money every week (more the farther it goes). The military budget pays for it on its own. The enemy can cut it: your engineers rebuild it the next week, paid from the military budget (if you can't afford it, they keep trying every week). With nothing getting through, an army lives off what it carries for two weeks, then loses men, tanks and order fast. Spies inside a country see the same about its armies.'),
   ],
 
   diplomacy: () => [

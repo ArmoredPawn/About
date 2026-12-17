@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
 import { startWar, propose } from '../public/js/engine/diplomacy.js';
 import { ship } from '../public/js/engine/trade.js';
-import { createArmy, abroad, capture } from '../public/js/engine/military.js';
+import { createArmy, abroad, capture, lineRepairCost, militaryTick } from '../public/js/engine/military.js';
 import { provinceCell, cellXY, clearProvince } from '../public/js/engine/land.js';
 import { planDealRoute, canSeeCargo, MAX_CHECKPOINTS } from '../public/js/engine/cargo.js';
 import { designStats, defaultParts } from '../public/js/engine/designs.js';
@@ -189,18 +189,20 @@ test('an army needs fuel, food and munitions: cut off from them, it lives two we
   [a.x, a.y] = cellXY(provinceCell(can.id));
   a.region = can.id; a.op = { kind: 'hold', target: can.id, at: [a.x, a.y], aggr: 'balanced' };
   g.tick();
-  assert.equal(g.command('usa', { type: 'armyLine', id: a.id, on: false }), null);
+  // Canada bombs its supply line again every week, faster than the engineers can rebuild it
+  const recut = () => { a.line = { cut: { by: 'can', since: s.week + 1 } }; };
+  recut();
   g.tick();
   assert.ok(a.out?.food != null && a.out?.oil != null && a.out?.iron != null, 'nothing gets through');
   assert.ok(told(s, 'usa', /getting no fuel, food, munitions/));
   const troops = a.troops;
-  g.tick();
+  recut(); g.tick();
   assert.ok(a.troops >= troops * 0.97, 'it lives off what it carries at first');
-  g.tick(); g.tick();
+  recut(); g.tick(); recut(); g.tick();
   assert.ok(a.troops < troops * 0.85, 'then it falls apart');
 });
 
-test('an army beyond our borders pays for a supply line, which the enemy can cut and we can rebuild', () => {
+test('an army beyond our borders pays for a supply line, which the enemy can cut and our engineers rebuild on their own', () => {
   const g = game(39, 'usa', 'can');
   const s = g.s;
   startWar(s, 'usa', 'can');
@@ -220,11 +222,36 @@ test('an army beyond our borders pays for a supply line, which the enemy can cut
   for (let i = 0; i < 12 && !a.line?.cut; i++) { s.countries.can.cooldown = {}; err = g.command('can', { type: 'cutSupply', army: a.id, how: 'air' }); if (err && !/failed/.test(err)) break; }
   assert.ok(a.line?.cut, `Canada cuts it (${err})`);
   assert.ok(told(s, 'usa', /has cut/));
-  const money = s.countries.usa.treasury + s.countries.usa.milFunds;
-  assert.equal(g.command('usa', { type: 'armyLineRepair', id: a.id }), null);
-  assert.ok(!a.line.cut && s.countries.usa.treasury + s.countries.usa.milFunds < money, 'rebuilding it costs money');
-  assert.equal(g.command('usa', { type: 'armyLine', id: a.id, on: false }), null);
-  assert.ok(a.line.off);
+  assert.ok(told(s, 'usa', /Engineers are rebuilding/));
+  // There is no switch: a line can't be stopped or rebuilt by hand
+  assert.ok(g.command('usa', { type: 'armyLine', id: a.id, on: false }));
+  assert.ok(g.command('usa', { type: 'armyLineRepair', id: a.id }));
+  // The next week the engineers rebuild it, paid from the military budget
+  const usa = s.countries.usa;
+  const repair = lineRepairCost(s, a);
+  assert.ok(repair > 0);
+  a.line.cut.since = s.week - 1;
+  usa.milFunds += repair * 4;
+  const funds = usa.milFunds;
+  const treasury = usa.treasury;
+  militaryTick(s);
+  assert.ok(!a.line.cut, 'it is rebuilt automatically');
+  assert.ok(told(s, 'usa', /Engineers have rebuilt/));
+  assert.ok(funds - usa.milFunds >= repair - 1e-9, `the rebuild comes out of defence funds (${funds} -> ${usa.milFunds}, ${repair})`);
+  assert.equal(usa.treasury, treasury, 'not the treasury, while defence funds cover it');
+  // Too poor to rebuild it: the engineers try again each week, and we are told once
+  a.line = { cut: { by: 'can', since: s.week - 1 } };
+  usa.milFunds = 0; usa.treasury = 0;
+  const poor = () => usa.inbox.filter((m) => /can't afford to rebuild/.test(m.text)).length;
+  militaryTick(s);
+  assert.ok(a.line.cut && a.line.broke, 'it stays cut while we cannot pay');
+  assert.equal(poor(), 1);
+  usa.milFunds = 0; usa.treasury = 0;
+  militaryTick(s);
+  assert.equal(poor(), 1, 'told only once');
+  usa.milFunds = repair * 4;
+  militaryTick(s);
+  assert.ok(!a.line.cut && !a.line.broke, 'rebuilt once we can pay');
   void cell;
 });
 

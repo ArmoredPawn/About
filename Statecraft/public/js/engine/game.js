@@ -273,7 +273,7 @@ function armiesFor(s, cid) {
     const own = friend(a.owner) || knows(a.owner);
     const supplies = (a.owner === cid || spiesIn(a.owner)) && !a.sea ? {
       needs: armyNeeds(a), out: a.out ?? {}, grace: GRACE_WEEKS,
-      line: { cost: Math.round((a.lineCost ?? 0) * 10000) / 10000, off: Boolean(a.line?.off), cut: a.line?.cut ?? null, abroad: abroad(s, a), repair: a.line?.cut ? Math.round(lineRepairCost(s, a) * 1000) / 1000 : 0 },
+      line: { cost: Math.round((a.lineCost ?? 0) * 10000) / 10000, cut: a.line?.cut ?? null, broke: Boolean(a.line?.broke), abroad: abroad(s, a), repair: a.line?.cut ? Math.round(lineRepairCost(s, a) * 1000) / 1000 : 0 },
     } : {};
     if (!own) {
       const exact = seen || spiesIn(a.owner) || (me && satCovers(s, cid, a.id));

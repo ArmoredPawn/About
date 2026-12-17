@@ -101,8 +101,9 @@ every few seconds, armies glide across the map and front lines creep through con
 - **Design bureau** (Research → Design): design your own tanks, armoured vehicles, aircraft and warships part by part
   on a blueprint, name them and have the factories build them; each design's rating changes how good that arm is.
 - **Supplies and supply lines:** every army eats fuel, food and munitions; beyond its borders it lives at the end of a
-  supply line that costs money each week and that the enemy can bomb. With nothing getting through, it lasts two weeks,
-  then falls apart fast.
+  supply line that runs itself: the military budget pays for it each week, and when the enemy bombs it, engineers rebuild
+  it the next week (paid from the military budget, retried each week if you can't afford it). With nothing getting
+  through, an army lasts two weeks, then falls apart fast.
 - **The war bar** (bottom of the map): air strikes, missile strikes (fear, and nationalism) and
   cutting supply lines, one click each. Spies inside an enemy show its output and troops while you aim.
 - **Spies and satellites:** a network inside a country shows its designs, army numbers and supplies, stockpiles, war
