@@ -98,6 +98,7 @@ const PAGES = {
       h('li', h('b', 'Justify the war'), ' (a country\'s dossier). The case takes about 45 seconds and is prepared in secret.'),
       h('li', h('b', 'Form an army'), ' (Military → Troops, or a province\'s card). More troops than you have free drafts reservists.'),
       h('li', h('b', 'Click it, then click anywhere.'), ' The route is drawn as you move the pointer. Declaring war and attacking can be one step.')),
+    h('p', 'In a hurry? ', h('b', 'Attack with everything'), ' on an enemy province\'s card forms one army from every free soldier and tank, in the province we hold nearest to it, and sends it straight in.'),
     h('div.help-cards',
       h('div', h('b', '► Move'), h('span', 'Click our side\'s ground: the army marches there over friendly land and holds it. It won\'t start a fight, and stops short of an enemy army.')),
       h('div', h('b', '▲ Advance'), h('span', 'Click enemy ground: it marches up to the line and pushes it toward that point, attacking any army holding the way.')),
