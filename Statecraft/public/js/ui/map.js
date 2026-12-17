@@ -26,8 +26,15 @@ const INDEX = Object.fromEntries(ORDER.map((id, i) => [id, i]));
 
 // How far in (screen pixels per map unit) the automatic view turns into the city close-up
 const CITY_ZOOM = 3;
-// Below this zoom (screen pixels per map unit) armies are dots and battles are shown only by their arrows
+// Below this zoom (screen pixels per map unit) armies are small pills with their size (or dots where those would
+// crowd one another) and battles are shown by their arrows and a label with the numbers and odds
 const ARMY_DOTS = 4.5;
+// Sizes in screen pixels of the zoomed-out army pill and of a battle's label
+const PILL_FONT = 9;
+const PILL_H = 12;
+const DOT = 9;
+// Width of one character of the map's monospaced labels, as a share of the font size
+const CHAR_W = 0.6;
 
 export class WorldMap {
   constructor(el, { onRegion, onArmy, onFleet, onCargo, onCity, onHover, onContext, onTargetHint, onViewChange }) {
@@ -93,6 +100,9 @@ export class WorldMap {
     this.gOffensives = svg('g');
     this.gBattles = svg('g');
     this.gArmies = svg('g');
+    // Each battle's numbers and odds, on top of the armies (they are laid out around one another)
+    this.gFightLabels = svg('g', { class: 'fight-labels', 'pointer-events': 'none' });
+    this.fightNodes = new Map();
     this.gSeas = svg('g', { class: 'seas' });
     this.gLines = svg('g', { class: 'pipelines' });
     this.gTrade = svg('g', { class: 'trade' });
@@ -102,7 +112,7 @@ export class WorldMap {
     this.gRoutes = svg('g', { class: 'routes' });
     this.gRoutePreview = svg('g', { class: 'route-preview', 'pointer-events': 'none' });
     this.gIntel = svg('g', { class: 'intel-overlay', 'pointer-events': 'none' });
-    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel, this.gOffensives, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gSel, this.gPreview, this.gRoutePreview);
+    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel, this.gOffensives, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gFightLabels, this.gSel, this.gPreview, this.gRoutePreview);
     for (const id of ORDER) {
       const u = svg('path', { d: this.d[id], class: 'region', 'data-id': id, fill: NEUTRAL });
       this.uses.set(id, u);
@@ -620,6 +630,7 @@ export class WorldMap {
     this.gArmies.style.display = this.layers.armies ? '' : 'none';
     this.gArrows.style.display = this.layers.armies ? '' : 'none';
     this.gOffensives.style.display = this.layers.armies ? '' : 'none';
+    this.gFightLabels.style.display = this.layers.armies ? '' : 'none';
     this.gFleets.style.display = this.layers.fleets ? '' : 'none';
     this.gLines.style.display = this.layers.pipelines ? '' : 'none';
     this.gTrade.style.display = this.layers.trade ? '' : 'none';
@@ -848,21 +859,114 @@ export class WorldMap {
     const arrows = [];
     const drawn = [unit];
     const friendly = (owner) => owner === s.me || s.alliances.some((al) => al.kind === 'military' && al.members.includes(owner) && al.members.includes(s.me));
-    // Zoomed out, an army is a dot (hover it for its size); close in, a labelled counter
+    // Zoomed out, an army is a small pill with its size (a dot where pills would crowd one another; hover it for
+    // its size); close in, a labelled counter
     const compact = unit < ARMY_DOTS;
-    const w = (compact ? 9 : 34) / unit;
-    const hgt = (compact ? 9 : 14) / unit;
-    // Where each army stands (one at sea is where its transports have got to on their route)
+    const w = 34 / unit;
+    const hgt = 14 / unit;
+    const px = 1 / unit;
+    const sizeText = (a) => (a.exact || a.seen ? '' : '~') + armyLabel(a.troops);
+    // Where each army stands (one at sea is where its transports have got to on their route), and how it is drawn:
+    // 'full' (the counter), 'pill' or 'dot'
     const spot = new Map();
-    const placed = [];
-    for (const a of [...s.armies].sort((x, y) => (x.owner === s.me ? -1 : 0) - (y.owner === s.me ? -1 : 0))) {
+    const look = new Map();
+    const boxes = new Boxes(48 * px);
+    // Where every army stands: a battle's label is never put over one, except those fighting in it (the label
+    // gives their numbers)
+    const stands = new Boxes(48 * px);
+    const fights = (s.fights ?? []).filter((b) => b.x != null);
+    const fightLabels = new Map();
+    const anchor = (a) => {
       const x = a.x ?? GEO[a.region]?.x;
       const y = a.y ?? GEO[a.region]?.y;
-      if (x == null) continue;
-      // Armies standing together are fanned out so none hides another
-      const near = placed.filter((p) => Math.abs(p[0] - x) < w * 0.9 && Math.abs(p[1] - y) < hgt * 0.9).length;
-      placed.push([x, y]);
-      spot.set(a.id, [x + (near % 2) * (w + 2 / unit) - (near ? (w + 2 / unit) / 2 : 0), y + Math.floor(near / 2) * (hgt + 2 / unit)]);
+      return x == null ? null : [x, y];
+    };
+    // A battle's label: both sides' numbers and the odds, just below the battle or else just above it (where no
+    // pincer or street-fighting tag is); none if both are taken, so battles close together show only the biggest
+    const markerR = (compact ? 4 : 8) * px;
+    const tagsShown = (b) => unit >= ARMY_DOTS * 1.4 && (b.pincer || b.street);
+    const placeFight = (b) => {
+      const text = fightText(b, friendly);
+      const fighting = new Set(`${b.att ?? ''},${b.def ?? ''}`.split(','));
+      const hw = (text.length * PILL_FONT * CHAR_W + 10) * px / 2;
+      const hh = PILL_H * px / 2;
+      const near = markerR + 3 * px + hh;
+      const offsets = tagsShown(b) ? [near] : [near, -near];
+      // Where it was last time is tried first, so a label doesn't hop about as the armies around it move
+      const was = this.fightNodes.get(b.id)?.slot;
+      if (was != null) offsets.sort((x, y) => (y === was) - (x === was));
+      for (const dy of offsets) {
+        const box = [b.x - hw, b.y + dy - hh, b.x + hw, b.y + dy + hh];
+        if (!boxes.free(box, px) || !stands.free(box, 0, fighting)) continue;
+        boxes.add(box);
+        fightLabels.set(b.id, { b, text, dy, w: hw * 2 });
+        return;
+      }
+    };
+    const fightSize = (b) => (b.attackTroops ?? 0) + (b.defendTroops ?? 0);
+    const fightOrder = (x, y) => (friendly(y.by) || friendly(y.holder)) - (friendly(x.by) || friendly(x.holder)) || fightSize(y) - fightSize(x);
+    if (!compact) {
+      const placed = [];
+      for (const a of [...s.armies].sort((x, y) => (x.owner === s.me ? -1 : 0) - (y.owner === s.me ? -1 : 0))) {
+        const at = anchor(a);
+        if (!at) continue;
+        const [x, y] = at;
+        // Armies standing together are fanned out so none hides another
+        const near = placed.filter((p) => Math.abs(p[0] - x) < w * 0.9 && Math.abs(p[1] - y) < hgt * 0.9).length;
+        placed.push([x, y]);
+        const cx = x + (near % 2) * (w + 2 * px) - (near ? (w + 2 * px) / 2 : 0);
+        const cy = y + Math.floor(near / 2) * (hgt + 2 * px);
+        spot.set(a.id, [cx, cy]);
+        look.set(a.id, 'full');
+        boxes.add([cx - w / 2, cy - hgt / 2, cx + w / 2, cy + hgt / 2]);
+      }
+      for (const b of [...fights].sort(fightOrder)) placeFight(b);
+    } else {
+      // Laid out in order of importance, biggest first within each: the selected army, the battles we or our allies
+      // are in, our and our allies' armies, the other battles, and everyone else's armies. Each army gets its pill
+      // where that is clear of everything already placed, and otherwise becomes a dot beside where it stands.
+      const items = [];
+      for (const a of s.armies) {
+        const at = anchor(a);
+        if (!at) continue;
+        items.push({ a, at, tier: this.selectedArmy === a.id ? 0 : friendly(a.owner) ? 2 : 4, size: a.troops ?? 0 });
+      }
+      for (const b of fights) items.push({ b, tier: friendly(b.by) || friendly(b.holder) ? 1 : 3, size: fightSize(b) });
+      items.sort((x, y) => x.tier - y.tier || y.size - x.size || ((x.a ?? x.b).id < (y.a ?? y.b).id ? -1 : 1));
+      const dotR = DOT * px / 2;
+      for (const { a, at } of items) if (a) stands.add([at[0] - dotR, at[1] - dotR, at[0] + dotR, at[1] + dotR], a.id);
+      for (const it of items) {
+        if (it.b) { placeFight(it.b); continue; }
+        const { a, at: [x, y] } = it;
+        if (it.tier === 0) {
+          spot.set(a.id, [x, y]);
+          look.set(a.id, 'full');
+          boxes.add([x - w / 2, y - hgt / 2, x + w / 2, y + hgt / 2]);
+          continue;
+        }
+        const hw = pillWidth(sizeText(a)) * px / 2;
+        const hh = PILL_H * px / 2;
+        const box = [x - hw, y - hh, x + hw, y + hh];
+        // A pill that was showing keeps its place more easily, so two pills side by side don't flicker in turn
+        if (boxes.free(box, this.armyNodes.get(a.id)?.look === 'pill' ? 0 : 2 * px)) {
+          boxes.add(box);
+          spot.set(a.id, [x, y]);
+          look.set(a.id, 'pill');
+          continue;
+        }
+        let at = null;
+        for (const [ox, oy] of DOT_SPOTS) {
+          const cx = x + ox * px;
+          const cy = y + oy * px;
+          const b = [cx - dotR, cy - dotR, cx + dotR, cy + dotR];
+          if (!boxes.free(b, px)) continue;
+          boxes.add(b);
+          at = [cx, cy];
+          break;
+        }
+        spot.set(a.id, at ?? [x, y]);
+        look.set(a.id, 'dot');
+      }
     }
     for (const a of s.armies) {
       const at = spot.get(a.id);
@@ -939,16 +1043,24 @@ export class WorldMap {
       n.g.setAttribute('opacity', a.sea ? '0.85' : '1');
       placeArmy(n);
       // Rebuilt only when what it shows changes: rebuilding it every second made its tooltip flicker
-      const text = (a.exact || a.seen ? '' : '~') + armyLabel(a.troops);
+      const text = sizeText(a);
       const tip = `${a.name} (${s.countries[a.owner]?.name ?? ''})${a.status ? `: ${a.status}` : ''}`;
-      const key = `${unit}|${colorOf(a.owner)}|${text}|${tip}|${a.op?.kind}|${this.selectedArmy === a.id}`;
+      const shape = look.get(a.id);
+      n.look = shape;
+      const key = `${unit}|${shape}|${colorOf(a.owner)}|${text}|${tip}|${a.op?.kind}|${this.selectedArmy === a.id}`;
       if (n.key !== key) {
         n.key = key;
         const stance = a.op?.kind === 'advance' || a.op?.kind === 'attack' ? '▲' : a.op?.kind === 'hold' ? '■' : '►';
-        if (compact && this.selectedArmy !== a.id) n.g.replaceChildren(
-          svg('circle', { r: w / 2, fill: colorOf(a.owner), class: 'army-dot', 'stroke-width': 1.2 / unit }),
+        if (shape === 'dot') n.g.replaceChildren(
+          svg('circle', { r: DOT * px / 2, fill: colorOf(a.owner), class: 'army-dot', 'stroke-width': 1.2 * px }),
           svg('title', {}, `${tip} (${text})`));
-        else n.g.replaceChildren(
+        else if (shape === 'pill') {
+          const pw = pillWidth(text) * px;
+          n.g.replaceChildren(
+            svg('rect', { class: 'army-pill', x: -pw / 2, y: -PILL_H * px / 2, width: pw, height: PILL_H * px, rx: PILL_H * px / 2, fill: colorOf(a.owner) }),
+            svg('text', { class: 'army-pill-text', x: 0, y: 0.5 * px, 'font-size': PILL_FONT * px, 'stroke-width': 2 * px }, text),
+            svg('title', {}, `${tip} (${text})`));
+        } else n.g.replaceChildren(
           svg('rect', { x: -w / 2, y: -hgt / 2, width: w, height: hgt, rx: 3 / unit, fill: colorOf(a.owner) }),
           svg('text', { x: 0, y: 0, 'font-size': 9 / unit }, a.exact ? `${stance} ${text}` : text),
           svg('title', {}, tip));
@@ -960,6 +1072,42 @@ export class WorldMap {
       n.arrow?.remove();
       n.ring?.remove();
       this.armyNodes.delete(id);
+    }
+    // Pills under dots (a dot with no clear place beside a pill still shows on top of it), the selected army on
+    // top of all; only nodes out of place are moved
+    const rank = { pill: 0, dot: 1, full: 2 };
+    syncChildren(this.gArmies, [...this.armyNodes.entries()]
+      .sort(([x, nx], [y, ny]) => (x === this.selectedArmy) - (y === this.selectedArmy) || rank[nx.look] - rank[ny.look])
+      .map(([, n]) => n.g));
+    this.#drawFightLabels(fightLabels, unit);
+  }
+
+  // Each battle's label, "1.2M vs ~300K · 3.1:1" (the attacker first), placed by #drawArmies. Rebuilt only when
+  // what it shows changes, and moved with the battle.
+  #drawFightLabels(labels, unit) {
+    const px = 1 / unit;
+    for (const [id, { b, text, dy, w }] of labels) {
+      let n = this.fightNodes.get(id);
+      if (!n) {
+        n = { g: svg('g', { class: 'fight-label' }) };
+        this.fightNodes.set(id, n);
+        this.gFightLabels.append(n.g);
+      }
+      n.slot = dy;
+      setAttr(n.g, 'transform', `translate(${Math.round(b.x * 100) / 100} ${Math.round((b.y + dy) * 100) / 100})`);
+      setAttr(n.g, 'class', `fight-label ${b.trend ?? ''}`);
+      const key = `${unit}|${text}|${colorOf(b.by)}`;
+      if (n.key === key) continue;
+      n.key = key;
+      const h = PILL_H * px;
+      n.g.replaceChildren(
+        svg('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: h / 2, stroke: colorOf(b.by) }),
+        svg('text', { x: 0, y: 0, 'font-size': PILL_FONT * px }, text));
+    }
+    for (const [id, n] of this.fightNodes) {
+      if (labels.has(id)) continue;
+      n.g.remove();
+      this.fightNodes.delete(id);
     }
   }
 
@@ -1604,6 +1752,52 @@ export function fauxState(s) {
 function armyLabel(k) {
   if (k >= 1000) return `${(k / 1000).toFixed(1)}M`;
   return `${Math.round(k)}K`;
+}
+
+// Screen width of an army's zoomed-out pill
+const pillWidth = (text) => text.length * PILL_FONT * CHAR_W + 8;
+
+// Where a dot goes, in screen pixels from where its army stands, when its own place is taken: as close as there is
+// room, nearest first
+const DOT_SPOTS = [[0, 0], ...[10, 16, 22, 28].flatMap((r) => [[r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]])];
+
+// A battle in a few characters: both sides' numbers, the attacker first, and the odds. The figures are rounded for
+// everyone, so a side that isn't ours or an ally's gets a "~", as its armies do.
+function fightText(b, friendly) {
+  const side = (who, k) => `${friendly(who) ? '' : '~'}${armyLabel(k ?? 0)}`;
+  const r = b.ratio;
+  const n = (x) => (x > 99 ? '>99' : x >= 10 ? Math.round(x) : x.toFixed(1));
+  const odds = !(r > 0) ? '' : r >= 1 ? ` · ${n(r)}:1` : ` · 1:${n(1 / r)}`;
+  return `${side(b.by, b.attackTroops)} vs ${side(b.holder, b.defendTroops)}${odds}`;
+}
+
+// Boxes already taken on the map (in map units), kept in a coarse grid so checking a new one looks only at its
+// neighbours
+class Boxes {
+  constructor(cell) {
+    this.cell = cell;
+    this.cells = new Map();
+  }
+
+  #each(b, f) {
+    const c = this.cell;
+    for (let i = Math.floor(b[0] / c); i <= Math.floor(b[2] / c); i++) {
+      for (let j = Math.floor(b[1] / c); j <= Math.floor(b[3] / c); j++) if (f(i * 65536 + j) === false) return false;
+    }
+    return true;
+  }
+
+  // Whether a box, grown by pad on every side, touches none already taken (but those of the owners in skip)
+  free(b, pad = 0, skip = null) {
+    const g = [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad];
+    return this.#each(g, (k) => !(this.cells.get(k) ?? []).some((o) => o[0] < g[2] && g[0] < o[2] && o[1] < g[3] && g[1] < o[3] && !skip?.has(o[4])));
+  }
+
+  // Takes a box [x0, y0, x1, y1], for an owner if given
+  add(b, owner) {
+    if (owner != null) b[4] = owner;
+    this.#each(b, (k) => { (this.cells.get(k) ?? this.cells.set(k, []).get(k)).push(b); });
+  }
 }
 
 const SHORT = { 'United States': 'USA', 'United Kingdom': 'UK', 'United Arab Emirates': 'UAE', 'South Korea': 'S. Korea', 'South Africa': 'S. Africa', 'Saudi Arabia': 'Saudi Arabia' };

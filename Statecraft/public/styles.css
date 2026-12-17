@@ -308,6 +308,17 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .map .army text { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: var(--mono); }
 .map .army.sel rect { stroke: #fff; stroke-width: 1.4; }
 .map .army.foe text { fill: #fff; }
+/* Zoomed out: a pill with the army's size, in its colour (white edge for ours and our allies', dark for others') */
+.map .army .army-pill { stroke: rgb(255 255 255 / 0.85); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.map .army.foe .army-pill { stroke: rgb(8 10 16 / 0.85); }
+.map .army.fighting .army-pill { stroke: #ff5a5a; stroke-width: 1.4; }
+.map .army.trapped .army-pill { stroke: #ff5a5a; stroke-width: 1.4; stroke-dasharray: 3 2; }
+.map .army .army-pill-text { paint-order: stroke; stroke: rgb(0 0 0 / 0.45); stroke-linejoin: round; letter-spacing: -0.02em; }
+/* A battle's numbers and odds: dark, edged in the attacker's colour */
+.map .fight-label rect { fill: rgb(12 14 22 / 0.88); stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.map .fight-label text { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; font-family: var(--mono); letter-spacing: -0.02em; }
+.map .fight-label.advancing text { fill: #ffe2a8; }
+.map .fight-label.repulsed text { fill: #a6ecc8; }
 .map .arrow { fill: none; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .map .battle { pointer-events: none; }
 .map .res-icon circle { stroke: rgb(0 0 0 / 0.5); stroke-width: 0.4; }
