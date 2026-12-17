@@ -11,5 +11,6 @@ A personal home page (projects, leadership, hobbies and contact) that also links
 
 Each game lives in its own folder. The first two were copied from their original repos (the Countries Game has
 since gained 50 extra categories here); Test Your Pitch and Deep Dive were built here. `site/` holds the home page,
-a dedicated Fun Projects page (`fun-projects.html`), and the pages that show each game under a Back bar. `sh build.sh`
-assembles everything into `_site/`, which the Pages workflow deploys on every push to `main`.
+a dedicated Fun Projects page (`fun-projects.html`), a Data Projects page (`data-projects.html`), and the pages
+that show each game under a Back bar. `sh build.sh` assembles everything into `_site/`, which the Pages workflow
+deploys on every push to `main`.
