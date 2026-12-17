@@ -10,7 +10,7 @@ import {
   P5, clamp, news, alert, nameOf, nation, isMinor, alive, atWar, allied, enemiesOf, alliancesOf, treaty, rel, addRel,
   setRel, nextId, money, warBetween, warCaseMade, warCasePending,
 } from './core.js';
-import { orderArmy } from './military.js';
+import { orderArmy, blockers, route } from './military.js';
 
 const regionName = (id) => REGION_NAMES[id] ?? id;
 export const PROPOSAL_WEEKS = 4;
@@ -335,14 +335,40 @@ function describeTerms(s, p) {
   }
 }
 
+// Several countries asked to let the same army through: those still in its way over land, if every one of them
+// has yet to answer (none if it can now get there over land, or someone it hasn't asked is in the way too)
+function stillAsked(s, owner, army, target) {
+  if (route(s, owner, army.region, target, { offensive: true })) return [];
+  const holder = s.regions[target]?.ctrl;
+  const block = blockers(s, owner, army.region, target).filter((x) => x !== holder);
+  const asked = (x) => Object.values(s.proposals).some((q) => q.from === owner && q.to === x && q.kind === 'access' && q.terms?.army === army.id && q.terms?.target === target);
+  return block.length && block.every(asked) ? block : [];
+}
+
 // Access granted: the army that was waiting at the border sets off for where it was sent
 function resumeMarch(s, p) {
   const t = p.terms ?? {};
   const army = s.armies[t.army];
   const c = s.countries[p.from];
   if (!army || !c || army.owner !== p.from || !t.target) return;
+  const granted = `${nameOf(s, p.to)} granted access`;
+  if (army.sea) {
+    alert(s, p.from, `${granted}, but ${army.name} has already sailed: it lands as planned.`, 'info', { front: true });
+    return;
+  }
+  // Still waiting for the others asked for the same march: it sets off once the last one agrees
+  const waiting = stillAsked(s, p.from, army, t.target);
+  if (waiting.length) {
+    const names = waiting.map((x) => nameOf(s, x));
+    const list = names.length < 2 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+    const moving = army.op && army.op.kind !== 'hold';
+    const text = moving ? `${granted}. Once ${list} ${names.length > 1 ? 'agree' : 'agrees'} too, ${army.name} takes the land route.`
+      : `${granted}. ${army.name} waits for ${names.length > 1 ? `answers from ${list}` : `${list}'s answer`}.`;
+    alert(s, p.from, text, 'info', { front: true });
+    return;
+  }
   const err = orderArmy(s, c, army, { kind: 'go', target: t.target });
-  alert(s, p.from, err ? `${nameOf(s, p.to)} granted access, but ${army.name} still can't reach its objective: ${err}` : `${nameOf(s, p.to)} granted access: ${army.name} is on its way.`, err ? 'warn' : 'good', { front: true });
+  alert(s, p.from, err ? `${granted}, but ${army.name} still can't reach its objective: ${err}` : `${granted}: ${army.name} is on its way.`, err ? 'warn' : 'good', { front: true });
 }
 
 export function respond(s, cid, id, accept, { price } = {}) {

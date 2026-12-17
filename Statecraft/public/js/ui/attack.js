@@ -72,29 +72,43 @@ export function goPath(ctx, army, target) {
   return o.path ?? (o.sea ? [target] : null);
 }
 
-// Neutral countries in the way: offer to ask them for military access
-function accessButtons(ctx, world, army, target) {
+// "Poland", "Poland and Belarus", "Poland, Belarus and Ukraine"
+const listNames = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+// The neutral countries in the way of an army's march over land (none if it can get there without crossing one)
+function neutralsInWay(ctx, army, target) {
   const s = ctx.state;
-  const block = blockers(world, s.me, army.region, target).filter((x) => x !== holderOf(ctx, target) && s.countries[x] && !s.countries[x].exile);
-  if (!block.length) return null;
-  return h('div.row.wrap.gap', { style: { marginTop: '4px' } }, block.map((x) => h('button.btn.small', { type: 'button', onclick: async () => {
-    const err = await ctx.send({ type: 'propose', to: x, kind: 'access', terms: { army: army.id, target } });
-    if (!err) ctx.toast(`Asked ${nationName(s, x)} to let our troops pass. ${s.countries[x].human ? 'Its leader will answer.' : 'They will answer within a week.'} If they agree, ${army.name} sets off at once.`, 'info');
-  } }, `Ask ${nationName(s, x)} for access`)));
+  if (army.sea || !target || army.region === target) return [];
+  const world = goOptions(ctx, army, target).world;
+  return blockers(world, s.me, army.region, target).filter((x) => x !== holderOf(ctx, target) && s.countries[x] && !s.countries[x].exile);
 }
 
-function accessDialog(ctx, army, target) {
+// Neutral countries in the way: ask every one of them for military access at once, with no dialog. Once they
+// have all agreed, the army sets off over land by itself. Until then it goes round by sea if it can (`sailing`),
+// or waits.
+async function askAccess(ctx, army, target, sailing) {
   const s = ctx.state;
-  const world = goOptions(ctx, army, target).world;
-  const buttons = accessButtons(ctx, world, army, target);
-  if (!buttons) return false;
-  modal({
-    title: `No way through to ${regionName(target)}`,
-    body: h('div.stack', h('p', noRouteReason(world, s.me, army.region, target)), buttons,
-      h('p.muted.small', 'Every country between us and the objective must agree to let our troops pass (allies always do). If one agrees, the army sets off on its own. If it refuses, the only way through is to defeat it in a war; a peace treaty can then force it to grant access.')),
-    actions: [{ label: 'Close', kind: 'ghost' }],
-  });
-  return true;
+  const block = neutralsInWay(ctx, army, target);
+  if (!block.length) return;
+  // Already asked for this march: don't ask again
+  const asked = (x) => (s.proposals ?? []).some((p) => p.from === s.me && p.to === x && p.kind === 'access' && p.terms?.army === army.id && p.terms?.target === target);
+  const ask = block.filter((x) => !asked(x));
+  const names = (list) => listNames(list.map((x) => nationName(s, x)));
+  const all = (said) => (block.length < 2 ? 'it agrees' : said === block.length ? 'they all agree' : `${names(block)} all agree`);
+  const then = (said) => (sailing ? `Until ${all(said)}, ${army.name} goes round by sea.` : `${army.name} sets off as soon as ${all(said)}.`);
+  if (!ask.length) {
+    ctx.toast(`Still waiting for ${names(block)} to let our troops pass. ${then(block.length)}`, 'info');
+    return;
+  }
+  const sent = [];
+  for (const x of ask) if (!(await ctx.send({ type: 'propose', to: x, kind: 'access', terms: { army: army.id, target } }))) sent.push(x);
+  if (!sent.length) return;
+  const humans = sent.filter((x) => s.countries[x]?.human);
+  const bots = sent.filter((x) => !s.countries[x]?.human);
+  const when = !humans.length ? (sent.length > 1 ? 'They answer within a week.' : 'It answers within a week.')
+    : !bots.length ? (humans.length > 1 ? 'Their leaders will answer.' : 'Its leader will answer.')
+    : `${names(humans)} ${humans.length > 1 ? 'answer when their leaders decide' : 'answers when its leader decides'}; ${names(bots)} within a week.`;
+  ctx.toast(`Asked ${names(sent)} to let our troops pass. ${then(sent.length)} ${when}`, 'info');
 }
 
 // Where our case for a war on `foe` stands: { state: 'none' | 'pending' | 'ready', secs (until ready), until }.
@@ -177,7 +191,6 @@ export async function sendArmy(ctx, army, target) {
   const s = ctx.state;
   const why = goBlocker(ctx, army, target);
   if (why) {
-    if (!army.sea && accessDialog(ctx, army, target)) return false;
     ctx.hint(why, 'bad', 8000);
     return false;
   }
@@ -187,6 +200,8 @@ export async function sendArmy(ctx, army, target) {
   const go = async () => {
     const err = await ctx.send({ type: 'armyOrder', id: army.id, kind: 'go', target, declare: true });
     if (!err) ctx.hint(`${army.name}: ${verb} ${regionName(target)}.${estimateText(est)}`, 'good', 5000);
+    // No way over land without crossing a neutral country: ask it to let us through
+    if (!o.ground) askAccess(ctx, army, target, !err);
     return !err;
   };
   if (!o.declare) return go();
@@ -217,7 +232,7 @@ export function attackDialog(ctx, { army, target }) {
     const mine = s.armies.filter((a) => a.owner === s.me && !a.sea);
     if (!mine.length) return ctx.hint('No army groups yet. Draft & form one (Military → Troops, or click one of your provinces), then send it.', 'bad');
     const best = mine.reduce((m, a) => (a.troops > m.troops ? a : m));
-    return accessDialog(ctx, best, target) || ctx.hint(goBlocker(ctx, best, target) ?? `None of our army groups can reach ${regionName(target)}.`, 'bad');
+    return ctx.hint(goBlocker(ctx, best, target) ?? `None of our army groups can reach ${regionName(target)}.`, 'bad');
   }
   if (candidates.length === 1) return sendArmy(ctx, candidates[0], target);
   // A war still needs its case first
@@ -349,8 +364,9 @@ export async function sendArmyTo(ctx, army, target) {
   const s = ctx.state;
   const o = pointOptions(ctx, army, target);
   if (o.why) {
-    if (!army.sea && o.region && /military access/.test(o.why) && accessDialog(ctx, army, o.region)) return false;
     ctx.hint(o.why, 'bad', 8000);
+    // It can't go by sea either: if neutral countries block the way over land, ask them to let us through
+    if (!army.sea && o.region && !s.minors[o.holder]?.capitulated && !s.countries[o.holder]?.exile) askAccess(ctx, army, o.region, false);
     return false;
   }
   const enemy = target.enemy ? s.armies.find((a) => a.id === target.enemy) : null;
@@ -360,6 +376,8 @@ export async function sendArmyTo(ctx, army, target) {
   const go = async () => {
     const err = await ctx.send(cmd);
     if (!err) ctx.hint(`${army.name}: ${what}.${estimateText(est)}`, 'good', 5000);
+    // No way over land without crossing a neutral country: ask it to let us through
+    if (!o.path && o.region) askAccess(ctx, army, o.region, !err);
     return !err;
   };
   if (!o.declare) return go();
