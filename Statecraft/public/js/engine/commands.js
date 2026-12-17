@@ -10,7 +10,7 @@ import { nearestLand, holderAt } from './land.js';
 import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, lineProblem, hasLine, LINE_SETUP } from './economy.js';
 import {
   createArmy, orderArmy, disbandArmy, reinforceArmy, mergeArmies, missileStrike, nuclearStrike, setAuto,
-  setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, setSupplyLine, repairSupplyLine, cutSupplyLine,
+  setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, cutSupplyLine,
 } from './military.js';
 import { formFleet, fleetOrder, reinforceFleet, mergeFleets, disbandFleet, renameFleet, recallFleets, setFleetRaid } from './navy.js';
 import { planDoctrine, cancelDoctrine } from './doctrine.js';
@@ -329,9 +329,7 @@ const HANDLERS = {
   armySurrender(s, c, { id }) { return surrenderArmy(s, c, s.armies[id]); },
   doctrine(s, c, { picks, name }) { return planDoctrine(s, c, { picks, name }); },
   doctrineCancel(s, c) { return cancelDoctrine(s, c); },
-  // Supply lines: pay for one or stop, rebuild one the enemy cut, or cut an enemy army's
-  armyLine(s, c, { id, on }) { return setSupplyLine(s, c, s.armies[id], Boolean(on)); },
-  armyLineRepair(s, c, { id }) { return repairSupplyLine(s, c, s.armies[id]); },
+  // Supply lines: cut an enemy army's (our own run themselves: paid and rebuilt in the weekly logistics)
   cutSupply(s, c, { army, how }) { return cutSupplyLine(s, c, s.armies[army], how === 'missile' ? 'missile' : 'air'); },
   armyReinforce(s, c, { id, troops, tanks }) { return reinforceArmy(s, c, s.armies[id], { troops, tanks }); },
   armyMerge(s, c, { ids }) { return Array.isArray(ids) ? mergeArmies(s, c, ids) : 'Pick armies to merge.'; },

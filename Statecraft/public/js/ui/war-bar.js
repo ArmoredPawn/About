@@ -83,7 +83,7 @@ export function cutSupplyDialog(ctx, a) {
   modal({
     title: `Cut ${a.name}'s supply line`,
     body: h('div.stack',
-      h('p', `Strike the depots, bridges, rail junctions and fuel convoys behind ${nationName(s, a.owner)}'s ${a.name} (${troops(a.troops)}). With its line cut it gets no fuel, food or munitions: it lives off what it carries for two weeks, then falls apart fast, unless ${nationName(s, a.owner)} pays to rebuild the line.`),
+      h('p', `Strike the depots, bridges, rail junctions and fuel convoys behind ${nationName(s, a.owner)}'s ${a.name} (${troops(a.troops)}). With its line cut it gets no fuel, food or munitions until ${nationName(s, a.owner)}'s engineers rebuild the line the next week, at a cost to its military budget (longer if it can't pay).`),
       a.abroad === false ? h('div.warning.bad', `${a.name} is on its own ground, close to its depots: there is no long supply line to cut.`) : null,
       a.lineCut ? h('div.warning.info', 'Its line is already cut.') : null,
       h('p.muted.small', spy ? `Our spies inside ${nationName(s, a.owner)} know where its depots are: better odds.` : `We have no spies inside ${nationName(s, a.owner)}: we strike blind (worse odds).`),

@@ -2037,11 +2037,15 @@ function logistics(s) {
       const abroad = Boolean(a.sea) || reg.owner !== c.id;
       const fighting = Boolean(a.battle);
       const hops = abroad && !a.sea ? hopsHome(s, a) ?? 8 : 0;
-      // The army itself, and (beyond our ground) its supply line, unless we have stopped paying for it
-      a.line ??= { off: false, cut: null };
+      // The army itself, and (beyond our ground) its supply line, which runs itself: paid from the military
+      // budget, and rebuilt by our engineers when the enemy cuts it
+      a.line ??= { cut: null };
+      // Old saves could switch a line off: every line is paid for now
+      delete a.line.off;
       a.lineCost = supplyLineCost(s, a);
+      rebuildSupplyLine(s, c, a);
       cost += a.troops * 0.0002 * cf + a.tanks * (fighting ? 0.00012 : 0.00003) * cf + (a.sea ? a.troops * 0.0007 * cf : 0);
-      if (a.lineCost && !a.line.off && !a.line.cut) cost += a.lineCost;
+      if (a.lineCost && !a.line.cut) cost += a.lineCost;
       const n = armyNeeds(a);
       needs.food += n.food;
       needs.iron += n.iron;
@@ -2079,19 +2083,19 @@ function outOf(c, r) {
   return (c.stock?.[r] ?? 0) <= 0.001 && (c.short?.[r] ?? 0) >= 0.3;
 }
 
-// Armies with nothing coming in (their country has run out, or their supply line is cut or unpaid) live off what
+// Armies with nothing coming in (their country has run out, or their supply line is cut) live off what
 // they carry for two weeks, then lose men, tanks and order every week until supplies get through again
 function runningOut(s, c, mine) {
   const NAMES = { oil: 'fuel', food: 'food', iron: 'munitions' };
   for (const a of mine) {
     if (a.sea) continue;
     a.out ??= {};
-    const lineDown = a.lineCost > 0 && (a.line?.off || a.line?.cut);
+    const lineDown = a.lineCost > 0 && Boolean(a.line?.cut);
     const fresh = [];
     for (const r of ARMY_RES) {
       if (lineDown || outOf(c, r)) { if (a.out[r] == null) { a.out[r] = s.week; fresh.push(NAMES[r]); } } else delete a.out[r];
     }
-    if (fresh.length) briefing(s, c.id, `${a.name} is getting no ${fresh.join(', ')}${lineDown ? ` (its supply line is ${a.line.cut ? 'cut' : 'unpaid'})` : ''}. It can live off what it carries for ${GRACE_WEEKS} weeks; then it starts to fall apart.`, 'bad', { army: a.id });
+    if (fresh.length) briefing(s, c.id, `${a.name} is getting no ${fresh.join(', ')}${lineDown ? ` (its supply line is cut)` : ''}. It can live off what it carries for ${GRACE_WEEKS} weeks; then it starts to fall apart.`, 'bad', { army: a.id });
     const starving = Object.values(a.out).filter((w) => s.week - w >= GRACE_WEEKS).length;
     if (!starving) continue;
     if (Object.values(a.out).some((w) => s.week - w === GRACE_WEEKS)) briefing(s, c.id, `${a.name} has used up what it carried: it is losing men and tanks every week until supplies get through.`, 'bad', { army: a.id });
@@ -2103,27 +2107,26 @@ function runningOut(s, c, mine) {
 
 /* ---------- Supply lines ---------- */
 
-// Stop or resume paying for an army's supply line
-export function setSupplyLine(s, c, a, on) {
-  if (!a || a.owner !== c.id) return 'Pick one of our armies.';
-  a.line ??= { off: false, cut: null };
-  a.line.off = !on;
-  return null;
-}
-
-// Rebuild a supply line the enemy has cut
-export function repairSupplyLine(s, c, a) {
-  if (!a || a.owner !== c.id) return 'Pick one of our armies.';
-  if (!a.line?.cut) return 'Its supply line is intact.';
+// A line the enemy has cut is rebuilt by our engineers a week later, paid from the military budget (defence
+// funds first, then the treasury). If we can't afford it, they try again every week; we are told once.
+function rebuildSupplyLine(s, c, a) {
+  if (!a.line?.cut) return;
+  // Back on our own ground, close to its depots: there is nothing to rebuild
+  if (!a.lineCost) { a.line.cut = null; delete a.line.broke; return; }
+  if (s.week - a.line.cut.since < 1) return;
   const cost = lineRepairCost(s, a);
-  if (cost > c.treasury + c.milFunds) return `Rebuilding it costs ${money(cost)}.`;
+  if (cost > c.treasury + c.milFunds) {
+    if (!a.line.broke) briefing(s, c.id, `We can't afford to rebuild ${a.name}'s supply line (${money(cost)}): our engineers will try again each week. Until then it lives off what it carries.`, 'bad', { army: a.id });
+    a.line.broke = true;
+    return;
+  }
   const fromFunds = Math.min(c.milFunds, cost);
   c.milFunds -= fromFunds;
   c.treasury -= cost - fromFunds;
   a.line.cut = null;
+  delete a.line.broke;
   a.out = {};
-  briefing(s, c.id, `Engineers have rebuilt ${a.name}'s supply line (${money(cost)}).`, 'good', { army: a.id });
-  return null;
+  briefing(s, c.id, `Engineers have rebuilt ${a.name}'s supply line (${money(cost)} from the military budget).`, 'good', { army: a.id });
 }
 
 // Strike an enemy army's supply line, from the air or with missiles: depots, bridges, rail junctions and fuel
@@ -2165,20 +2168,16 @@ export function cutSupplyLine(s, c, a, how = 'air') {
     briefing(s, a.owner, `${nameOf(s, c.id)} tried to cut ${a.name}'s supply line near ${where}; our air defences beat them off.`, 'good', { army: a.id });
     return null;
   }
-  a.line = { ...(a.line ?? { off: false }), cut: { by: c.id, since: s.week } };
+  a.line = { cut: { by: c.id, since: s.week } };
   news(s, `${nameOf(s, c.id)} ${how === 'missile' ? 'missiles destroy' : 'bombers wreck'} depots and bridges behind ${nameOf(s, a.owner)}'s ${a.name}.`, 'war', [c.id, a.owner]);
-  briefing(s, c.id, `Supply line cut: ${a.name} near ${where} gets nothing until ${nameOf(s, a.owner)} rebuilds it${lost ? ` (${lost} aircraft lost)` : ''}.`, 'good', { army: a.id });
-  briefing(s, a.owner, `${nameOf(s, c.id)} has cut ${a.name}'s supply line near ${where}. Rebuild it (${money(lineRepairCost(s, a))}) from the army's card, or it will run out in ${GRACE_WEEKS} weeks.`, 'bad', { army: a.id });
+  briefing(s, c.id, `Supply line cut: ${a.name} near ${where} is short of everything until ${nameOf(s, a.owner)}'s engineers rebuild it${lost ? ` (${lost} aircraft lost)` : ''}.`, 'good', { army: a.id });
+  briefing(s, a.owner, `${nameOf(s, c.id)} has cut ${a.name}'s supply line near ${where}. Engineers are rebuilding it (about ${money(lineRepairCost(s, a))} from the military budget); until then it lives off what it carries.`, 'bad', { army: a.id });
   return null;
 }
 
-// The computer rebuilds its own cut lines when it can, and cuts its enemies' where it has the air power
+// The computer cuts its enemies' supply lines where it has the air power (its own cut lines are rebuilt each
+// week like everyone's, in logistics)
 export function aiSupplyLines(s, c) {
-  for (const a of Object.values(s.armies)) {
-    if (a.owner !== c.id) continue;
-    if (a.line?.off) a.line.off = false;
-    if (a.line?.cut && c.treasury + c.milFunds > lineRepairCost(s, a) * 2) repairSupplyLine(s, c, a);
-  }
   if (!chance(s, 0.12) || c.aircraft < CUT_AIRCRAFT * 3) return;
   const foes = enemiesOf(s, c.id);
   const target = Object.values(s.armies).filter((a) => foes.has(a.owner) && !a.line?.cut && abroad(s, a)).sort((a, b) => b.troops - a.troops)[0];
@@ -2239,8 +2238,8 @@ function supplyAll(s) {
     // Bombed roads and depots
     if (reg.interdict && reg.interdict.until > s.week && atWar(s, reg.interdict.by, a.owner)) supply *= 1 - 0.4 * Math.min(1, reg.interdict.power);
     if (a.gen.trait === 'logistician') supply = Math.min(1, supply + 0.15);
-    // A supply line cut by the enemy, or one we stopped paying for
-    if ((a.line?.cut || a.line?.off) && reg.owner !== a.owner) supply *= 0.5;
+    // A supply line cut by the enemy (until our engineers rebuild it)
+    if (a.line?.cut && reg.owner !== a.owner) supply *= 0.5;
     a.supply = supply * (1 - 0.6 * fuelCut(c));
   }
 }

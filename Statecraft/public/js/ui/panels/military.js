@@ -193,8 +193,8 @@ export function armyCard(ctx, a, compact = false) {
 }
 
 // What an army needs each week to keep going (fuel, food, munitions), how long our stocks last, whether it has run
-// out (it lives off what it carries for two weeks, then falls apart), and its supply line: what it costs, paying for
-// it or not, and rebuilding it if the enemy cut it. Spies inside a country see the same of its armies (mine: false).
+// out (it lives off what it carries for two weeks, then falls apart), and its supply line: what it costs the
+// military budget each week, and whether the enemy has cut it (engineers rebuild it on their own). Spies inside a country see the same of its armies (mine: false).
 export function suppliesBlock(ctx, a, mine) {
   const s = ctx.state;
   const me = s.you;
@@ -217,14 +217,11 @@ export function suppliesBlock(ctx, a, mine) {
   const outAny = Object.keys(a.out ?? {}).length;
   return h('div', { onclick: (e) => e.stopPropagation() },
     h('div.needs', ['oil', 'food', 'iron'].map(need)),
-    outAny ? h('div.meta.bad', `Nothing is getting through: it lives off what it carries for ${a.grace} weeks, then loses men, tanks and order fast${l.cut ? '. Its supply line is cut' : l.off ? '. We stopped paying for its supply line' : `. ${mine ? 'We have' : 'Its country has'} run out`}.`) : null,
+    outAny ? h('div.meta.bad', `Nothing is getting through: it lives off what it carries for ${a.grace} weeks, then loses men, tanks and order fast${l.cut ? '. Its supply line is cut' : `. ${mine ? 'We have' : 'Its country has'} run out`}.`) : null,
+    // The supply line runs itself: paid from the military budget, rebuilt by engineers when the enemy cuts it
     l.abroad ? h('div.meta', { class: l.cut ? 'bad' : '' },
-      l.cut ? `✂ Supply line cut by ${nationName(s, l.cut.by)}${mine ? `: rebuilding it costs ${money(l.repair)}` : ''}.`
-        : l.off ? 'Supply line unpaid: it is getting nothing.'
-          : `🚚 Supply line back home: ${money(l.cost)} a week${mine ? ' (paid from defence funds)' : ''}.`) : null,
-    mine && l.abroad ? h('div.actions',
-      l.cut ? h('button.btn.small.primary', { onclick: () => ctx.send({ type: 'armyLineRepair', id: a.id }) }, `Rebuild the line (${money(l.repair)})`) : null,
-      !l.cut ? h('button.btn.small.ghost', { title: l.off ? 'Pay for its supply line again' : 'Save the money: the army gets no fuel, food or munitions and falls apart after two weeks', onclick: () => ctx.send({ type: 'armyLine', id: a.id, on: Boolean(l.off) }) }, l.off ? 'Pay for its supply line' : 'Stop paying for its supply line') : null) : null);
+      l.cut ? `✂ Supply line cut by ${nationName(s, l.cut.by)}${mine ? (l.broke ? `: we can't afford to rebuild it (${money(l.repair)}); engineers try again each week` : `: being rebuilt (${money(l.repair)} from the military budget)`) : ''}.`
+        : `🚚 Supply line back home: ${money(l.cost)} a week${mine ? ' from the military budget' : ''}.`) : null);
 }
 
 // What the fighting has cost it: an army fights as the men it has, nothing else. Its losses since it was formed
