@@ -90,7 +90,7 @@ const PAGES = {
   ],
 
   war: () => [
-    h('p', 'Wars are fought along one front line, where the two sides\' ground meets. Provinces are what the economy counts (output, resources, cities, garrisons, forts); the ground changes hands 50 km at a time, and only on the line itself, so a front can run through the middle of a province and each side gets the output of what it holds. Nothing behind the line changes hands, except a pocket once a ring is closed round it.'),
+    h('p', 'Wars are fought along one front line, where the two sides\' ground meets. Provinces are what the economy counts (output, resources, cities, garrisons, forts); the ground changes hands 50 km at a time, and only on the line itself, so a front can run through the middle of a province and each side gets the output of what it holds. Ground just taken can\'t be lost again for half a week (unless it is cut off), so a contested line doesn\'t flicker, and a province changes hands as a whole only once the other side holds over 55% of it. Nothing behind the line changes hands, except a pocket once a ring is closed round it.'),
     fig('Each army stands on the line and holds a stretch of it (about 260 to 560 km, more for a bigger army). An army on the attack presses on the enemy ground in front of it, hardest straight ahead, and the line bulges forward there. Where an enemy army holds that stretch they fight, and the line moves as the battle goes.', zocDiagram()),
     h('p', 'Zoomed out, the map shows a war the way history maps do: each side\'s ground in its colour, the front line between them, and a dark arrow for every army on the attack. Zoom in to see each army and battle.'),
     h('h3', 'Giving orders'),
@@ -199,7 +199,7 @@ const PAGES = {
       h('li', h('b', '✈ Air strike'), ' and ', h('b', '🚀 Missile strike'), ': pick an enemy province. With spies inside that country, rings show each province\'s output and the troops there; without them you strike blind. Missiles spread fear (stability falls, people flee) but also fury: the nation rallies and volunteers enlist.'),
       h('li', h('b', '✂ Cut a supply line'), ': click an enemy army deep in foreign land and bomb the depots behind it, with 20 aircraft or 20 missiles.')),
     h('h3', 'Supplies and supply lines'),
-    h('p', 'Every army eats fuel, food and munitions each week; its card shows how much, and how long your stocks last. Beyond your own borders it lives at the end of a supply line that costs money every week (more the farther it goes). The military budget pays for it on its own. The enemy can cut it: your engineers rebuild it the next week, paid from the military budget (if you can't afford it, they keep trying every week). With nothing getting through, an army lives off what it carries for two weeks, then loses men, tanks and order fast. Spies inside a country see the same about its armies.'),
+    h('p', 'Every army eats fuel, food and munitions each week; its card shows how much, and how long your stocks last. Beyond your own borders it lives at the end of a supply line that costs money every week (more the farther it goes). The military budget pays for it on its own. The enemy can cut it: your engineers rebuild it the next week, paid from the military budget (if you can\'t afford it, they keep trying every week). With nothing getting through, an army lives off what it carries for two weeks, then loses men, tanks and order fast. Spies inside a country see the same about its armies.'),
   ],
 
   diplomacy: () => [
