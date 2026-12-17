@@ -291,7 +291,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .map .ocean { fill: var(--ocean); }
 .map .graticule { fill: none; stroke: #13203a; stroke-width: 0.5; vector-effect: non-scaling-stroke; }
 .map .region, .map .occ, .map .outline { vector-effect: non-scaling-stroke; }
-.map .region { stroke: rgb(6 9 16 / 0.85); stroke-width: 0.6; transition: fill 0.4s; }
+.map .region { stroke: rgb(6 9 16 / 0.85); stroke-width: 0.6; }
+/* Only a change of map mode fades: a province changing hands takes its new colour at once, in step with the front */
+.map .fade .region { transition: fill 0.4s; }
 .map .occ { pointer-events: none; }
 .map.zoomed .country-label { fill-opacity: 0.35; stroke-opacity: 0.35; }
 .map .region.hover { filter: brightness(1.25); }

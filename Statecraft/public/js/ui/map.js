@@ -132,7 +132,8 @@ export class WorldMap {
   update(state, { live = false } = {}) {
     this.state = state;
     this.moving = true;
-    this.land.sync(state);
+    // Ground that changed hands slides over to its new holder over the next real-time step, as the armies glide
+    this.land.sync(state, { now: performance.now(), dur: (this.stepMs ?? this.tickMs) * 1.15 });
     this.#paint();
     this.#drawEnemies();
     this.#drawArmies();
@@ -640,6 +641,11 @@ export class WorldMap {
   setMode(mode, resource) {
     this.mode = mode;
     if (resource) this.resource = resource;
+    // Switching map modes fades the provinces into their new colours. A province changing hands doesn't fade: its
+    // new colour is there in the same frame as the occupied ground over it is redrawn, so nothing flashes.
+    this.gRegions.classList.add('fade');
+    clearTimeout(this.fadeTimer);
+    this.fadeTimer = setTimeout(() => this.gRegions.classList.remove('fade'), 450);
     if (this.state) { this.#paint(); this.#drawOverlays(); }
   }
 
@@ -708,32 +714,39 @@ export class WorldMap {
   /* ---------- The front: occupied ground and the lines where armies meet ---------- */
 
   // Ground taken by armies is painted in the colour of whoever holds it now (clipped to the coastline), and a front
-  // line runs wherever two countries at war meet. It changes only when ground changes hands, which in a war is
-  // every real-time step: so its elements are kept and only their shapes updated (building them afresh, clip and
-  // all, every second made the browser lay out and repaint the whole layer, and the map stutter).
-  #drawFront(force = false) {
+  // line runs wherever two countries at war meet. Both slide smoothly as ground changes hands (land-view.js), so
+  // while the front is moving this runs every frame: its elements are kept and only their shapes updated, and the
+  // clip to the coast gains and loses provinces one by one rather than being built afresh (building them afresh,
+  // clip and all, made the browser lay out and repaint the whole layer, and the map stutter and flash).
+  #drawFront(force = false, now = performance.now()) {
     const s = this.state;
-    const geom = this.land.geometry(s);
+    const geom = this.land.frame(s, now);
     const unit = this.#unit();
     const showFills = !['resources', 'economy', 'climate'].includes(this.mode);
     const colors = [...geom.fills.keys()].map((h) => this.#holderColor(h)).join(',');
-    const key = `${this.land.geomKey}|${this.mode}|${colors}|${unit}`;
+    const key = `${geom.rev}|${this.mode}|${colors}|${unit}`;
     if (!force && key === this.frontKey) return;
     this.frontKey = key;
     if (!this.occClip) {
       this.occClip = svg('clipPath', { id: 'occ-clip' });
       this.gOccFills = svg('g', { 'clip-path': 'url(#occ-clip)' });
-      this.frontShadow = svg('path', { class: 'front-shadow' });
-      this.frontLine = svg('path', { class: 'front-line' });
+      // The front line, a piece per tile of the map (land-view.js), over a darker shadow
+      this.gFrontShadow = svg('g');
+      this.gFrontLine = svg('g');
+      this.frontTiles = new Map();
       this.occFills = new Map();
-      this.gOcc.replaceChildren(this.occClip, this.gOccFills, this.frontShadow, this.frontLine);
+      this.occClipPaths = new Map();
+      this.gOcc.replaceChildren(this.occClip, this.gOccFills, this.gFrontShadow, this.gFrontLine);
     }
-    // The coast is kept: occupied cells are clipped to the provinces they lie in (rebuilt only when those change)
+    // The coast is kept: occupied ground is clipped to the provinces it lies in
     const fills = showFills ? geom.fills : new Map();
-    const clipKey = fills.size ? [...geom.regions].sort((a, b) => a - b).join(',') : '';
-    if (clipKey !== this.occClipKey) {
-      this.occClipKey = clipKey;
-      this.occClip.replaceChildren(...(clipKey ? [...geom.regions].map((k) => svg('path', { d: this.d[ORDER[k]] })) : []));
+    const clip = fills.size ? geom.regions : new Set();
+    for (const [k, p] of this.occClipPaths) if (!clip.has(k)) { p.remove(); this.occClipPaths.delete(k); }
+    for (const k of clip) {
+      if (this.occClipPaths.has(k)) continue;
+      const p = svg('path', { d: this.d[ORDER[k]] });
+      this.occClipPaths.set(k, p);
+      this.occClip.append(p);
     }
     for (const [h, p] of this.occFills) if (!fills.has(h)) { p.remove(); this.occFills.delete(h); }
     for (const [h, d] of fills) {
@@ -746,12 +759,20 @@ export class WorldMap {
       setAttr(p, 'd', d);
       setAttr(p, 'fill', this.#holderColor(h));
     }
-    const line = (pts) => pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
-    const d = geom.fronts.map(line).join('');
-    setAttr(this.frontShadow, 'd', d);
-    setAttr(this.frontShadow, 'stroke-width', 4.2 / unit);
-    setAttr(this.frontLine, 'd', d);
-    setAttr(this.frontLine, 'stroke-width', 1.8 / unit);
+    for (const [k, t] of this.frontTiles) if (!geom.fronts.has(k)) { t.line.remove(); t.shadow.remove(); this.frontTiles.delete(k); }
+    for (const [k, d] of geom.fronts) {
+      let t = this.frontTiles.get(k);
+      if (!t) {
+        t = { shadow: svg('path', { class: 'front-shadow' }), line: svg('path', { class: 'front-line' }) };
+        this.frontTiles.set(k, t);
+        this.gFrontShadow.append(t.shadow);
+        this.gFrontLine.append(t.line);
+      }
+      setAttr(t.shadow, 'd', d);
+      setAttr(t.shadow, 'stroke-width', 4.2 / unit);
+      setAttr(t.line, 'd', d);
+      setAttr(t.line, 'stroke-width', 1.8 / unit);
+    }
   }
 
   #holderColor(h) {
@@ -801,6 +822,11 @@ export class WorldMap {
         if (n.ta != null) n.ang = k >= 1 ? n.ta : n.fa + (n.ta - n.fa) * e;
         placeArmy(n);
         if (k < 1) busy = true;
+      }
+      // The front and the occupied ground slide toward where they now stand
+      if (this.state && this.land.busy(now)) {
+        this.#drawFront(false, now);
+        busy = true;
       }
       if (busy) this.animRaf = requestAnimationFrame(step);
     };
@@ -1225,7 +1251,7 @@ export class WorldMap {
       const end = [b.x + rad * Math.sin(share * 2 * Math.PI), cy - rad * Math.cos(share * 2 * Math.PI)];
       const tags = [b.pincer ? 'Pincer' : null, b.street ? `Street fighting: ${b.street}` : null].filter(Boolean);
       const name = (x) => s.countries[x]?.name ?? s.minors?.[x]?.name ?? x;
-      const tip = `${name(b.by)} attacking ${name(b.holder)}: ${b.trend === 'advancing' ? 'pushing them back' : b.trend === 'stalled' ? 'held up' : 'thrown back'} (odds ${b.ratio}:1, about ${b.attackTroops}K against ${b.defendTroops}K)${tags.length ? `. ${tags.join('; ')}` : ''}`;
+      const tip = `${name(b.by)} attacking ${name(b.holder)}: ${b.trend === 'advancing' ? 'pushing them back' : b.trend === 'stalled' ? 'held up' : 'thrown back'} (odds ${b.ratio}:1, ${troopsTip(b.attackTroops)} against ${troopsTip(b.defendTroops)})${tags.length ? `. ${tags.join('; ')}` : ''}`;
       if (tags.length && unit >= ARMY_DOTS * 1.4) out.push(svg('text', { class: 'battle-tag', x: b.x, y: cy - 14 / unit, 'font-size': 8 / unit, 'stroke-width': 2.2 / unit, 'text-anchor': 'middle' }, tags.join(' · ')));
       out.push(svg('g', { class: `battle${b.pincer ? ' pincer' : ''} ${b.trend ?? ''}` },
         svg('circle', { cx: b.x, cy, r: rad, fill: 'rgb(12 14 22 / 0.85)', stroke: '#e5484d', 'stroke-width': 1 / unit }),
@@ -1749,6 +1775,9 @@ export function fauxState(s) {
   };
 }
 
+// A battle side's rounded size for a tooltip: "about 300K", or "under 5K" for a side that rounds to nothing
+const troopsTip = (k) => (k >= 5 ? `about ${k}K` : 'under 5K');
+
 function armyLabel(k) {
   if (k >= 1000) return `${(k / 1000).toFixed(1)}M`;
   return `${Math.round(k)}K`;
@@ -1762,9 +1791,10 @@ const pillWidth = (text) => text.length * PILL_FONT * CHAR_W + 8;
 const DOT_SPOTS = [[0, 0], ...[10, 16, 22, 28].flatMap((r) => [[r, 0], [-r, 0], [0, r], [0, -r], [r * 0.7, r * 0.7], [-r * 0.7, r * 0.7], [r * 0.7, -r * 0.7], [-r * 0.7, -r * 0.7]])];
 
 // A battle in a few characters: both sides' numbers, the attacker first, and the odds. The figures are rounded for
-// everyone, so a side that isn't ours or an ally's gets a "~", as its armies do.
+// everyone (to 5K), so a side that isn't ours or an ally's gets a "~", as its armies do, and a side that rounds to
+// nothing reads "<5K" rather than "~0K".
 function fightText(b, friendly) {
-  const side = (who, k) => `${friendly(who) ? '' : '~'}${armyLabel(k ?? 0)}`;
+  const side = (who, k) => (!(k >= 5) ? '<5K' : `${friendly(who) ? '' : '~'}${armyLabel(k)}`);
   const r = b.ratio;
   const n = (x) => (x > 99 ? '>99' : x >= 10 ? Math.round(x) : x.toFixed(1));
   const odds = !(r > 0) ? '' : r >= 1 ? ` · ${n(r)}:1` : ` · 1:${n(1 / r)}`;

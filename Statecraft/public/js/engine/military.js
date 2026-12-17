@@ -1128,6 +1128,7 @@ export function militaryStep(s, dt) {
 export function militaryTick(s) {
   navyTick(s);
   normaliseOcc(s);
+  pruneFrontHeld(s);
   syncProvinces(s, true);
   updatePockets(s);
   supplyAll(s);
@@ -1496,10 +1497,12 @@ function pressFront(s, a, t, by, front) {
       if (bigCity(i)) gain *= 0.55;
       const was = s.frontProg[i];
       const p = (was && was[1] >= s.week - 1 ? was[0] : 0) + gain;
-      if (p >= 1) {
+      // Ground that has only just changed hands holds for a moment (see frontLocked): the pressure builds up
+      // against it and it falls as soon as it may
+      if (p >= 1 && !frontLocked(s, i)) {
         delete s.frontProg[i];
         takeCell(s, a.owner, i, h, front);
-      } else s.frontProg[i] = [Math.round(p * 1000) / 1000, s.week];
+      } else s.frontProg[i] = [Math.round(Math.min(p, 0.999) * 1000) / 1000, s.week];
     }
     if (k + 1 < rounds) tg = targetsOf(s, a);
   }
@@ -1520,12 +1523,34 @@ function unopposed(s, a, t, dt, gar, front) {
   pressFront(s, a, t, (marchSpeed(s, a) / 20) * dt / (1 + 1.5 * res), front);
 }
 
+// Ground that has just changed hands can't change hands again for half a week, unless it is cut off in a pocket.
+// Without this a contested stretch of the line flickered: the same cells were taken, retaken and taken again
+// within moments as the fighting swayed. (Within the same real-time step the line may still be tidied up.)
+export const FRONT_HOLD_WEEKS = 0.5;
+export function frontLocked(s, i) {
+  const t = s.frontHeld?.[i];
+  if (t == null) return false;
+  const now = s.week + (s.stepped ?? 0);
+  if (t === now || now - t >= FRONT_HOLD_WEEKS) return false;
+  return !pocketAt(s, i);
+}
+
+// Forget the times of ground taken long enough ago (once a week)
+function pruneFrontHeld(s) {
+  if (!s.frontHeld) return;
+  const now = s.week + (s.stepped ?? 0);
+  for (const [k, t] of Object.entries(s.frontHeld)) if (now - t >= FRONT_HOLD_WEEKS) delete s.frontHeld[k];
+}
+
 // A cell changes hands. Ground that belongs to an ally (or a co-belligerent) at war with its holder goes back to it.
-function takeCell(s, by, i, from, front) {
+// force: an army cut off holds the ground it stands on even if it has only just changed hands.
+export function takeCell(s, by, i, from, front, force = false) {
+  if (!force && frontLocked(s, i)) return false;
   const owner = s.regions[regionAt(i)]?.owner;
   const back = owner && owner !== by && alive(s, owner) && onSameSide(s, by, owner) && !atWar(s, by, owner) && atWar(s, owner, from);
   const to = back ? owner : by;
   if (!setHolder(s, i, to)) return false;
+  (s.frontHeld ??= {})[i] = s.week + (s.stepped ?? 0);
   const id = regionAt(i);
   front.taken.set(`${id}|${from}`, (front.taken.get(`${id}|${from}`) ?? 0) + 1);
   front.changed.push(i);
@@ -1630,7 +1655,7 @@ function keepBehindLine(s, a) {
   const front = { taken: new Map(), changed: [] };
   for (const i of [here, ...neighbours4(here)]) {
     const hi = holderAt(s, i);
-    if (isLand(i) && hi && atWar(s, a.owner, hi) && (i === here || !Object.values(s.armies).some((b) => !b.sea && b.x != null && b.owner === hi && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.2))) takeCell(s, a.owner, i, hi, front);
+    if (isLand(i) && hi && atWar(s, a.owner, hi) && (i === here || !Object.values(s.armies).some((b) => !b.sea && b.x != null && b.owner === hi && dist(b.x, b.y, cellX(i), cellY(i)) < CELL_SIZE * 1.2))) takeCell(s, a.owner, i, hi, front, i === here);
   }
   if (front.changed.length) s.frontMoved = true;
 }
@@ -1658,6 +1683,10 @@ function cityFalls(s, cell, to, from) {
   }
 }
 
+// A province changes hands as a whole once another side holds clearly more than half of it: more than 55%, so one
+// that is fought over around the halfway mark doesn't change colour back and forth
+export const FLIP_SHARE = 0.55;
+
 // After ground changes hands: a province most of which has been taken changes hands as a whole (the minority still
 // held by the other side stays theirs, cell by cell), and every province knows how much each side holds
 export function syncProvinces(s, all = false) {
@@ -1669,7 +1698,7 @@ export function syncProvinces(s, all = false) {
     if (!reg) continue;
     const { ground, output } = provinceShares(s, id, citiesIn(id, reg.pop));
     const top = Object.entries(ground).sort((a, b) => b[1] - a[1])[0];
-    if (top && top[0] !== reg.ctrl && top[1] > 0.5) capture(s, id, top[0]);
+    if (top && top[0] !== reg.ctrl && top[1] > FLIP_SHARE) capture(s, id, top[0]);
     const others = Object.entries(ground).filter(([h]) => h !== reg.ctrl);
     if (!others.length) { reg.held = null; reg.battle = null; continue; }
     reg.held = Object.fromEntries(Object.entries(output).map(([h, v]) => [h, Math.round(v * 1000) / 1000]));
