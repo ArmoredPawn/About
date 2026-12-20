@@ -1,9 +1,10 @@
 // Cargo routes, and who sees what on them.
 //
-// The seller of a resource deal plans the way its convoys go: up to ten checkpoints between its port (or, overland,
-// its province nearest the buyer) and the buyer's, and the ships or trucks go in a straight line from one to the
-// next. Ships can't cross land and trucks can't cross the sea, nor a country at war with either side. The seller
-// pays to ship every convoy, more the longer the way.
+// A resource agreement's convoys go the shortest open way, found by the computer, between the seller's port (or,
+// overland, its province nearest the buyer) and the buyer's. A leader who sells can plan a different way: up to ten
+// checkpoints, and the ships or trucks go in a straight line from one to the next. Ships can't cross land and trucks
+// can't cross the sea, nor a country at war with either side. The seller pays to ship every convoy, more the longer
+// the way.
 //
 // A public cargo, and its route, is on everyone's map. A private one (a secret deal, or a purchase around
 // sanctions) is seen only by:
@@ -27,7 +28,6 @@ import { REGION_NAMES } from './names.js';
 import { cargoHooks } from './trade.js';
 
 export const MAX_CHECKPOINTS = 10;
-export const CONVOY_WEEKS = 2; // a deal's convoy sails every two weeks, carrying two weeks' worth
 const W = 2000;
 const regionName = (id) => REGION_NAMES[id] ?? id;
 const an = (w) => (/^[aeiou]/i.test(w) ? 'an ' : 'a ') + w;
@@ -195,8 +195,9 @@ function simplify(pts, visible) {
   return out.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
 }
 
-// A full plan for a deal's convoys: { error } or { mode, from, to, pts, km, weeks, straits, transit, cost }. The
-// treaty's own mode and ends are used once set, so a plan made in the browser matches the server's.
+// A full plan for a deal's convoys: { error } or { mode, from, to, pts, km, weeks, straits, transit, cost }, the cost
+// being the shipping of one delivery. The treaty's own mode and ends are used once set, so a plan made in the
+// browser matches the server's.
 export function planDealRoute(s, t, { checkpoints = [], auto = false, mode, ends } = {}) {
   ends ??= dealEnds(s, t.a, t.b, mode ?? 'sea');
   if (!ends) return { error: 'There is no way between the two countries: no port, or no shared border.' };
@@ -211,7 +212,7 @@ export function planDealRoute(s, t, { checkpoints = [], auto = false, mode, ends
     if (why) return { error: why };
   }
   const facts = pathFacts(s, ends.mode, pts, t.a, t.b);
-  const qty = Number(t.qty) * CONVOY_WEEKS;
+  const qty = Number(t.qty);
   return { mode: ends.mode, from: ends.from, to: ends.to, pts, auto: Boolean(auto), ...facts, cost: Math.round(shippingCost(s, t.res, qty, facts.km, ends.mode) * 10000) / 10000 };
 }
 
@@ -231,7 +232,7 @@ export function routeBlocked(s, plan, a, b) {
   return null;
 }
 
-// The seller sets (or changes) the route of a deal's convoys
+// The seller changes the route of a deal's convoys (or hands it back to the computer with auto)
 export function setDealRoute(s, c, { id, checkpoints, auto }) {
   const t = s.treaties.find((x) => x.id === id && x.kind === 'deal');
   if (!t) return 'That deal has ended.';

@@ -1,10 +1,12 @@
-// Planning the route a resource deal's convoys take. The seller clicks up to ten checkpoints on the map, between
-// its port (or, overland, its province nearest the buyer) and the buyer's: the ships or trucks go straight from one
-// to the next. A leg that crosses land (by sea) or the sea (overland) shows red. "Shortest route" lets the
-// computer place them. Finishing shows what shipping will cost, to confirm or go back.
+// Changing the route a resource agreement's convoys take (the computer finds the shortest way at first). The seller
+// clicks up to ten checkpoints on the map, between its port (or, overland, its province nearest the buyer) and the
+// buyer's: the ships or trucks go straight from one to the next. A leg that crosses land (by sea) or the sea
+// (overland) shows red. "Shortest route" lets the computer place them again. Finishing shows what shipping will
+// cost, to confirm or go back.
 
 import { h, money, nationName, regionName } from './dom.js';
-import { buildPath, pathProblem, pathFacts, shippingCost, autoPath, MAX_CHECKPOINTS, CONVOY_WEEKS } from '../engine/cargo.js';
+import { buildPath, pathProblem, pathFacts, shippingCost, autoPath, MAX_CHECKPOINTS } from '../engine/cargo.js';
+import { deliveriesAYear, goodsText } from '../engine/deals.js';
 import { RESOURCE_INFO } from '../engine/data/regions.js';
 import { nodeName } from '../engine/navy.js';
 import { fauxState } from './map.js';
@@ -63,10 +65,11 @@ export function planRoute(ctx, dealId) {
     if (why) return ctx.hint(why, 'bad', 7000);
     const w = world();
     const facts = pathFacts(w, ends.mode, pts, t.a, t.b);
-    const qty = t.qty * CONVOY_WEEKS;
-    const each = shippingCost(w, t.res, qty, facts.km, ends.mode);
-    const convoys = Math.max(1, Math.ceil((t.until - s.week) / CONVOY_WEEKS));
-    const income = (t.price / 52) * CONVOY_WEEKS;
+    const each = shippingCost(w, t.res, t.qty, facts.km, ends.mode);
+    // Deliveries still to sail: a set number, or (until cancelled) a year's worth
+    const convoys = t.left != null ? t.left : null;
+    const year = deliveriesAYear(t.every);
+    const income = t.pay === 'goods' ? goodsText(t.payRes, t.payQty) : money(t.price);
     modal({
       title: 'The cost of shipping',
       body: h('div.stack',
@@ -80,9 +83,13 @@ export function planRoute(ctx, dealId) {
           sea && facts.straits.length ? h('tr', h('td', 'Through'), h('td.num', facts.straits.map(nodeName).join(', '))) : null,
           !sea && facts.transit.length ? h('tr', h('td', 'Across'), h('td.num', facts.transit.map((id) => nationName(s, id)).join(', '))) : null,
           h('tr', h('td', h('b', 'Shipping each convoy')), h('td.num', h('b', money(each)))),
-          h('tr', h('td', 'Convoys left in the deal'), h('td.num', `${convoys} (one every ${CONVOY_WEEKS} weeks)`)),
-          h('tr', h('td', 'Shipping over the whole deal'), h('td.num', `about ${money(each * convoys)}`)),
-          h('tr', h('td', `${nationName(s, t.b)} pays us per convoy`), h('td.num', money(income))))),
+          convoys != null
+            ? h('tr', h('td', 'Convoys still to sail'), h('td.num', String(convoys)))
+            : h('tr', h('td', 'Convoys a year'), h('td.num', `${Math.round(year * 10) / 10} (until cancelled)`)),
+          convoys != null
+            ? h('tr', h('td', 'Shipping over the rest of the agreement'), h('td.num', `about ${money(each * convoys)}`))
+            : h('tr', h('td', 'Shipping a year'), h('td.num', `about ${money(each * year)}`)),
+          h('tr', h('td', `${nationName(s, t.b)} pays us per convoy`), h('td.num', income)))),
         h('p.muted.small', `We pay for shipping as each convoy of ${what} sets off. ${t.secret && !t.exposed ? 'It is a secret deal: only spies inside either country, spy satellites, and warships that come very close will see the convoys.' : 'The route is on every map, so everyone can see where the convoys go.'}`)),
       actions: [
         { label: 'Cancel', kind: 'ghost' },

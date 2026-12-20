@@ -14,6 +14,7 @@ import { cartelOutput, embargoCut, pipelineShare, bypassShare } from './energy.j
 import { climateYield } from './climate.js';
 import { delivered } from './designs.js';
 import { railTick } from './rail.js';
+import { periodOf } from './deals.js';
 
 const CP_KEY = new Map(Object.entries(CHOKEPOINTS).map(([k, v]) => [v, k]));
 
@@ -229,7 +230,17 @@ export function marketTick(s) {
     for (const h of reg.held ? Object.keys(reg.held) : [reg.ctrl]) (index.get(h) ?? index.set(h, []).get(h)).push(reg);
   }
 
-  const exclusives = new Set(s.treaties.filter((t) => t.kind === 'deal' && t.exclusive).map((t) => `${t.a}>${t.res}`));
+  const exclusives = new Set(s.treaties.filter((t) => t.kind === 'deal' && t.exclusive && !t.done).map((t) => `${t.a}>${t.res}`));
+  // What sellers have promised under recurring agreements: a week's worth is kept back from the market each week, and
+  // room in the stockpile for a delivery, so the convoys have something to carry
+  const promised = new Map();
+  for (const t of s.treaties) {
+    if (t.kind !== 'deal' || t.done || !periodOf(t.every)) continue;
+    const p = promised.get(`${t.a}>${t.res}`) ?? { rate: 0, room: 0 };
+    p.rate += t.qty / periodOf(t.every);
+    p.room += t.qty;
+    promised.set(`${t.a}>${t.res}`, p);
+  }
   for (const r of RESOURCES) {
     const rows = [];
     let offers = 0;
@@ -252,10 +263,12 @@ export function marketTick(s) {
       const net = prod - dem;
       const stock = n.stock[r] ?? 0;
       const target = dem * STOCK_WEEKS;
-      // Bound by an exclusive deal: its surplus waits for the buyer's convoys instead of going to market
-      const promised = exclusives.has(`${n.id}>${r}`);
-      let offer = net > 0 && !promised ? net * exp : 0;
-      if (stock > target * 1.5 && !promised) offer += (stock - target * 1.5) * 0.1 * exp;
+      // Bound by an exclusive deal: its surplus waits for the buyer's convoys instead of going to market; otherwise
+      // what it has promised under its agreements does
+      const sole = exclusives.has(`${n.id}>${r}`);
+      const owed = promised.get(`${n.id}>${r}`);
+      let offer = net > 0 && !sole ? Math.max(0, net - (owed?.rate ?? 0)) * exp : 0;
+      if (stock > target * 1.5 + (owed?.room ?? 0) && !sole) offer += (stock - target * 1.5 - (owed?.room ?? 0)) * 0.1 * exp;
       // A strategic reserve being released goes onto the market a quarter at a time
       const released = Math.min(n.releasing?.[r] ?? 0, Math.max(0.01, (n.releasing?.[r] ?? 0) / 4), stock);
       if (released > 0) { offer += released; n.releasing[r] -= released; }
@@ -288,7 +301,7 @@ export function marketTick(s) {
         short = dem > 0 ? clamp(-stock / dem, 0, 1) : 0;
         stock = 0;
       }
-      n.stock[r] = Math.min(stock, Math.max(dem, 0.01) * 26);
+      n.stock[r] = Math.min(stock, Math.max(dem, 0.01) * 26 + (promised.get(`${n.id}>${r}`)?.room ?? 0) * 1.5);
       n.short[r] = short;
       // The forces get their fuel first: the civilian economy is squeezed (by up to 40%) before the tanks run dry
       if (r === 'oil' && s.countries[n.id]) {

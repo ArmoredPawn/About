@@ -17,6 +17,7 @@ import { governmentTick, initGovernment } from './government.js';
 import { tradeTick, marketView } from './trade.js';
 import { huntOptions, hunterOf, spawnOption } from './shipping.js';
 import { canSeeCargo, cargoPrivate, seesDeal, dealEnds, cargoTick, neutralTo, seesPact, PACT_KINDS } from './cargo.js';
+import { upgradeDeal, dealTerms } from './deals.js';
 import { routeFor } from './trade.js';
 import { spiesTick, initSpies } from './spies.js';
 import { initRange } from './science.js';
@@ -341,6 +342,10 @@ function upgrade(s) {
   delete s.pockets;
   for (const reg of Object.values(s.regions)) if (reg.battle && reg.battle.fighting == null) reg.battle = null;
   syncProvinces(s, true);
+  // Agreements signed before deliveries had a schedule (a yearly amount and price, a convoy every two weeks): the
+  // same thing, every two weeks; proposals still waiting for an answer too
+  for (const t of s.treaties ?? []) if (t.kind === 'deal') upgradeDeal(t, s.week);
+  for (const p of Object.values(s.proposals ?? {})) if (p.kind === 'deal') p.terms = dealTerms(p.terms);
   // Deals agreed before their convoys' routes were planned: where those start and end
   for (const t of s.treaties ?? []) {
     if (t.kind !== 'deal' || t.ends !== undefined) continue;
@@ -477,7 +482,7 @@ export function view(s, cid, { gar, ranks }) {
     winter: s.winterUntil > s.week,
     nukesUsed: s.nukesUsed,
     // Other countries' secret deals our spies have found
-    spiedDeals: me ? s.treaties.filter((t) => t.kind === 'deal' && !mine(t) && t.secret && seesDeal(s, cid, t)).map((t) => ({ id: t.id, a: t.a, b: t.b, res: t.res, qty: t.qty, price: t.price, until: t.until, exposed: Boolean(t.exposed), mode: t.mode, neutral: neutralTo(s, cid, t.a, t.b) })) : [],
+    spiedDeals: me ? s.treaties.filter((t) => t.kind === 'deal' && !mine(t) && t.secret && seesDeal(s, cid, t)).map((t) => ({ id: t.id, a: t.a, b: t.b, res: t.res, qty: t.qty, price: t.price, every: t.every, times: t.times, left: t.left, next: t.next, pay: t.pay, payRes: t.payRes, payQty: t.payQty, secret: true, until: t.until, exposed: Boolean(t.exposed), mode: t.mode, neutral: neutralTo(s, cid, t.a, t.b) })) : [],
     pockets: pocketsView(s),
     battleInfo: battleInfo(s),
     fights: fightsFor(s),

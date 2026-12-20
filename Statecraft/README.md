@@ -94,10 +94,16 @@ every few seconds, armies glide across the map and front lines creep through con
   logistics, command), develop and train it in, and master it in battle. Each attack concept fares better against some
   defences than others; mastered combinations become new ways of war (Blitzkrieg, Deep operations, AirLand Battle…),
   and the first country to develop one is its pioneer.
-- **Planned cargo routes** (Economy → Trade): the seller of a resource deal plans its convoys' route with up to 10
-  checkpoints on the map (straight lines between them, never over land by sea or over the sea by truck), or lets the
-  computer find the shortest, then sees what shipping costs per convoy and over the deal before going ahead. In a
-  private deal the seller names the price. A public cargo and its route are on every map; a private one is seen only
+- **Resource deals** (Economy → Trade, or a country's page in Diplomacy): one-off or recurring (every week, two
+  weeks, month, quarter or year), for a number of deliveries or until cancelled, with the amount per delivery (the
+  dialog shows your output, use, stock and shortfall, with quick amounts such as "cover our shortfall") and a price
+  per delivery in money or goods shipped back. Public or private (in a private deal the buyer can let the seller name
+  the price) and optionally exclusive. Each delivery sails as a convoy and is paid for on arrival; a seller short of
+  stock sends what it has. Either side can cancel, at a cost in relations unless the other side let the deal down.
+  Computer-run countries judge offers against world prices and their needs, and now and then offer one.
+- **Planned cargo routes** (Economy → Trade): a deal's convoys take the shortest open way; the seller can plan its
+  own with up to 10 checkpoints on the map (straight lines between them, never over land by sea or over the sea by
+  truck) and sees what shipping costs per convoy and over the deal before going ahead. A public cargo and its route are on every map; a private one is seen only
   by the two countries, spies inside either, spy satellites, and warships that come very close (their leader can
   seize it, sink it, broadcast it or let it pass). Neutral countries whose spies find a secret trade may broadcast it;
   a sinking is heard by spies and satellites.

@@ -7,6 +7,9 @@ import { modal, numberField, confirmBox } from '../dialogs.js';
 import { markets } from './markets.js';
 import { pactsSpied } from './diplomacy.js';
 import { RAIL, railCost } from '../../engine/rail.js';
+import { dealDialog } from '../deal-dialog.js';
+import { describeProposal } from '../describe.js';
+import { freeToCancel, volumeText, goodsText, scheduleText, paymentText, dealSentence } from '../../engine/deals.js';
 
 const SPEND = [
   ['defence', 'Defence', 'Upkeep of the armed forces; any surplus buys equipment.'],
@@ -20,9 +23,9 @@ const SPEND = [
 export function economy(ctx) {
   const tab = ctx.sub('economy', 'budget');
   const crisis = ctx.state.you.finance?.debtCrisis;
-  // Deals of ours whose convoys are waiting for us to plan their route
-  const unplanned = (ctx.state.treaties ?? []).filter((t) => t.kind === 'deal' && t.a === ctx.state.me && !t.route).length;
-  const tabs = [['budget', 'Budget'], ['markets', crisis ? 'Markets ⚠' : 'Markets'], ['resources', 'Resources'], ['projects', 'Projects'], ['trade', unplanned ? `Trade ⚠ ${unplanned}` : 'Trade']];
+  // Agreements of ours the other side has let down lately (we can walk away from them for free)
+  const letDown = (ctx.state.treaties ?? []).filter((t) => t.kind === 'deal' && (t.a === ctx.state.me || t.b === ctx.state.me) && freeToCancel(ctx.state, t, ctx.state.me)).length;
+  const tabs = [['budget', 'Budget'], ['markets', crisis ? 'Markets ⚠' : 'Markets'], ['resources', 'Resources'], ['projects', 'Projects'], ['trade', letDown ? `Trade ⚠ ${letDown}` : 'Trade']];
   return h('div',
     h('div.panel-title', h('h2', 'Economy'), h('span.muted.small', `${money(ctx.state.you.gdp)} GDP`)),
     h('div.tabs', { role: 'tablist' }, tabs.map(([id, label]) => h('button', { role: 'tab', 'aria-selected': String(tab === id), onclick: () => ctx.setSub('economy', id) }, label))),
@@ -171,7 +174,8 @@ function resources(ctx) {
     h('table.tbl', { style: { marginTop: '10px' } }, h('thead', h('tr', h('th', 'Resource'), h('th.num', 'Output'), h('th.num', 'Need'), h('th.num', 'Stock'), h('th.num', 'Lasts'), h('th.num', 'Price'))), h('tbody', rows)),
     h('div.section',
       h('h3', 'Buy or sell'),
-      h('p.muted.small', 'Buy from the country of your choice, or sell your surplus, in the Market. Cargoes travel by sea or land and can be stopped on the way.'),
+      h('p.muted.small', 'Buy from the country of your choice, or sell your surplus, in the Market. Cargoes travel by sea or land and can be stopped on the way. For regular supplies, agree a deal: once, or every week, month, quarter or year.'),
+      h('div.row.gap', { style: { marginTop: '6px' } }, h('button.btn.small', { onclick: () => dealDialog(ctx) }, 'Set up a resource deal…')),
       h('div.row.wrap.gap', { style: { marginTop: '8px' } }, RESOURCES.filter((r) => (me.demand[r] ?? 0) > 0).map((r) => h('button.btn.small', { class: (me.short[r] ?? 0) > 0.02 ? 'danger' : '', onclick: () => { ctx.ui.marketRes = r; ctx.go('market', 'buy'); } }, RESOURCE_INFO[r].name)))),
     h('div.section',
       h('h3', 'World prices (two years)'),
@@ -277,44 +281,93 @@ function trade(ctx) {
   const me = s.me;
   const ftas = s.treaties.filter((t) => t.kind === 'fta' && (t.a === me || t.b === me)).map((t) => (t.a === me ? t.b : t.a));
   const blocs = s.alliances.filter((a) => a.kind === 'economic' && a.members.includes(me));
-  const deals = s.treaties.filter((t) => (t.kind === 'deal' || t.kind === 'loan' || t.kind === 'reparations') && (t.a === me || t.b === me));
+  const deals = s.treaties.filter((t) => t.kind === 'deal' && (t.a === me || t.b === me)).sort((x, y) => Number(Boolean(x.done)) - Number(Boolean(y.done)) || (x.next ?? 0) - (y.next ?? 0));
+  const money_ = s.treaties.filter((t) => (t.kind === 'loan' || t.kind === 'reparations') && (t.a === me || t.b === me));
+  const asked = s.proposals.filter((p) => p.kind === 'deal' && p.from === me);
   const sanctionsOnMe = s.sanctions.filter((k) => k.endsWith(`>${me}`)).map((k) => k.split('>')[0]);
   const mySanctions = s.sanctions.filter((k) => k.startsWith(`${me}>`)).map((k) => k.split('>')[1]);
   const tariffs = Object.entries(s.tariffs).filter(([k]) => k.startsWith(`${me}>`) || k.endsWith(`>${me}`));
   const flagList = (ids) => ids.length ? h('div.row.wrap.gap', ids.map((id) => h('span.chip', { style: { cursor: 'pointer' }, onclick: () => ctx.openCountry(id) }, flag(id), nationName(s, id)))) : h('div.empty', 'None.');
   return h('div',
+    h('div.section',
+      h('div.row.between', { style: { alignItems: 'center' } }, h('h3', 'Resource agreements'), h('button.btn.small.primary', { onclick: () => dealDialog(ctx) }, 'New agreement…')),
+      h('p.muted.small', 'Buy or sell a resource with another country: once, or every week, two weeks, month, quarter or year, for a set number of deliveries or until cancelled, paid in money or in goods. Public or private.'),
+      deals.length ? h('div.list', { style: { marginTop: '8px' } }, deals.map((t) => dealCard(ctx, t))) : h('div.empty', { style: { marginTop: '8px' } }, 'No agreements yet. Start one here, or from a country\'s page in Diplomacy.'),
+      asked.length ? h('div', { style: { marginTop: '8px' } }, h('div.faint.small', 'Waiting for an answer'), h('div.list', { style: { marginTop: '4px' } }, asked.map((p) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, describeProposal(s, p)), h('div.meta', `${nationName(s, p.to)} has until week ${p.expires} to answer.`))))) : null),
     h('div.section', h('h3', 'Trade blocs'), blocs.length ? h('div.list', blocs.map((b) => h('div.item', h('div.item-head', h('span.name', b.name), h('span.muted.small', `${b.members.length} members`))))) : h('div.empty', 'Not in a trade bloc. Create one from Diplomacy.')),
     h('div.section', h('h3', 'Free trade agreements'), flagList(ftas)),
-    h('div.section', h('h3', 'Deals, loans and reparations'), deals.length ? h('div.list', deals.map((t) => dealCard(ctx, t))) : h('div.empty', 'None. Propose resource deals and loans from a country\'s page in Diplomacy.')),
+    h('div.section', h('h3', 'Loans and reparations'), money_.length ? h('div.list', money_.map((t) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, dealText(s, t)), h('div.meta', `until week ${t.until}`)))) : h('div.empty', 'None. Offer a loan from a country\'s page in Diplomacy.')),
     (s.spiedPacts ?? []).length ? h('div.section', h('h3', 'Secret agreements our spies have found'), pactsSpied(ctx, s.spiedPacts)) : null,
-    (s.spiedDeals ?? []).length ? h('div.section', h('h3', 'Secret deals our spies have found'),
-      h('p.muted.small', 'Our spies inside these countries found these deals. We see their convoys and routes; we can keep quiet, or broadcast them.'),
-      h('div.list', s.spiedDeals.map((t) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, dealText(s, t)), h('div.meta', `until week ${t.until}${t.exposed ? ' · now public' : ' · still secret'}`), t.exposed ? null : h('div.actions', h('button.btn.small.ghost', { title: t.neutral ? 'As a neutral country we can broadcast it: it makes the news and every country sees its convoys. Both countries will resent it. To warn just one country, use the chat.' : 'Broadcast it: it makes the news and every country sees its convoys. Both countries will resent it.', onclick: async () => { if (await confirmBox('Broadcast this secret deal?', `${nationName(s, t.a)} is secretly selling ${RESOURCE_INFO[t.res].name.toLowerCase()} to ${nationName(s, t.b)}. Broadcasting it puts it in the news and its convoys on every map; both countries will hold it against us.`, { ok: 'Broadcast it' })) ctx.send({ type: 'dealExpose', id: t.id }); } }, 'Broadcast it')))))) : null,
+    (s.spiedDeals ?? []).length ? h('div.section', h('h3', 'Private resource agreements our spies have found'),
+      h('p.muted.small', 'Our spies inside these countries found these agreements. We see their convoys and routes; we can keep quiet, or broadcast them.'),
+      h('div.list', s.spiedDeals.map((t) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, dealText(s, t)), h('div.meta', t.exposed ? 'now public' : 'still secret'), t.exposed ? null : h('div.actions', h('button.btn.small.ghost', { title: t.neutral ? 'As a neutral country we can broadcast it: it makes the news and every country sees its convoys. Both countries will resent it. To warn just one country, use the chat.' : 'Broadcast it: it makes the news and every country sees its convoys. Both countries will resent it.', onclick: async () => { if (await confirmBox('Broadcast this secret deal?', `${nationName(s, t.a)} is secretly selling ${RESOURCE_INFO[t.res].name.toLowerCase()} to ${nationName(s, t.b)}. Broadcasting it puts it in the news and its convoys on every map; both countries will hold it against us.`, { ok: 'Broadcast it' })) ctx.send({ type: 'dealExpose', id: t.id }); } }, 'Broadcast it')))))) : null,
     h('div.section', h('h3', 'Tariffs'), tariffs.length ? h('div.list', tariffs.map(([k, v]) => { const [a, b] = k.split('>'); return h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, `${nationName(s, a)} charges ${v}% on goods from ${nationName(s, b)}`)); })) : h('div.empty', 'No tariffs.')),
     h('div.section', h('h3', 'Sanctions against us'), flagList(sanctionsOnMe)),
     h('div.section', h('h3', 'Our sanctions'), flagList(mySanctions)),
   );
 }
 
-// A resource deal: its route (the seller plans it), the cost of shipping, and whether it is secret
+const HISTORY_MARKS = { delivered: ['✓', 'good', 'Delivered'], short: ['½', 'warn', 'Sent short'], lost: ['✕', 'bad', 'Stopped on the way'], missed: ['–', 'bad', 'Nothing sent'], unpaid: ['$', 'bad', 'Held back: the buyer could not pay'], blocked: ['⊘', 'warn', 'No open route'] };
+
+// One of our resource agreements: the terms, when the next delivery sails, what has been delivered and paid, the
+// route its convoys take, and buttons to cancel it or (as the seller) change the route
 function dealCard(ctx, t) {
   const s = ctx.state;
-  if (t.kind !== 'deal') return h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, dealText(s, t)), h('div.meta', `until week ${t.until}`));
   const selling = t.a === s.me;
+  const other = selling ? t.b : t.a;
+  const what = RESOURCE_INFO[t.res].name.toLowerCase();
   const r = t.route;
   const secret = t.secret && !t.exposed;
-  return h('div.item',
-    h('div.item-head', h('span.name', dealText(s, t)), secret ? h('span.chip', { title: 'Only spies inside either country, spy satellites, and warships that come very close can see its convoys' }, 'secret') : t.exposed ? h('span.chip.warn', 'exposed') : null),
-    r ? h('div.meta', `Route: ${r.km.toLocaleString('en')} km ${r.mode === 'land' ? 'overland' : 'by sea'}, ${r.pts.length - 2} checkpoint${r.pts.length === 3 ? '' : 's'}, about ${r.weeks} week${r.weeks === 1 ? '' : 's'} a voyage${selling ? ` · shipping ${money(r.cost)} a convoy${t.freight ? ` (${money(t.freight)} so far)` : ''}` : ''}`)
-      : h('div.meta', { class: selling ? 'warn' : '' }, selling ? 'No route yet: no convoy sails until we plan one.' : `Waiting for ${nationName(s, t.a)} to plan the route.`),
-    h('div.meta', `until week ${t.until}`),
-    selling ? h('div.actions',
-      h('button.btn.small', { class: r ? '' : 'primary', onclick: () => ctx.planRoute(t.id) }, r ? 'Change the route…' : 'Plan the route…'),
-      r ? h('button.btn.small.ghost', { onclick: () => { ctx.previewRoute({ pts: r.pts, bad: 0 }, true); ctx.hint('The route our convoys sail. Click "Plan the route" to change it.', 'info', 5000); setTimeout(() => ctx.previewRoute(null), 6000); } }, 'Show on the map') : null) : null);
+  const l = t.log ?? {};
+  const free = freeToCancel(s, t, s.me);
+  const theirFault = free;
+  const ourFault = freeToCancel(s, t, other);
+  const schedule = t.done
+    ? (t.sailing?.length ? 'The last delivery is on its way.' : 'Complete.')
+    : `${t.next <= s.week ? 'Next delivery sails this week' : `Next delivery in ${t.next - s.week} week${t.next - s.week === 1 ? '' : 's'} (week ${t.next})`}${t.every === 'once' ? '' : t.left == null ? ' · runs until cancelled' : ` · ${t.left} of ${t.times} to go`}`;
+  const record = [
+    `${l.delivered ?? 0} delivered${l.qty ? ` (${volumeText(t.res, l.qty)})` : ''}`,
+    t.pay === 'goods' ? (l.got ? `${goodsText(t.payRes, l.got)} back` : null) : l.paid ? `${money(l.paid)} ${selling ? 'received' : 'paid'}` : null,
+    l.last != null ? `last arrived week ${l.last}` : null,
+    t.sailing?.filter((x) => !x.back).length ? `${t.sailing.filter((x) => !x.back).length} at sea` : null,
+    l.lost ? `${l.lost} lost on the way` : null,
+    l.short ? `${volumeText(t.res, l.short)} short so far` : null,
+    l.owed ? `${goodsText(t.payRes, l.owed)} still owed in return` : null,
+  ].filter(Boolean).join(' · ');
+  return h('div.item.deal-card', { class: theirFault ? 'urgent' : '' },
+    h('div.item-head', flag(other), h('span.name', selling ? `We sell ${nationName(s, other)} ${what}` : `${nationName(s, other)} sells us ${what}`),
+      h('span.chip', { class: secret ? 'warn' : '', title: secret ? 'Private: only spies inside either country, spy satellites, and warships that come very close can see its convoys' : t.exposed ? 'It was private, until someone told the world' : 'Public: announced, and its convoys are on every map' }, secret ? 'Private' : t.exposed ? 'Exposed' : 'Public'),
+      t.exclusive ? h('span.chip.accent', { title: 'The seller sells this resource to no one else while it lasts' }, 'Exclusive') : null,
+      t.pay === 'goods' ? h('span.chip', 'Barter') : null),
+    h('div.meta', { style: { color: 'var(--ink)' } }, `${goodsText(t.res, t.qty)} ${scheduleText(t)}, ${paymentText(t, money, nationName(s, t.a))}.`),
+    h('div.meta', schedule),
+    h('div.meta', record),
+    t.history?.length ? h('div.deal-history', { 'aria-label': 'Recent deliveries' }, t.history.map((x) => {
+      const [mark, kind, label] = HISTORY_MARKS[x.what] ?? ['•', '', x.what];
+      return h('span.deal-mark', { class: kind, title: `Week ${x.w}: ${x.back ? 'goods in return ' : ''}${label.toLowerCase()}${x.qty ? `, ${volumeText(x.back ? t.payRes : t.res, x.qty)}` : ''}` }, mark);
+    })) : null,
+    theirFault ? h('div.warning.warn', { style: { marginTop: '6px' } }, `${nationName(s, other)} ${t.faultWhy?.[other] === 'unpaid' ? 'has not paid its part' : 'fell short on a delivery'} (week ${t.faults[other]}): we can cancel without penalty.`) : null,
+    ourFault ? h('div.meta.warn', `We ${t.faultWhy?.[s.me] === 'unpaid' ? 'could not pay our part' : 'fell short'} in week ${t.faults[s.me]}: ${nationName(s, other)} can cancel without penalty for a while.`) : null,
+    r ? h('div.meta', `Route: ${r.km.toLocaleString('en')} km ${r.mode === 'land' ? 'overland' : 'by sea'}, about ${r.weeks} week${r.weeks === 1 ? '' : 's'} a voyage, ${r.auto ? 'the shortest way' : `${r.pts.length - 2} checkpoint${r.pts.length === 3 ? '' : 's'} we planned`}${selling ? ` · shipping ${money(r.cost)} a convoy${t.freight ? ` (${money(t.freight)} so far)` : ''}` : ''}`)
+      : h('div.meta.warn', 'No open way between us right now: the convoys sail as soon as there is one.'),
+    t.done ? null : h('div.actions',
+      h('button.btn.small', { class: free ? '' : 'ghost', onclick: () => cancelDeal(ctx, t, free) }, 'Cancel agreement…'),
+      selling ? h('button.btn.small', { onclick: () => ctx.planRoute(t.id) }, 'Change the route…') : null,
+      r ? h('button.btn.small.ghost', { onclick: () => { ctx.previewRoute({ pts: r.pts, bad: 0 }, true); ctx.hint('The route our convoys sail.', 'info', 5000); setTimeout(() => ctx.previewRoute(null), 6000); } }, 'Show on the map') : null));
+}
+
+async function cancelDeal(ctx, t, free) {
+  const s = ctx.state;
+  const other = t.a === s.me ? t.b : t.a;
+  const open = !t.secret || t.exposed;
+  const text = free
+    ? `${nationName(s, other)} let the agreement down lately, so we can walk away without penalty. Convoys already on their way still arrive.`
+    : `${nationName(s, other)} will resent it (relations fall)${open ? ', and breaking a public agreement costs us some standing' : ''}. Convoys already on their way still arrive.`;
+  if (await confirmBox(`Cancel our ${RESOURCE_INFO[t.res].name.toLowerCase()} agreement with ${nationName(s, other)}?`, text, { ok: 'Cancel the agreement', danger: !free })) ctx.send({ type: 'dealCancel', id: t.id });
 }
 
 function dealText(s, t) {
-  if (t.kind === 'deal') return `${nationName(s, t.a)} → ${nationName(s, t.b)}: ${t.qty} ${RESOURCE_INFO[t.res].unit} of ${RESOURCE_INFO[t.res].name.toLowerCase()} a year for ${money(t.price)} a year`;
+  if (t.kind === 'deal') return `${dealSentence(t, { seller: t.a, buyer: t.b, name: (id) => nationName(s, id), money })}.`;
   if (t.kind === 'loan') return `${nationName(s, t.b)} repays ${nationName(s, t.a)} ${money(t.payment * 52)} a year`;
   return `${nationName(s, t.a)} pays ${nationName(s, t.b)} reparations of ${money(t.payment * 52)} a year`;
 }

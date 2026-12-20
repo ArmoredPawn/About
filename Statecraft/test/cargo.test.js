@@ -24,34 +24,35 @@ const plant = (s, by, target) => { s.countries[by].spies[target] = { agents: 8, 
 
 // A deal between two leaders, agreed: the seller (a) proposes, the buyer (b) accepts
 function agree(g, a, b, terms) {
-  assert.equal(g.command(a, { type: 'propose', to: b, kind: 'deal', terms: { seller: a, res: 'food', qty: 0.4, price: 1, weeks: 52, ...terms } }), null);
+  assert.equal(g.command(a, { type: 'propose', to: b, kind: 'deal', terms: { seller: a, res: 'food', qty: 0.8, every: 'fortnight', times: 26, price: 0.04, ...terms } }), null);
   const p = Object.values(g.s.proposals).find((x) => x.from === a && x.to === b && x.kind === 'deal');
   assert.equal(g.command(b, { type: 'respond', id: p.id, accept: true }), null);
   return g.s.treaties.find((t) => t.kind === 'deal' && t.a === a && t.b === b);
 }
 
-test('a leader who sells plans the convoys\' route: no convoy sails until then, legs over land are refused, and the seller pays to ship', () => {
+test('convoys take the shortest way on their own; a leader who sells can plan another: legs over land are refused, and the seller pays to ship', () => {
   const g = game(31, 'usa', 'jpn');
   const s = g.s;
   s.countries.usa.stock.food = 50;
   const t = agree(g, 'usa', 'jpn', {});
   assert.equal(t.mode, 'sea');
-  assert.ok(told(s, 'usa', /Plan the route/), 'the seller is asked to plan it');
-  week(g); week(g); week(g);
-  assert.ok(!s.shipments.some((x) => x.deal === t.id), 'nothing sails without a route');
+  assert.ok(t.route?.auto && t.route.km > 5000, 'the computer found the way at once');
+  assert.ok(!told(s, 'usa', /Plan the route/), 'no one is nagged to plan it');
+  week(g);
+  const first = s.shipments.find((x) => x.deal === t.id);
+  assert.ok(first, 'the first convoy sails without waiting for a plan');
+  assert.deepEqual(first.path, t.route.pts, 'along the computer\'s route');
+  assert.ok(t.freight > 0, 'the seller paid for the shipping');
   // A checkpoint in the middle of the United States: the leg crosses land
   assert.match(g.command('usa', { type: 'dealRoute', id: t.id, checkpoints: [[430, 250]] }), /crosses land/);
   assert.match(g.command('usa', { type: 'dealRoute', id: t.id, checkpoints: Array.from({ length: MAX_CHECKPOINTS + 1 }, () => [100, 400]) }), /at most/);
   assert.match(g.command('jpn', { type: 'dealRoute', id: t.id, auto: true }), /Only the seller/);
   assert.equal(g.command('usa', { type: 'dealRoute', id: t.id, auto: true }), null);
   assert.ok(t.route.km > 5000 && t.route.cost > 0);
-  const before = s.countries.usa.treasury;
-  for (let i = 0; i < 3 && !s.shipments.some((x) => x.deal === t.id); i++) week(g);
-  const sh = s.shipments.find((x) => x.deal === t.id);
-  assert.ok(sh, 'a convoy sails once the route is planned');
+  for (let i = 0; i < 3 && s.shipments.filter((x) => x.deal === t.id).length < 2; i++) week(g);
+  const sh = s.shipments.filter((x) => x.deal === t.id).at(-1);
+  assert.ok(sh && sh !== first, 'the next convoy sails two weeks later');
   assert.deepEqual(sh.path, t.route.pts, 'along the planned route');
-  assert.ok(t.freight > 0, 'the seller paid for the shipping');
-  void before;
   // It sails where the plan says: its position lies on the path
   const p = shipAt(s, sh, 0.5);
   assert.ok(p && Number.isFinite(p[0]));
@@ -70,15 +71,15 @@ test('a plan checks every leg: a straight line through a continent is refused, o
 test('in a private deal the buyer asks, and the seller names the price', () => {
   const g = game(33, 'usa', 'jpn');
   const s = g.s;
-  assert.match(g.command('jpn', { type: 'propose', to: 'usa', kind: 'deal', terms: { seller: 'usa', res: 'food', qty: 0.4, price: null, weeks: 52, secret: false } }), /price/);
-  assert.equal(g.command('jpn', { type: 'propose', to: 'usa', kind: 'deal', terms: { seller: 'usa', res: 'food', qty: 0.4, price: null, weeks: 52, secret: true } }), null);
+  assert.match(g.command('jpn', { type: 'propose', to: 'usa', kind: 'deal', terms: { seller: 'usa', res: 'food', qty: 2, every: 'month', times: 12, price: null, secret: false } }), /price/);
+  assert.equal(g.command('jpn', { type: 'propose', to: 'usa', kind: 'deal', terms: { seller: 'usa', res: 'food', qty: 2, every: 'month', times: 12, price: null, secret: true } }), null);
   const ask = Object.values(s.proposals).find((p) => p.from === 'jpn');
-  assert.match(g.command('usa', { type: 'respond', id: ask.id, accept: true }), /Name a yearly price/);
+  assert.match(g.command('usa', { type: 'respond', id: ask.id, accept: true }), /Name a price/);
   assert.equal(g.command('usa', { type: 'respond', id: ask.id, accept: true, price: 2.5 }), null);
   const offer = Object.values(s.proposals).find((p) => p.from === 'usa' && p.to === 'jpn');
   assert.equal(offer.terms.price, 2.5, 'our price goes back to the buyer');
   assert.equal(g.command('jpn', { type: 'respond', id: offer.id, accept: true }), null);
-  assert.ok(s.treaties.some((t) => t.kind === 'deal' && t.secret && t.price === 2.5));
+  assert.ok(s.treaties.some((t) => t.kind === 'deal' && t.secret && t.price === 2.5 && t.every === 'month' && t.left === 12));
 });
 
 test('a private cargo is seen only by the two countries, spies inside either, spy satellites, and warships very close to it', () => {

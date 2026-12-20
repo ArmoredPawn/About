@@ -30,6 +30,7 @@ import { setConscription, setSecurity, setPress, handleProtest, handleUprising, 
 import { buy, sellToWorld, setOffer, orderIntercept, setToll, setStraitPolicy, interceptProblem } from './trade.js';
 import { huntCargo, callOffHunt } from './shipping.js';
 import { setDealRoute, exposeCargo, exposeSpiedDeal, exposeSpiedPact } from './cargo.js';
+import { cancelDeal } from './agreements.js';
 import { saveDesign, deleteDesign, designStats } from './designs.js';
 import { plant, recall, setCounterIntel, sweep, intelAction } from './spies.js';
 import { startResearch, cancelResearch, buyLicence, extendRange } from './science.js';
@@ -485,6 +486,8 @@ const HANDLERS = {
   // Tell the world about a private cargo we can see
   cargoExpose(s, c, { id }) { return exposeCargo(s, c, (s.shipments ?? []).find((x) => x.id === id)); },
   dealExpose(s, c, { id }) { return exposeSpiedDeal(s, c, id); },
+  // Either side ends a resource agreement (free if the other side had let it down)
+  dealCancel(s, c, { id }) { return cancelDeal(s, c, id); },
   toll(s, c, { key, rate }) { return setToll(s, c, key, rate); },
   straitPolicy(s, c, { key, policy }) { return setStraitPolicy(s, c, key, policy); },
   // Patrols and blockades are fleets now; these call them off

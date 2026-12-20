@@ -1,6 +1,6 @@
 // Plain-English descriptions of proposals, matching the engine's.
 
-import { RESOURCE_INFO } from '../engine/data/regions.js';
+import { dealTerms, dealSentence } from '../engine/deals.js';
 import { nationName, regionName, money } from './dom.js';
 
 export function describeProposal(s, p) {
@@ -17,10 +17,9 @@ function terms(s, p) {
     case 'nap': return 'a non-aggression pact';
     case 'access': return 'mutual military access';
     case 'deal': {
-      const info = RESOURCE_INFO[t.res];
-      const buyer = t.seller === p.from ? p.to : p.from;
-      const price = t.price == null || t.price === '' ? `at a price ${nationName(s, t.seller)} names` : `for ${money(Number(t.price))} a year`;
-      return `${nationName(s, t.seller)} sells ${nationName(s, buyer)} ${t.qty} ${info.unit} of ${info.name.toLowerCase()} a year ${price}, for ${t.weeks} weeks${t.secret ? ', in private' : ''}`;
+      const d = dealTerms(t);
+      const buyer = d.seller === p.from ? p.to : p.from;
+      return dealSentence(d, { seller: d.seller, buyer, name: (id) => nationName(s, id), money });
     }
     case 'loan': return `a loan of ${money(Number(t.amount))} over ${t.years} years at ${t.rate}%`;
     case 'peace': {

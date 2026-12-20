@@ -1,7 +1,7 @@
 // Foreign affairs: every country's dossier, proposals, alliances, the UN and the world's straits.
 
 import { h, flag, money, pct, nationName, regionName, troops, num, relBar } from '../dom.js';
-import { RESOURCES, RESOURCE_INFO } from '../../engine/data/regions.js';
+import { RESOURCE_INFO } from '../../engine/data/regions.js';
 import { TECH_FIELDS, CHOKEPOINTS } from '../../engine/data/world.js';
 import { modal, numberField, selectField, confirmBox } from '../dialogs.js';
 import { proposalCard } from './overview.js';
@@ -11,6 +11,7 @@ import { armAndFund, aidDialog as armDialog } from './proxy.js';
 import { fmtQty } from '../../engine/trade.js';
 import { DESIGN_KINDS, designStats } from '../../engine/designs.js';
 import { blueprintFrame } from '../design.js';
+import { dealDialog } from '../deal-dialog.js';
 
 const TARIFFS = [0, 10, 25, 50, 100];
 
@@ -36,8 +37,8 @@ export function relations(s, id) {
   for (const al of s.alliances) if (al.members.includes(me) && al.members.includes(id)) tags.push([al.name, al.kind === 'military' ? 'accent' : 'good']);
   for (const t of s.treaties) {
     if (!((t.a === me && t.b === id) || (t.b === me && t.a === id))) continue;
-    const label = { fta: 'Free trade', nap: 'Non-aggression', access: 'Military access', armistice: 'Armistice' }[t.kind];
-    if (label) tags.push([label, t.kind === 'armistice' ? 'warn' : '']);
+    const label = { fta: 'Free trade', nap: 'Non-aggression', access: 'Military access', armistice: 'Armistice', deal: 'Resource deal' }[t.kind];
+    if (label && !tags.some(([x]) => x === label)) tags.push([label, t.kind === 'armistice' ? 'warn' : '']);
   }
   if (s.sanctions.includes(`${me}>${id}`)) tags.push(['We sanction', 'warn']);
   if (s.sanctions.includes(`${id}>${me}`)) tags.push(['Sanctions us', 'bad']);
@@ -116,7 +117,7 @@ export function dossier(ctx, id) {
         atWar ? null : h('button.btn.small', { onclick: () => ctx.send({ type: 'propose', to: id, kind: 'nap', terms: { secret: Boolean(ctx.ui.secretPropose) } }) }, 'Non-aggression pact'),
         atWar ? null : h('button.btn.small', { onclick: () => ctx.send({ type: 'propose', to: id, kind: 'access', terms: { secret: Boolean(ctx.ui.secretPropose) } }) }, 'Military access'),
         !atWar && myAlliances.length ? h('button.btn.small', { onclick: () => inviteDialog(ctx, id, myAlliances) }, 'Invite to an existing alliance…') : null,
-        atWar ? null : h('button.btn.small', { onclick: () => dealDialog(ctx, id) }, 'Resource deal…'),
+        atWar ? null : h('button.btn.small', { onclick: () => dealDialog(ctx, { partner: id }) }, 'Resource agreement…'),
         atWar ? null : h('button.btn.small', { onclick: () => loanDialog(ctx, id) }, 'Offer a loan…'),
         !atWar && myWars.length ? h('button.btn.small', { onclick: () => joinWarDialog(ctx, id, myWars) }, 'Ask to join our war…') : null,
         atWar ? h('button.btn.small.primary', { onclick: () => peaceDialog(ctx, id) }, 'Offer peace…') : null)),
@@ -187,55 +188,6 @@ function inviteDialog(ctx, id, alliances) {
   const sel = selectField('Alliance', alliances.map((a) => [a.id, `${a.name} (${a.kind === 'military' ? 'military' : 'trade bloc'})`]));
   modal({ title: `Invite ${nationName(ctx.state, id)}`, body: sel.el, actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Invite', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'allianceInvite', id: sel.input.value, to: id })) || false }] });
 }
-
-function dealDialog(ctx, id) {
-  const s = ctx.state;
-  const me = s.you;
-  const who = selectField('Who sells', [[s.me, `We sell to ${nationName(s, id)}`], [id, `${nationName(s, id)} sells to us`]], s.me);
-  const res = selectField('Resource', RESOURCES.map((r) => [r, `${RESOURCE_INFO[r].name} (${RESOURCE_INFO[r].unit} a year)`]), 'oil');
-  const qty = numberField('Amount a year', { value: 1, min: 0.01, step: 'any' });
-  const price = numberField('Price a year', { value: 0, min: 0, step: 'any', suffix: '$ billions' });
-  const weeks = numberField('Length', { value: 104, min: 4, max: 520, step: 1, suffix: 'weeks' });
-  const hint = h('p.muted.small');
-  const suggest = () => {
-    const r = res.input.value;
-    const info = RESOURCE_INFO[r];
-    const surplus = (me.prod[r] ?? 0) - (me.demand[r] ?? 0);
-    if (!qty.input.dataset.touched) qty.input.value = Math.max(0.01, Math.abs(surplus) > 0 ? Math.round(Math.abs(surplus) * 0.25 * 100) / 100 : 1);
-    const value = Number(qty.input.value) * info.value * s.market.price[r];
-    if (!price.input.dataset.touched) price.input.value = Math.round(value * 10) / 10;
-    hint.textContent = `World market value: ${money(value)} a year. We produce ${fmt(me.prod[r])} and need ${fmt(me.demand[r])} ${info.unit}. A convoy sails every two weeks from the seller's stocks: it can be seen at sea, escorted, and attacked. The buyer pays as each one arrives.`;
-  };
-  qty.input.addEventListener('input', () => { qty.input.dataset.touched = '1'; suggest(); });
-  price.input.addEventListener('input', () => { price.input.dataset.touched = '1'; });
-  res.input.addEventListener('change', () => { delete qty.input.dataset.touched; delete price.input.dataset.touched; suggest(); });
-  suggest();
-  const option = (label, note) => {
-    const box = h('input', { type: 'checkbox' });
-    return { box, el: h('label.row.gap', { style: { alignItems: 'flex-start', cursor: 'pointer' } }, box, h('span', h('b', label), h('span.muted.small', { style: { display: 'block' } }, note))) };
-  };
-  const secret = option('Private deal', 'No announcement. The seller names the price. Its convoys and their route are hidden: only spies inside either country, spy satellites, and warships that come very close can see them. A neutral country whose spies find out may broadcast it.');
-  const priceNote = h('p.small', { style: { margin: '0' } });
-  const sync = () => {
-    const theySell = who.input.value === id;
-    const asking = secret.box.checked && theySell;
-    price.input.disabled = asking;
-    priceNote.textContent = asking ? `In a private deal the seller names the price: ${nationName(s, id)} will answer with its price, for us to accept or not.` : secret.box.checked ? 'In a private deal we, the seller, choose the price.' : '';
-  };
-  secret.box.addEventListener('change', sync);
-  who.input.addEventListener('change', sync);
-  const exclusive = option('Exclusive', 'The seller sells this resource to no one else while the deal lasts: its whole surplus waits for these convoys (as Romania’s oil went only to Germany).');
-  modal({
-    title: `Resource deal with ${nationName(s, id)}`,
-    body: h('div.stack', who.el, res.el, qty.el, price.el, priceNote, weeks.el, secret.el, exclusive.el, hint, h('p.muted.small', 'Once agreed, the seller plans the route its convoys take (up to 10 checkpoints on the map) and pays for the shipping.')),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Propose', kind: 'primary', onClick: async () => {
-      const asking = secret.box.checked && who.input.value === id;
-      return !(await ctx.send({ type: 'propose', to: id, kind: 'deal', terms: { seller: who.input.value, res: res.input.value, qty: Number(qty.input.value), price: asking ? null : Number(price.input.value), weeks: Number(weeks.input.value), secret: secret.box.checked, exclusive: exclusive.box.checked } })) || false;
-    } }],
-  });
-}
-
-function fmt(v) { return v == null ? '0' : v >= 10 ? Math.round(v).toString() : v.toFixed(2); }
 
 // What our spies inside a country show: its weapon designs, its stockpiles, who it is building a case for war
 // against, and its secret deals
