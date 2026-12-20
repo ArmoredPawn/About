@@ -42,7 +42,12 @@ every few seconds, armies glide across the map and front lines creep through con
   at sea, can be shut as leverage or sabotaged, and planned ones (Power of Siberia 2, EastMed, TAPI…) can be built.
   Any two countries can agree a new pipeline: the game finds the route over land or under the sea (up to 2,000 km,
   like Nord Stream), and the other end and every country it crosses must consent. Transit countries can be offered a
-  yearly fee, and can close the flow through their land. Strategic reserves can be released in a price shock.
+  yearly fee, and can close the flow through their land, demand more mid-contract or quietly siphon fuel off (as in
+  the Russia–Ukraine gas disputes) until the meters find them out; the payer pays, refuses, builds round them or
+  retaliates. Pipelines can be enlarged with the transit countries' consent, and exporters can build bypasses round
+  Hormuz or the Turkish Straits. Gas crosses the sea only as LNG, from an export terminal (Qatar, the US, Australia,
+  Norway…) to an import terminal (Japan, Korea, Europe's coasts…); countries can build more, and sea-borne gas imports
+  are held to import-terminal capacity. Strategic reserves can be released in a price shock.
 - **Climate:** CO2 from every country's oil, gas and coal warms the world (0.45 °C per thousand billion tonnes).
   Warming brings heatwaves, floods, wildfires, storms and failing harvests in hot, dry lands. Carbon taxes and
   pledges made at five-yearly climate summits, kept or broken.

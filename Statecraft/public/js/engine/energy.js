@@ -1452,15 +1452,13 @@ function aiStrategy(s, c) {
   const prod = c.prod?.gas ?? 0;
   const need = c.demand?.gas ?? 0;
   // LNG export: a big gas exporter with an ocean coast and no terminal
-  if ((c.net?.gas ?? 0) > Math.max(20, prod * 0.2) && !lngExports(s, c.id) && !(s.lng?.[c.id] ?? []).some((t) => t.kind === 'export')
-    && ORDER.some((r) => s.regions[r]?.ctrl === c.id && oceanCoast(s, r)) && c.treasury > lngBuildCost(c, 'export') * 3 && roll(quarter, c.id, 'lngx') % 13 === 0) {
+  if ((c.net?.gas ?? 0) > Math.max(20, prod * 0.2) && roll(quarter, c.id, 'lngx') % 13 === 0 && !lngExports(s, c.id) && !(s.lng?.[c.id] ?? []).some((t) => t.kind === 'export')
+    && c.treasury > lngBuildCost(c, 'export') * 3 && ORDER.some((r) => s.regions[r]?.ctrl === c.id && oceanCoast(s, r))) {
     if (!buildLng(s, c, { kind: 'export' })) return;
   }
-  if (need <= prod) return;
   // LNG import: gas that can't all reach us
   const building = (s.lng?.[c.id] ?? []).some((t) => t.kind === 'import' && t.left > 0);
-  const reach = gasImportReach(s, c.id, prod, need);
-  if (reach < 0.98 && !building && c.treasury > lngBuildCost(c, 'import') * 2 && roll(quarter, c.id, 'lngm') % 3 === 0 && !buildLng(s, c, { kind: 'import' })) return;
+  if (need > prod && !building && gasImportReach(s, c.id, prod, need) < 0.98 && c.treasury > lngBuildCost(c, 'import') * 2 && roll(quarter, c.id, 'lngm') % 3 === 0 && !buildLng(s, c, { kind: 'import' })) return;
   if (asking()) return;
   // Leaning on one supplier we have fallen out with
   for (const res of ['gas', 'oil']) {
