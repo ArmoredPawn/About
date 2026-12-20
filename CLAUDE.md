@@ -8,7 +8,7 @@ When I give a task:
 
 1. **Split first.** Break it into independent subtasks that don't touch the same files. Show me the split (subtask, files each one owns, which agent runs it) before starting anything.
 2. **Order dependent work.** Subtasks that depend on each other run in order, not in parallel.
-3. **Launch builders in parallel.** One builder subagent per independent subtask, all launched at once, at most 3 at a time. Each builder commits on its own branch after each working step.
+3. **Launch builders in parallel.** One builder subagent per independent subtask, all launched at once, as many as the task needs (no fixed cap). Each builder commits on its own branch after each working step.
 4. **Outside agents, optional.** While builders run, outside agents can take a subtask in their own worktree:
    ```sh
    git worktree add "../about-me-codex-<task>" -b codex-<task>
