@@ -47,3 +47,63 @@ export const MAX_SEA_KM = 2000;
 export const ASK_WEEKS = 4;
 // The highest yearly transit fee ($ billions) that can be offered to each country on the route
 export const MAX_FEE = 5;
+
+/* ---------- Pipeline politics ---------- */
+
+// A country a pipeline crosses can demand a higher transit fee once in this many weeks, at most
+export const FEE_DEMAND_WEEKS = 26;
+// Share of a pipeline's fuel a transit country quietly takes for itself when it siphons (as Ukraine was accused of
+// in 2006 and 2009), and how many weeks it takes, at least and at most, for the meters to give it away
+export const SIPHON = 0.3;
+export const SIPHON_FOUND = [5, 12];
+// Enlarging a pipeline: a new pipeline steps up a size (small, medium, large); beyond that, or for the real ones,
+// each enlargement adds this much of each buyer's need, up to the cap (a bypass carries a share of exports instead)
+export const ENLARGE = { step: 0.1, cap: 0.5, bypassCap: 0.9, cost: 2.5, weeks: 65 };
+
+// Where an exporter's oil can reach the open sea without passing a strait: the coasts beyond it (a bypass
+// pipeline runs from the exporter's fields to one of them). Hormuz: the Red Sea, the Gulf of Oman, the
+// Mediterranean, the Arabian Sea. The Turkish Straits: the Baltic, the Mediterranean and the Aegean.
+export const BYPASS_OUTLETS = {
+  hormuz: ['sau-hj', 'are-db', 'm-oman', 'irn-km', 'tur-me', 'm-jordan', 'pak-ba'],
+  bosporus: ['rus-sp', 'tur-me', 'm-greece', 'pol-wp'],
+};
+
+// LNG: gas crosses the sea only as liquefied natural gas, from an export terminal at the seller to an import
+// terminal at the buyer.
+// Export terminals at the start of 2027: the province each stands in.
+export const LNG_EXPORT = {
+  'm-qatar': 'm-qatar', usa: 'usa-tx', aus: 'aus-wa', rus: 'rus-ws', 'm-nigeria': 'm-nigeria', 'm-algeria': 'm-algeria',
+  nor: 'nor-tr', mys: 'mys-sb', idn: 'idn-kl', 'm-oman': 'm-oman', are: 'are-ad', 'm-trinidad-and-tobago': 'm-trinidad-and-tobago',
+  egy: 'egy-al', 'm-brunei': 'm-brunei', 'm-papua-new-guinea': 'm-papua-new-guinea', can: 'can-bc', per: 'per-li', 'm-angola': 'm-angola',
+  'm-equatorial-guinea': 'm-equatorial-guinea', 'm-mozambique': 'm-mozambique',
+};
+// Import terminals at the start: the province, and how much of the country's gas need they can take in (Japan,
+// Korea and Taiwan can land all of theirs; Germany has had floating terminals only since 2022)
+export const LNG_IMPORT = {
+  jpn: ['jpn-kn', 1.1], kor: ['kor-gs', 1.1], twn: ['twn-ts', 1.1], chn: ['chn-gd', 0.5], ind: ['ind-gj', 0.7],
+  gbr: ['gbr-wa', 0.6], fra: ['fra-pr', 0.5], esp: ['esp-ct', 0.9], ita: ['ita-ve', 0.4], nld: ['nld-rd', 0.5],
+  bel: ['bel-br', 0.6], pol: ['pol-wp', 0.4], tur: ['tur-ag', 0.5], deu: ['deu-no', 0.3], sgp: ['sgp-sg', 0.8],
+  tha: ['tha-ea', 0.6], idn: ['idn-jk', 0.3], are: ['are-db', 0.3], 'm-kuwait': ['m-kuwait', 0.6], 'm-bahrain': ['m-bahrain', 0.7],
+  'm-jordan': ['m-jordan', 0.8], pak: ['pak-kr', 0.5], bgd: ['bgd-ct', 0.4], vnm: ['vnm-hc', 0.5], phl: ['phl-mn', 1],
+  bra: ['bra-rj', 0.6], chl: ['chl-vp', 0.9], arg: ['arg-ba', 0.3], col: ['col-cr', 0.5], mex: ['mex-gu', 0.3],
+  prt: ['prt-li', 0.9], 'm-greece': ['m-greece', 0.6], 'm-lithuania': ['m-lithuania', 0.9], fin: ['fin-sw', 0.7],
+  'm-croatia': ['m-croatia', 0.6], swe: ['swe-gb', 0.5], 'm-dominican-republic': ['m-dominican-republic', 1.2],
+  'm-jamaica': ['m-jamaica', 1.2], 'm-panama': ['m-panama', 1.2], 'm-malta': ['m-malta', 1], egy: ['egy-sz', 0.3],
+};
+// How much of a country's gas need can reach it over land, through the regional grids (the pipelines the game
+// doesn't draw one by one). The rest of its imports must come by pipeline or as LNG. Countries not listed are on a
+// continental grid or need too little gas to matter: they are not held back.
+export const GAS_OVERLAND = {
+  jpn: 0, kor: 0, twn: 0, gbr: 0.05, chn: 0.35, ind: 0, fra: 0.6, esp: 0.35, ita: 0.5, nld: 0.6, bel: 0.5, pol: 0.6,
+  tur: 0.45, deu: 0.75, sgp: 0.35, tha: 0.4, are: 0.6, 'm-kuwait': 0, 'm-bahrain': 0.5, 'm-jordan': 0.4, pak: 0, bgd: 0,
+  vnm: 0.3, phl: 0, bra: 0.35, chl: 0.3, arg: 0.6, col: 0.4, mex: 0.8, prt: 0.2, 'm-greece': 0.5, 'm-lithuania': 0.3,
+  fin: 0.4, 'm-croatia': 0.5, swe: 0.6, 'm-dominican-republic': 0, 'm-jamaica': 0, 'm-panama': 0, 'm-malta': 0.3,
+  aus: 0, idn: 0.3, egy: 0.6,
+};
+// Building a terminal: cost in $ billions before the builder's own costs, weeks, and what it adds (an import
+// terminal: that share of the country's gas need; an export terminal lets it sell gas by sea). Germany's first
+// floating terminal took ten months; a liquefaction plant takes years.
+export const LNG_BUILD = {
+  import: { cost: 1.5, weeks: 52, cap: 0.3, max: 1.5 },
+  export: { cost: 6, weeks: 104, cap: 1, max: 3 },
+};

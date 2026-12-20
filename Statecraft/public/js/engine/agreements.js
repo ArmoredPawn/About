@@ -8,7 +8,7 @@
 // stock sends what it has; a buyer in default gets nothing until it can pay. Either side can cancel a recurring
 // agreement: it costs goodwill, and standing if it was public, unless the other side had let it down.
 
-import { routeFor, ship } from './trade.js';
+import { routeFor, cargoRoute, lngOk, ship } from './trade.js';
 import { dealEnds, planDealRoute, routeBlocked, shippingCost, secretTradeFound } from './cargo.js';
 import { RESOURCE_INFO } from './data/regions.js';
 import { news, alert, nameOf, nation, addRel, nextId, money } from './core.js';
@@ -41,7 +41,11 @@ export function startDeal(s, p, { pkg = null, quiet = false } = {}) {
   addRel(s, p.from, p.to, 6);
   // A private agreement makes no headlines: only spies deep inside either government find out
   if (!deal.secret && !quiet) news(s, `${nameOf(s, deal.a)} agrees to ${deal.every === 'once' ? 'send' : 'supply'} ${nameOf(s, deal.b)} ${deal.every === 'once' ? `a shipment of ${resName(deal.res)}` : `with ${resName(deal.res)}`}${deal.pay === 'goods' ? ` in exchange for ${resName(deal.payRes)}` : ''}${deal.exclusive ? ', and no one else' : ''}.`, 'trade', [deal.a, deal.b]);
-  if (s.countries[deal.a]?.human && !deal.route) alert(s, deal.a, `No way is open yet for our ${resName(deal.res)} convoys to ${nameOf(s, deal.b)}. They will sail as soon as one is, or plan one yourself (Economy, Trade).`, 'warn', { plan: deal.id });
+  if (!deal.route && deal.res === 'gas' && !cargoRoute(s, deal.a, deal.b, 'gas') && routeFor(s, deal.a, deal.b)?.mode === 'sea') {
+    // Gas by sea needs LNG terminals at both ends: the convoys wait until there are
+    const why = `Our gas can only reach ${nameOf(s, deal.b)} by sea as LNG: ${nameOf(s, deal.a)} needs an export terminal and ${nameOf(s, deal.b)} an import terminal (Market → Oil & pipelines). The deliveries wait until both exist.`;
+    for (const x of [deal.a, deal.b]) if (s.countries[x]?.human) alert(s, x, why, 'warn');
+  } else if (s.countries[deal.a]?.human && !deal.route) alert(s, deal.a, `No way is open yet for our ${resName(deal.res)} convoys to ${nameOf(s, deal.b)}. They will sail as soon as one is, or plan one yourself (Economy, Trade).`, 'warn', { plan: deal.id });
   return deal;
 }
 
@@ -57,13 +61,14 @@ function backOf(t) {
 // along it, a port lost) is planned afresh by the computer.
 function ensureRoute(s, t, onReplan) {
   if (t.route) {
-    const blocked = routeBlocked(s, t.route, t.a, t.b);
+    const blocked = routeBlocked(s, t.route, t.a, t.b)
+      ?? (t.res === 'gas' && t.route.mode === 'sea' && !lngOk(s, t.a, t.b) ? 'gas crosses the sea only as LNG, and an LNG terminal at one end is gone' : null);
     if (!blocked) return t.route;
     const manual = !t.route.auto;
     t.route = null;
     onReplan?.(blocked, manual);
   }
-  const way = routeFor(s, t.a, t.b);
+  const way = cargoRoute(s, t.a, t.b, t.res);
   if (!way) return null;
   t.mode = way.mode;
   t.ends = dealEnds(s, t.a, t.b, way.mode);

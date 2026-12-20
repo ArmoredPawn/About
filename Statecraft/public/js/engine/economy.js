@@ -10,7 +10,7 @@ import { REGION_NAMES } from './names.js';
 import { researchTick, rangeTick } from './science.js';
 import { patrolBlocks, exchangePush, priceMoved } from './trade.js';
 import { seasOf, fleetStrength, DESTROYER_WEIGHT } from './navy.js';
-import { cartelOutput, embargoCut, pipelineShare, bypassShare } from './energy.js';
+import { cartelOutput, embargoCut, pipelineShare, bypassShare, gasImportReach } from './energy.js';
 import { climateYield } from './climate.js';
 import { delivered } from './designs.js';
 import { railTick } from './rail.js';
@@ -258,6 +258,8 @@ export function marketTick(s) {
         if (cp.importCut && cp.importCut.nations.includes(n.id)) imp *= 1 - cp.importCut.factor;
       }
       if (r === 'oil') imp *= 1 - embargoCut(s, n.id);
+      // Gas by sea must land at an LNG import terminal: what can't come overland or by pipeline is held to their size
+      if (r === 'gas') imp = Math.min(imp, gasImportReach(s, n.id, prod, dem));
       // Fuel that arrives by pipeline gets through whatever happens at sea
       if (r === 'oil' || r === 'gas') imp += (1 - imp) * pipelineShare(s, n.id, r);
       const net = prod - dem;

@@ -10,7 +10,9 @@ import { CHOKEPOINTS } from './data/world.js';
 
 // Who hears of a secret trade or a sinking (cargo.js fills these in: importing it here would load the navy before
 // this module, which the navy needs)
-export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null };
+export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null, gasBySea: null };
+// Can gas go by sea between these two (LNG terminals at both ends)? energy.js answers; without it, yes
+export const lngOk = (s, from, to) => cargoHooks.gasBySea?.(s, from, to) ?? true;
 import { STOCK_WEEKS } from './setup.js';
 import { periodOf } from './deals.js';
 import {
@@ -266,6 +268,15 @@ function seaWeeks(s, a, b) {
 
 // How a cargo would travel: prefer a short land route, else the sea. Cached for the week.
 const routeCache = { week: -1, seed: null, map: new Map() };
+// The way a cargo of this resource can go: as routeFor, but gas crosses the sea only as LNG, from a seller with an
+// export terminal to a buyer with an import terminal (by land or pipeline it needs neither)
+export function cargoRoute(s, from, to, res) {
+  const route = routeFor(s, from, to);
+  if (route && res === 'gas' && route.mode === 'sea' && !lngOk(s, from, to)) return null;
+  return route;
+}
+const NO_LNG = 'Gas crosses the sea only as LNG: the seller needs an export terminal and the buyer an import terminal (Market → Oil & pipelines).';
+
 export function routeFor(s, from, to) {
   if (routeCache.week !== s.week || routeCache.seed !== s) { routeCache.week = s.week; routeCache.seed = s; routeCache.map = new Map(); }
   const key = `${from}>${to}`;
@@ -312,7 +323,7 @@ export function topSellers(s, cid, r, asks = byResource(s, 'ask')[r]) {
   // With no one selling openly, more of those who would go around sanctions
   const shady = list.filter((x) => x.covert).slice(0, open.length ? 3 : 6);
   return [...open, ...shady].map((x) => {
-    const route = routeFor(s, x.id, cid);
+    const route = cargoRoute(s, x.id, cid, r);
     return { ...x, price: Number(x.price.toPrecision(6)), route: route ? { mode: route.mode, weeks: route.weeks, straits: route.straits, transit: route.transit } : null };
   });
 }
@@ -448,7 +459,7 @@ function planBuy(s, bid, { only = null, cap = Infinity } = {}) {
     if (qty <= EPS) continue;
     const unit = a.seq < bid.seq ? to : bid.price;
     if (bid.ai && qty * unit < MIN_FILL && qty < left - EPS) continue;
-    const route = routeFor(s, a.by, bid.by);
+    const route = cargoRoute(s, a.by, bid.by, bid.res);
     if (!route) continue;
     plan.push({ ask: a, bid, qty, unit, t, route });
     left -= qty;
@@ -472,7 +483,7 @@ function planSell(s, ask, { only = null, cap = Infinity } = {}) {
   let left = available(s, ask);
   for (const { b, t, unit } of quotes) {
     if (left <= EPS || plan.length >= cap) break;
-    const route = routeFor(s, ask.by, b.by);
+    const route = cargoRoute(s, ask.by, b.by, ask.res);
     if (!route) continue;
     const qty = Math.min(left, b.qty);
     plan.push({ ask, bid: b, qty, unit, t, route });
@@ -638,6 +649,7 @@ export function buy(s, c, { res, qty, from, order, covert = false, private: quie
     if (!t.qty) return `${nameOf(s, seller)}: ${t.why}`;
     if (t.covert && !covert) return `${nameOf(s, seller)} is under sanctions with you. Tick "through intermediaries" to buy around them.`;
     if (!routeFor(s, seller, c.id)) return `There is no way to ship it: no open sea lane or land route from ${nameOf(s, seller)}.`;
+    if (!cargoRoute(s, seller, c.id, res)) return NO_LNG;
   }
   const bid = { id: 'now', side: 'bid', res, by: c.id, qty, price: Number(limit) > 0 ? Number(limit) : Infinity, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
   const plan = planBuy(s, bid, { only: order ?? seller });
@@ -730,9 +742,10 @@ export function exchangeView(s, cid) {
         if (x.mine) { open.push(x); continue; }
         if (!x.why && open.filter((y) => !y.mine).length < 12) {
           const o = sides[side][r].find((y) => y.id === x.id);
-          const route = side === 'ask' ? routeFor(s, o.by, cid) : routeFor(s, cid, o.by);
+          const [from, to] = side === 'ask' ? [o.by, cid] : [cid, o.by];
+          const route = cargoRoute(s, from, to, r);
           if (route) { x.route = { mode: route.mode, weeks: route.weeks }; open.push(x); continue; }
-          x.why = 'No open sea lane or land route.';
+          x.why = routeFor(s, from, to) ? NO_LNG : 'No open sea lane or land route.';
         }
         if (x.why && shut.length < 4) shut.push(x);
       }
@@ -902,7 +915,7 @@ function driveNews(s, r, d, move, pool) {
 // dealIn, dealOut: agreements, paid on delivery
 // tollIn, tollOut, pipeIn, pipeOut: strait tolls and pipeline transit fees
 // refund: payments that came back when a cargo was stopped
-function book(s, id, key, v, r = null, qty = 0) {
+export function book(s, id, key, v, r = null, qty = 0) {
   const c = s.countries[id];
   if (!c?.human || !(Math.abs(v) > 0 || Math.abs(qty) > 0)) return;
   const L = (c.ledger ??= { weeks: [], lost: [] });
@@ -925,24 +938,6 @@ function logCargo(s, id, x) {
   if (L.lost.length > LOST_KEEP) L.lost.splice(0, L.lost.length - LOST_KEEP);
 }
 
-// Pipeline transit fees (energy.js keeps only each pipeline's running total): what changed hands this week, split
-// between those who pay for the pipeline and the countries it crosses
-function pipelineFees(s) {
-  const ex = s.exchange;
-  const first = !ex.pipePaid;
-  ex.pipePaid ??= {};
-  for (const p of s.pipelines ?? []) {
-    const paid = p.paid ?? 0;
-    const delta = first ? 0 : paid - (ex.pipePaid[p.id] ?? 0);
-    ex.pipePaid[p.id] = paid;
-    if (!(delta > 0)) continue;
-    const payers = Object.entries(p.payers ?? { [p.by]: 1 }).filter(([id]) => s.countries[id]);
-    const total = payers.reduce((n, [, x]) => n + x, 0) || 1;
-    for (const [id, x] of payers) book(s, id, 'pipeOut', (delta * x) / total);
-    const hosts = (p.transit ?? []).filter((id) => s.countries[id] && !payers.some(([x]) => x === id));
-    for (const id of hosts) book(s, id, 'pipeIn', delta / hosts.length);
-  }
-}
 
 /* ---------- Computer-run traders with a purpose ---------- */
 
@@ -1267,7 +1262,6 @@ export function tradeTick(s) {
   s.dealArrivals = [];
   for (const st of Object.values(s.chokepoints)) st.patrols ??= {};
   exchangeTick(s);
-  pipelineFees(s);
   for (const sh of s.shipments) {
     if (sh.done) continue;
     sh.left -= 1;

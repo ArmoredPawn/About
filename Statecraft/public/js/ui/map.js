@@ -16,7 +16,7 @@ import { LandView } from './land-view.js';
 
 // The real pipelines' routes; ones agreed during the game carry their own (state.pipelines[].def)
 const PIPE_DEFS = Object.fromEntries([...PIPELINES, ...PIPELINE_PROJECTS].map((p) => [p.id, p]));
-import { svg, colorOf, RES_COLORS, RES_LETTERS, regionName } from './dom.js';
+import { svg, colorOf, RES_COLORS, RES_LETTERS, regionName, nationName } from './dom.js';
 
 const W = MAP_SIZE.w;
 const H = MAP_SIZE.h;
@@ -313,7 +313,9 @@ export class WorldMap {
   }
 
   // Oil (amber) and gas (blue) pipelines; dashed while shut, closed, cut by war, wrecked or still being built.
-  // Ones agreed during the game carry their own route; a stretch under the sea is drawn finer and paler.
+  // Ones agreed during the game carry their own route; a stretch under the sea is drawn finer and paler. The more a
+  // pipeline carries (a large one, or one that has been enlarged) the thicker it is drawn. LNG terminals are small
+  // diamonds on the coast: filled for export, hollow for import.
   #drawPipelines() {
     const s = this.state;
     const unit = this.#unit();
@@ -325,6 +327,7 @@ export class WorldMap {
       if (pts.length < 2) continue;
       const color = d.res === 'gas' ? '#5ec3e6' : '#d89a3a';
       const live = p.status === 'open' && p.flowing;
+      const thick = Math.max(0.85, Math.min(1.7, 0.75 + (p.share ?? d.share ?? 0.2) * 1.5));
       const state = p.status === 'building' ? `being built, ${p.left} weeks left` : p.status === 'sabotaged' ? 'wrecked by sabotage' : p.status === 'shut' ? 'shut' : p.closed?.length ? 'closed by a country it crosses' : live ? 'flowing' : 'cut by war';
       const title = `${d.name} pipeline (${d.res}${d.seaKm ? ', partly under the sea' : ''}): ${state}`;
       // Runs of land and of sea, each its own line; copies either side where it crosses the Pacific edge
@@ -342,13 +345,34 @@ export class WorldMap {
           const path = run.pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x + shift} ${y}`).join('');
           out.push(svg('path', {
             class: `pipeline${run.wet ? ' undersea' : ''}`, d: path, stroke: color,
-            'stroke-width': ((live ? 2.2 : 1.6) * (run.wet ? 0.75 : 1)) / unit, 'stroke-opacity': (live ? 0.85 : 0.5) * (run.wet ? 0.7 : 1),
+            'stroke-width': ((live ? 2.2 : 1.6) * thick * (run.wet ? 0.75 : 1)) / unit, 'stroke-opacity': (live ? 0.85 : 0.5) * (run.wet ? 0.7 : 1),
             'stroke-dasharray': live ? (run.wet ? `${6 / unit} ${2 / unit}` : null) : `${4 / unit} ${3 / unit}`,
           }, svg('title', {}, title)));
         }
       }
     }
+    out.push(...this.#lngMarkers(unit));
     this.gLines.replaceChildren(...out);
+  }
+
+  // LNG terminals: a diamond at each one's province, export ones filled and set a little to the right
+  #lngMarkers(unit) {
+    const s = this.state;
+    const out = [];
+    for (const [cid, list] of Object.entries(s.lng ?? {})) {
+      for (const t of list) {
+        const g = GEO[t.at];
+        if (!g) continue;
+        const r = 3.2 / unit;
+        const x = g.x + (t.kind === 'export' ? 3.5 / unit : -3.5 / unit);
+        const y = g.y + 4 / unit;
+        const state = t.left > 0 ? `being built, ${t.left} weeks left` : t.works ? 'working' : 'lost';
+        out.push(svg('path', {
+          class: `lng-terminal ${t.kind}${t.left > 0 || !t.works ? ' idle' : ''}`, d: `M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`, 'stroke-width': 1 / unit,
+        }, svg('title', {}, `${nationName(s, cid)}: LNG ${t.kind} terminal, ${regionName(t.at)} (${state})`)));
+      }
+    }
+    return out;
   }
 
   // Cargoes at sea: each shipment's real route between the seller's and the buyer's ports (round the land and
