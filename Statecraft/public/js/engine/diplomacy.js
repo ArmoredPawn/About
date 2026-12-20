@@ -1,7 +1,10 @@
 // Diplomacy: war and peace, alliances, treaties, deals, sanctions, the straits and the UN Security Council.
 
 import { secretPactFound } from './cargo.js';
-import { dealTerms, termsProblem } from './deals.js';
+import {
+  dealTerms, termsProblem, packageTerms, packageProblem, packageSentence, asPackage, TREATY_PARTS, MAX_ROUNDS, COUNTERABLE,
+  COUNTER_KINDS, WEAPON_NAMES,
+} from './deals.js';
 import { startDeal, dealsTick, dealText } from './agreements.js';
 import { regimeChange } from './coups.js';
 import { RESOURCE_INFO } from './data/regions.js';
@@ -11,7 +14,7 @@ import {
   P5, clamp, news, alert, nameOf, nation, isMinor, alive, atWar, allied, enemiesOf, alliancesOf, treaty, rel, addRel,
   setRel, nextId, money, warBetween, warCaseMade, warCasePending,
 } from './core.js';
-import { orderArmy, blockers, route } from './military.js';
+import { orderArmy, blockers, route, freeForces } from './military.js';
 
 const regionName = (id) => REGION_NAMES[id] ?? id;
 export const PROPOSAL_WEEKS = 4;
@@ -23,6 +26,7 @@ export const PROPOSALS = {
   nap: 'Non-aggression pact',
   access: 'Military access',
   deal: 'Resource agreement',
+  package: 'Package deal',
   loan: 'Loan',
   peace: 'Peace treaty',
   joinWar: 'Join the war',
@@ -208,7 +212,7 @@ export function propose(s, from, to, kind, terms = {}, system = false) {
   if (kind === 'callToArms' && !system) return 'Ask for help with a request to join the war.';
   if (!alive(s, to) || !s.countries[to]) return 'You can only make proposals to a country with a government.';
   if (from === to) return 'Pick another country.';
-  if (kind === 'deal') terms = dealTerms(terms);
+  terms = cleanTerms(kind, terms, from);
   const dup = Object.values(s.proposals).find((p) => p.from === from && p.to === to && p.kind === kind && JSON.stringify(p.terms) === JSON.stringify(terms));
   if (dup) return 'That proposal is already waiting for an answer.';
   const err = system ? null : validate(s, from, to, kind, terms);
@@ -216,6 +220,56 @@ export function propose(s, from, to, kind, terms = {}, system = false) {
   const id = nextId(s, 'p');
   s.proposals[id] = { id, from, to, kind, terms, week: s.week, expires: s.week + PROPOSAL_WEEKS };
   alert(s, to, `${nameOf(s, from)} proposes: ${describe(s, s.proposals[id])}`, 'proposal', { proposal: id });
+  return null;
+}
+
+// Terms as the engine keeps them: resource agreements and packages cleaned up, a loan naming its lender if it is
+// not the side proposing it
+function cleanTerms(kind, terms, from) {
+  if (kind === 'deal') return dealTerms(terms);
+  if (kind === 'package') return packageTerms(terms);
+  if (kind === 'loan') {
+    const out = { ...terms };
+    if (out.lender == null || out.lender === from) delete out.lender;
+    return out;
+  }
+  return terms;
+}
+
+// A resource agreement in which the buyer has asked the seller to name the price
+const asksPrice = (p) => p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '');
+
+/* ---------- Counter-offers ---------- */
+
+// The side a proposal was sent to answers it with terms of its own: the proposal goes back the other way, with
+// the earlier offers kept so both can see how the talks went. A resource agreement, a loan, a treaty or a package
+// can be countered with a resource agreement, a loan or a package, up to MAX_ROUNDS times in all; each counter-offer
+// gives the other side the usual four weeks to answer.
+export function counter(s, cid, id, { kind, terms } = {}) {
+  const p = s.proposals[id];
+  if (!p || p.to !== cid) return 'That proposal is no longer open.';
+  if (!COUNTERABLE.includes(p.kind)) return 'This proposal can only be accepted or declined.';
+  const round = p.round ?? 0;
+  if (round >= MAX_ROUNDS) return `After ${MAX_ROUNDS} counter-offers the talks are at an end: accept or decline.`;
+  kind ??= COUNTER_KINDS.includes(p.kind) ? p.kind : 'package';
+  if (!COUNTER_KINDS.includes(kind)) return 'A counter-offer is a resource agreement, a loan or a package.';
+  terms = terms && typeof terms === 'object' ? terms : {};
+  // A loan countered with a loan keeps its lender unless the counter names another
+  if (kind === 'loan') terms = { ...terms, lender: terms.lender ?? (p.kind === 'loan' ? p.terms.lender ?? p.from : p.from) };
+  terms = cleanTerms(kind, terms, cid);
+  const same = asksPrice({ kind, terms }) === asksPrice(p) && JSON.stringify(asPackage(kind, terms, cid)) === JSON.stringify(asPackage(p.kind, p.terms, p.from));
+  if (same) return 'Change something to make a counter-offer, or accept it as it is.';
+  if (asksPrice({ kind, terms }) && round + 1 >= MAX_ROUNDS) return 'There is no round left for them to name a price: set one.';
+  const err = validate(s, cid, p.from, kind, terms);
+  if (err) return err;
+  const named = asksPrice(p) && kind === 'deal';
+  p.talks ??= [{ by: p.from, kind: p.kind, terms: p.terms, w: p.week }];
+  p.talks.push({ by: cid, kind, terms, w: s.week });
+  Object.assign(p, { from: cid, to: p.from, kind, terms, round: round + 1, week: s.week, expires: s.week + PROPOSAL_WEEKS });
+  const left = MAX_ROUNDS - p.round;
+  const after = left ? ' Accept, decline or counter it in Diplomacy, Proposals.' : ' That was the last counter-offer: accept or decline it.';
+  if (named) alert(s, p.to, `${nameOf(s, cid)} named its price for the private ${RESOURCE_INFO[terms.res]?.name.toLowerCase() ?? ''} agreement: ${money(Number(terms.price) || 0)}${terms.every === 'once' ? '' : ' a delivery'}.${after}`, 'proposal', { proposal: id });
+  else alert(s, p.to, `${nameOf(s, cid)} answers with a counter-offer: ${describe(s, p)}.${after}`, 'proposal', { proposal: id });
   return null;
 }
 
@@ -262,10 +316,15 @@ function validate(s, from, to, kind, t) {
     }
     case 'loan': {
       const amount = Number(t.amount);
-      if (!(amount > 0) || amount > a.treasury) return `You can lend up to ${money(a.treasury)} from your reserves.`;
+      const lender = t.lender ?? from;
+      if (lender !== from && lender !== to) return 'Choose who lends.';
+      if (lender === from) { if (!(amount > 0) || amount > a.treasury) return `You can lend up to ${money(a.treasury)} from your reserves.`; }
+      else if (!(amount > 0)) return 'Set how much is lent.';
+      else if (amount > b.treasury) return `${b.name} can lend at most ${money(b.treasury)} from its reserves.`;
       if (!(t.years >= 1 && t.years <= 30) || !(t.rate >= 0 && t.rate <= 25)) return 'Loans run 1 to 30 years at 0–25% interest.';
       return null;
     }
+    case 'package': return packageInvalid(s, from, to, packageTerms(t));
     case 'peace': {
       if (!atWar(s, from, to)) return 'You are not at war with them.';
       for (const c of t.cede ?? []) {
@@ -299,6 +358,37 @@ function validate(s, from, to, kind, t) {
   }
 }
 
+// Why a package can't go ahead, part by part: the goods (as for a resource agreement), the money each side pays
+// or lends at signing (it must have it), the weapons handed over (from what is not with an army), and treaties
+// the two do not have already
+function packageInvalid(s, from, to, t) {
+  const bad = packageProblem(t, from, to);
+  if (bad) return bad;
+  if (atWar(s, from, to)) return 'You are at war with them.';
+  const due = { [from]: 0, [to]: 0 };
+  for (const x of t.parts) {
+    if (x.kind === 'goods') {
+      const exclusive = s.treaties.find((d) => d.kind === 'deal' && d.a === x.seller && d.res === x.res && d.exclusive && !d.done);
+      if (exclusive) return `${nameOf(s, x.seller)} has promised all its ${RESOURCE_INFO[x.res].name.toLowerCase()} to ${nameOf(s, exclusive.b)}.`;
+    } else if (x.kind === 'money' || x.kind === 'loan') {
+      due[x.from] += x.amount;
+    } else if (x.kind === 'arms') {
+      const c = s.countries[x.from];
+      const have = { tanks: Math.floor(freeForces(s, c).tanks), aircraft: Math.floor(c.aircraft ?? 0), missiles: Math.floor(c.missiles ?? 0) };
+      for (const k of ['tanks', 'aircraft', 'missiles']) {
+        if (x[k] > have[k]) return `${c.name} has ${have[k] ? `only ${have[k].toLocaleString('en')}` : 'no'} ${WEAPON_NAMES[k][1]} to hand over${k === 'tanks' ? ' (tanks with its armies stay with them)' : ''}.`;
+      }
+    } else if (TREATY_PARTS[x.kind] && treaty(s, x.kind, from, to)) {
+      return `${s.countries[from].name} and ${s.countries[to].name} already have ${TREATY_PARTS[x.kind]}.`;
+    }
+  }
+  for (const id of [from, to]) {
+    const c = s.countries[id];
+    if (due[id] > c.treasury + 1e-9) return `${c.name} can't find ${money(due[id])} at signing (money up front and loans): it holds ${money(Math.max(0, c.treasury))} in reserves.`;
+  }
+  return null;
+}
+
 // Secret agreements say so
 export function describe(s, p) {
   const text = describeTerms(s, p);
@@ -316,7 +406,10 @@ function describeTerms(s, p) {
       const d = dealTerms(t);
       return dealText(s, { ...d, a: d.seller, b: d.seller === p.from ? p.to : p.from });
     }
-    case 'loan': return `a loan of ${money(Number(t.amount))} over ${t.years} years at ${t.rate}%`;
+    case 'loan': return t.lender != null && t.lender !== p.from
+      ? `a loan from ${nameOf(s, t.lender)} of ${money(Number(t.amount))} over ${t.years} years at ${t.rate}%`
+      : `a loan of ${money(Number(t.amount))} over ${t.years} years at ${t.rate}%`;
+    case 'package': return `a package: ${packageSentence(packageTerms(t), { a: p.from, b: p.to, name: (id) => nameOf(s, id), money })}`;
     case 'peace': {
       const parts = [];
       if (t.armistice) parts.push('an armistice along the current front');
@@ -372,15 +465,11 @@ function resumeMarch(s, p) {
 export function respond(s, cid, id, accept, { price } = {}) {
   const p = s.proposals[id];
   if (!p || p.to !== cid) return 'That proposal is no longer open.';
-  // A buyer asked us to name our price for a private deal: our answer goes back to them as an offer
-  if (accept && p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '')) {
+  // A buyer asked us to name our price for a private deal: our answer is a counter-offer with the price in it
+  if (accept && asksPrice(p)) {
     price = price == null || price === '' ? NaN : Number(price);
     if (!(price >= 0) || !Number.isFinite(price)) return 'Name a price for each delivery.';
-    delete s.proposals[id];
-    const err = propose(s, cid, p.from, 'deal', { ...p.terms, price: Math.round(price * 10000) / 10000 });
-    if (err) return err;
-    alert(s, p.from, `${nameOf(s, cid)} named its price for the private ${RESOURCE_INFO[p.terms.res]?.name.toLowerCase() ?? ''} agreement: ${money(price)}${p.terms.every === 'once' ? '' : ' a delivery'}. Accept or decline it in Diplomacy, Proposals.`, 'proposal');
-    return null;
+    return counter(s, cid, id, { kind: 'deal', terms: { ...p.terms, price: Math.round(price * 10000) / 10000 } });
   }
   delete s.proposals[id];
   // A call to arms that no longer stands (the war is over) can't be honoured, nor is refusing it a betrayal
@@ -392,7 +481,8 @@ export function respond(s, cid, id, accept, { price } = {}) {
   const from = nameOf(s, p.from);
   const to = nameOf(s, p.to);
   if (!accept) {
-    if (p.kind === 'access') alert(s, p.from, `${to} refused our troops passage. They can't march across ${to}: they will go round by sea instead, or a war against it opens the way (Diplomacy, or its provinces on the map).`, 'warn', { country: p.to });
+    if ((p.round ?? 0) > 0 && COUNTERABLE.includes(p.kind)) alert(s, p.from, `${to} walked away from the talks, turning down our last offer: ${describe(s, p)}.`, 'warn');
+    else if (p.kind === 'access') alert(s, p.from, `${to} refused our troops passage. They can't march across ${to}: they will go round by sea instead, or a war against it opens the way (Diplomacy, or its provinces on the map).`, 'warn', { country: p.to });
     else alert(s, p.from, `${to} declined: ${describe(s, p)}.`, 'warn');
     if (p.kind === 'callToArms') {
       const c = s.countries[cid];
@@ -425,35 +515,21 @@ export function respond(s, cid, id, accept, { price } = {}) {
       else news(s, `${from} and ${to} form ${t.kind === 'military' ? 'a military alliance' : 'a trade bloc'}: ${name}.`, 'diplomacy', [p.from, p.to]);
       break;
     }
-    case 'fta': case 'nap': case 'access': {
-      const pact = { id: nextId(s, 't'), kind: p.kind, a: p.from, b: p.to, since: s.week, until: s.week + 99999, secret: Boolean(t?.secret) };
-      s.treaties.push(pact);
-      addRel(s, p.from, p.to, p.kind === 'fta' ? 12 : 8);
-      // A secret one makes no headlines: only spies inside either country find out (and neutral ones may tell)
-      if (pact.secret) secretPactFound(s, pact);
-      else if (!(p.kind === 'fta' && s.countries[p.from]?.minor && s.countries[p.to]?.minor)) {
-        news(s, `${from} and ${to} sign ${p.kind === 'fta' ? 'a free trade agreement' : p.kind === 'nap' ? 'a non-aggression pact' : 'a military access agreement'}.`, 'diplomacy', [p.from, p.to]);
-      }
+    case 'fta': case 'nap': case 'access':
+      signPact(s, p.kind, p.from, p.to, Boolean(t?.secret));
       if (p.kind === 'access') resumeMarch(s, p);
       break;
-    }
     case 'deal':
       startDeal(s, p);
       break;
     case 'loan': {
-      const lender = s.countries[p.from];
-      const borrower = s.countries[p.to];
-      const amount = Number(t.amount);
-      lender.treasury -= amount;
-      borrower.treasury += amount;
-      const yearly = amount * (t.rate / 100) / (1 - Math.pow(1 + t.rate / 100, -t.years)) || amount / t.years;
-      const loan = { id: nextId(s, 't'), kind: 'loan', a: p.from, b: p.to, payment: yearly / 52, since: s.week, until: s.week + t.years * 52, secret: Boolean(t.secret), amount };
-      s.treaties.push(loan);
-      addRel(s, p.from, p.to, 10);
-      if (loan.secret) secretPactFound(s, loan);
-      else news(s, `${from} lends ${to} ${money(amount)}.`, 'trade', [p.from, p.to]);
+      const lender = t.lender ?? p.from;
+      signLoan(s, lender, lender === p.from ? p.to : p.from, t, Boolean(t.secret));
       break;
     }
+    case 'package':
+      signPackage(s, p);
+      break;
     case 'peace':
       makePeace(s, p.from, p.to, t);
       break;
@@ -469,6 +545,73 @@ export function respond(s, cid, id, accept, { price } = {}) {
     }
   }
   return null;
+}
+
+// Free trade, a non-aggression pact or military access, signed. quiet: part of a package, which makes its own
+// headline.
+function signPact(s, kind, a, b, secret, quiet = false) {
+  const pact = { id: nextId(s, 't'), kind, a, b, since: s.week, until: s.week + 99999, secret };
+  s.treaties.push(pact);
+  addRel(s, a, b, kind === 'fta' ? 12 : 8);
+  // A secret one makes no headlines: only spies inside either country find out (and neutral ones may tell)
+  if (pact.secret) secretPactFound(s, pact);
+  else if (!quiet && !(kind === 'fta' && s.countries[a]?.minor && s.countries[b]?.minor)) {
+    news(s, `${nameOf(s, a)} and ${nameOf(s, b)} sign ${kind === 'fta' ? 'a free trade agreement' : kind === 'nap' ? 'a non-aggression pact' : 'a military access agreement'}.`, 'diplomacy', [a, b]);
+  }
+  return pact;
+}
+
+// The money changes hands at once; the borrower repays it, with interest, in the budget each week
+function signLoan(s, from, to, t, secret, quiet = false) {
+  const amount = Number(t.amount);
+  const rate = Number(t.rate);
+  const years = Number(t.years);
+  s.countries[from].treasury -= amount;
+  s.countries[to].treasury += amount;
+  const yearly = amount * (rate / 100) / (1 - Math.pow(1 + rate / 100, -years)) || amount / years;
+  const loan = { id: nextId(s, 't'), kind: 'loan', a: from, b: to, payment: yearly / 52, since: s.week, until: s.week + years * 52, secret, amount };
+  s.treaties.push(loan);
+  addRel(s, from, to, 10);
+  if (loan.secret) secretPactFound(s, loan);
+  else if (!quiet) news(s, `${nameOf(s, from)} lends ${nameOf(s, to)} ${money(amount)}.`, 'trade', [from, to]);
+  return loan;
+}
+
+// A package deal: every part takes effect together. Goods become resource agreements of their own (sailing on their
+// own schedules, tied together so cancelling one cancels the package's other deliveries too), money up front and
+// weapons change hands at once, a loan is paid out, and the treaties are signed.
+function signPackage(s, p) {
+  const t = packageTerms(p.terms);
+  const pkg = nextId(s, 'pk');
+  const other = (id) => (id === p.from ? p.to : p.from);
+  for (const x of t.parts) {
+    switch (x.kind) {
+      case 'goods': {
+        const { kind, ...terms } = x;
+        void kind;
+        startDeal(s, { from: p.from, to: p.to, terms: { ...terms, secret: t.secret } }, { pkg, quiet: true });
+        break;
+      }
+      case 'money':
+        s.countries[x.from].treasury -= x.amount;
+        s.countries[other(x.from)].treasury += x.amount;
+        break;
+      case 'loan':
+        signLoan(s, x.from, other(x.from), x, t.secret, true).pkg = pkg;
+        break;
+      case 'arms': {
+        const giver = s.countries[x.from];
+        const taker = s.countries[other(x.from)];
+        for (const k of ['tanks', 'aircraft', 'missiles']) { giver[k] -= x[k]; taker[k] = (taker[k] ?? 0) + x[k]; }
+        break;
+      }
+      default:
+        if (TREATY_PARTS[x.kind]) signPact(s, x.kind, p.from, p.to, t.secret, true).pkg = pkg;
+    }
+  }
+  const text = packageSentence(t, { a: p.from, b: p.to, name: (id) => nameOf(s, id), money });
+  if (!t.secret) news(s, `${nameOf(s, p.from)} and ${nameOf(s, p.to)} agree a package deal: ${text}.`, 'trade', [p.from, p.to]);
+  else for (const id of [p.from, p.to]) alert(s, id, `Our private package with ${nameOf(s, other(id))} is signed: ${text}.`, 'good');
 }
 
 /* ---------- Alliances ---------- */

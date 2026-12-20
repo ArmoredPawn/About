@@ -5,7 +5,7 @@ import { RESOURCE_INFO } from '../../engine/data/regions.js';
 import { TECH_FIELDS, CHOKEPOINTS } from '../../engine/data/world.js';
 import { modal, numberField, selectField, confirmBox } from '../dialogs.js';
 import { proposalCard } from './overview.js';
-import { describeProposal } from '../describe.js';
+import { describeProposal, talksLines } from '../describe.js';
 import { warNotice, caseMade, justifyDialog } from '../attack.js';
 import { armAndFund, aidDialog as armDialog } from './proxy.js';
 import { fmtQty } from '../../engine/trade.js';
@@ -118,6 +118,7 @@ export function dossier(ctx, id) {
         atWar ? null : h('button.btn.small', { onclick: () => ctx.send({ type: 'propose', to: id, kind: 'access', terms: { secret: Boolean(ctx.ui.secretPropose) } }) }, 'Military access'),
         !atWar && myAlliances.length ? h('button.btn.small', { onclick: () => inviteDialog(ctx, id, myAlliances) }, 'Invite to an existing alliance…') : null,
         atWar ? null : h('button.btn.small', { onclick: () => dealDialog(ctx, { partner: id }) }, 'Resource agreement…'),
+        atWar ? null : h('button.btn.small', { title: 'Several things at once: goods either way, money, a loan, weapons and treaties, signed together', onclick: () => dealDialog(ctx, { partner: id, empty: true }) }, 'Package deal…'),
         atWar ? null : h('button.btn.small', { onclick: () => loanDialog(ctx, id) }, 'Offer a loan…'),
         !atWar && myWars.length ? h('button.btn.small', { onclick: () => joinWarDialog(ctx, id, myWars) }, 'Ask to join our war…') : null,
         atWar ? h('button.btn.small.primary', { onclick: () => peaceDialog(ctx, id) }, 'Offer peace…') : null)),
@@ -344,7 +345,17 @@ function proposals(ctx) {
   const outgoing = s.proposals.filter((p) => p.from === s.me);
   return h('div',
     h('div.section', h('h3', 'Waiting for your answer'), incoming.length ? h('div.list', incoming.map((p) => proposalCard(ctx, p))) : h('div.empty', 'Nothing waiting.')),
-    h('div.section', h('h3', 'Sent by you'), outgoing.length ? h('div.list', outgoing.map((p) => h('div.item', h('div.item-head', flag(p.to), h('span.name', nationName(s, p.to)), h('span.muted.small', `until week ${p.expires}`)), h('div.meta', describeProposal(s, p))))) : h('div.empty', 'None. Open a country to propose a deal.')));
+    h('div.section', h('h3', 'Sent by you'), outgoing.length ? h('div.list', outgoing.map((p) => sentCard(ctx, p))) : h('div.empty', 'None. Open a country to propose a deal.')));
+}
+
+// A proposal (or counter-offer) of ours waiting for an answer, with the talks so far
+function sentCard(ctx, p) {
+  const s = ctx.state;
+  const lines = talksLines(s, p);
+  return h('div.item',
+    h('div.item-head', flag(p.to), h('span.name', nationName(s, p.to)), p.round ? h('span.chip.accent', `Our counter-offer ${p.round}`) : null, h('span.muted.small', `until week ${p.expires}`)),
+    h('div.meta', describeProposal(s, p)),
+    lines.length ? h('ol.deal-talks', lines.map((x) => h('li', x))) : null);
 }
 
 /* ---------- Alliances ---------- */

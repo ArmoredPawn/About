@@ -8,7 +8,7 @@ import { markets } from './markets.js';
 import { pactsSpied } from './diplomacy.js';
 import { RAIL, railCost } from '../../engine/rail.js';
 import { dealDialog } from '../deal-dialog.js';
-import { describeProposal } from '../describe.js';
+import { describeProposal, talksLines } from '../describe.js';
 import { freeToCancel, volumeText, goodsText, scheduleText, paymentText, dealSentence } from '../../engine/deals.js';
 
 const SPEND = [
@@ -283,7 +283,7 @@ function trade(ctx) {
   const blocs = s.alliances.filter((a) => a.kind === 'economic' && a.members.includes(me));
   const deals = s.treaties.filter((t) => t.kind === 'deal' && (t.a === me || t.b === me)).sort((x, y) => Number(Boolean(x.done)) - Number(Boolean(y.done)) || (x.next ?? 0) - (y.next ?? 0));
   const money_ = s.treaties.filter((t) => (t.kind === 'loan' || t.kind === 'reparations') && (t.a === me || t.b === me));
-  const asked = s.proposals.filter((p) => p.kind === 'deal' && p.from === me);
+  const asked = s.proposals.filter((p) => ['deal', 'package'].includes(p.kind) && p.from === me);
   const sanctionsOnMe = s.sanctions.filter((k) => k.endsWith(`>${me}`)).map((k) => k.split('>')[0]);
   const mySanctions = s.sanctions.filter((k) => k.startsWith(`${me}>`)).map((k) => k.split('>')[1]);
   const tariffs = Object.entries(s.tariffs).filter(([k]) => k.startsWith(`${me}>`) || k.endsWith(`>${me}`));
@@ -291,9 +291,9 @@ function trade(ctx) {
   return h('div',
     h('div.section',
       h('div.row.between', { style: { alignItems: 'center' } }, h('h3', 'Resource agreements'), h('button.btn.small.primary', { onclick: () => dealDialog(ctx) }, 'New agreement…')),
-      h('p.muted.small', 'Buy or sell a resource with another country: once, or every week, two weeks, month, quarter or year, for a set number of deliveries or until cancelled, paid in money or in goods. Public or private.'),
+      h('p.muted.small', 'Buy or sell a resource with another country: once, or every week, two weeks, month, quarter or year, for a set number of deliveries or until cancelled, paid in money or in goods. Public or private. Add more parts to make it a package: goods the other way, money up front, a loan, weapons, a treaty. Offers can be countered, and countered back.'),
       deals.length ? h('div.list', { style: { marginTop: '8px' } }, deals.map((t) => dealCard(ctx, t))) : h('div.empty', { style: { marginTop: '8px' } }, 'No agreements yet. Start one here, or from a country\'s page in Diplomacy.'),
-      asked.length ? h('div', { style: { marginTop: '8px' } }, h('div.faint.small', 'Waiting for an answer'), h('div.list', { style: { marginTop: '4px' } }, asked.map((p) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, describeProposal(s, p)), h('div.meta', `${nationName(s, p.to)} has until week ${p.expires} to answer.`))))) : null),
+      asked.length ? h('div', { style: { marginTop: '8px' } }, h('div.faint.small', 'Waiting for an answer'), h('div.list', { style: { marginTop: '4px' } }, asked.map((p) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, describeProposal(s, p)), h('div.meta', `${p.round ? `Our counter-offer ${p.round}: ` : ''}${nationName(s, p.to)} has until week ${p.expires} to answer.`), talksLines(s, p).length ? h('ol.deal-talks', talksLines(s, p).map((x) => h('li', x))) : null)))) : null),
     h('div.section', h('h3', 'Trade blocs'), blocs.length ? h('div.list', blocs.map((b) => h('div.item', h('div.item-head', h('span.name', b.name), h('span.muted.small', `${b.members.length} members`))))) : h('div.empty', 'Not in a trade bloc. Create one from Diplomacy.')),
     h('div.section', h('h3', 'Free trade agreements'), flagList(ftas)),
     h('div.section', h('h3', 'Loans and reparations'), money_.length ? h('div.list', money_.map((t) => h('div.item', h('div.meta', { style: { color: 'var(--ink)' } }, dealText(s, t)), h('div.meta', `until week ${t.until}`)))) : h('div.empty', 'None. Offer a loan from a country\'s page in Diplomacy.')),
@@ -338,7 +338,8 @@ function dealCard(ctx, t) {
     h('div.item-head', flag(other), h('span.name', selling ? `We sell ${nationName(s, other)} ${what}` : `${nationName(s, other)} sells us ${what}`),
       h('span.chip', { class: secret ? 'warn' : '', title: secret ? 'Private: only spies inside either country, spy satellites, and warships that come very close can see its convoys' : t.exposed ? 'It was private, until someone told the world' : 'Public: announced, and its convoys are on every map' }, secret ? 'Private' : t.exposed ? 'Exposed' : 'Public'),
       t.exclusive ? h('span.chip.accent', { title: 'The seller sells this resource to no one else while it lasts' }, 'Exclusive') : null,
-      t.pay === 'goods' ? h('span.chip', 'Barter') : null),
+      t.pay === 'goods' ? h('span.chip', 'Barter') : null,
+      t.pkg ? h('span.chip', { title: 'Part of a package deal: cancelling it cancels the package\'s other deliveries too' }, 'Package') : null),
     h('div.meta', { style: { color: 'var(--ink)' } }, `${goodsText(t.res, t.qty)} ${scheduleText(t)}, ${paymentText(t, money, nationName(s, t.a))}.`),
     h('div.meta', schedule),
     h('div.meta', record),
@@ -360,9 +361,10 @@ async function cancelDeal(ctx, t, free) {
   const s = ctx.state;
   const other = t.a === s.me ? t.b : t.a;
   const open = !t.secret || t.exposed;
-  const text = free
+  const siblings = t.pkg ? s.treaties.filter((x) => x.kind === 'deal' && x.pkg === t.pkg && x !== t && !x.done) : [];
+  const text = `${free
     ? `${nationName(s, other)} let the agreement down lately, so we can walk away without penalty. Convoys already on their way still arrive.`
-    : `${nationName(s, other)} will resent it (relations fall)${open ? ', and breaking a public agreement costs us some standing' : ''}. Convoys already on their way still arrive.`;
+    : `${nationName(s, other)} will resent it (relations fall)${open ? ', and breaking a public agreement costs us some standing' : ''}. Convoys already on their way still arrive.`}${siblings.length ? ` It is part of a package: its other deliveries (${siblings.map((x) => `${RESOURCE_INFO[x.res].name.toLowerCase()} from ${x.a === s.me ? 'us' : nationName(s, x.a)}`).join(', ')}) stop too. Money, weapons, loans and treaties already signed stand.` : ''}`;
   if (await confirmBox(`Cancel our ${RESOURCE_INFO[t.res].name.toLowerCase()} agreement with ${nationName(s, other)}?`, text, { ok: 'Cancel the agreement', danger: !free })) ctx.send({ type: 'dealCancel', id: t.id });
 }
 

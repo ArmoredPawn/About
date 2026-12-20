@@ -155,3 +155,204 @@ export function upgradeDeal(t, week) {
 }
 
 export const newLog = () => ({ sent: 0, delivered: 0, lost: 0, qty: 0, paid: 0, got: 0, short: 0, last: null });
+
+/* ---------- Packages ---------- */
+
+// A package bundles several parts into one agreement, all signed at once: goods either way (each on its own
+// schedule, with money or goods paid for each delivery), money up front, a loan, a handover of weapons, and
+// treaties (free trade, a non-aggression pact, military access). Each part names the side that gives it; treaties
+// bind both. The package as a whole is public or private.
+export const PART_KINDS = ['goods', 'money', 'loan', 'arms', 'fta', 'nap', 'access'];
+export const TREATY_PARTS = { fta: 'a free trade agreement', nap: 'a non-aggression pact', access: 'military access' };
+export const MAX_PARTS = 8;
+// What weapons are worth, in $ billions each (what the factories charge for them)
+export const WEAPON_VALUE = { tanks: 0.008, aircraft: 0.1, missiles: 0.004 };
+export const WEAPON_NAMES = { tanks: ['tank', 'tanks'], aircraft: ['combat aircraft', 'combat aircraft'], missiles: ['missile', 'missiles'] };
+// The interest rate a loan is weighed against: lent for less, it is partly a gift
+export const REF_RATE = 5;
+// Counter-offers either side can make before one of them has to accept or decline
+export const MAX_ROUNDS = 4;
+// Proposals that can be answered with a counter-offer, and what a counter-offer can be
+export const COUNTERABLE = ['deal', 'loan', 'package', 'fta', 'nap', 'access'];
+export const COUNTER_KINDS = ['deal', 'loan', 'package'];
+
+const int = (v) => Math.max(0, Math.round(Number(v) || 0));
+
+// A clean copy of one part
+export function partTerms(x) {
+  if (!x || typeof x !== 'object') return null;
+  switch (x.kind) {
+    case 'goods': {
+      const d = dealTerms(x);
+      delete d.secret;
+      return { kind: 'goods', ...d, price: d.price ?? 0 };
+    }
+    case 'money': return { kind: 'money', from: x.from, amount: round(Number(x.amount)) };
+    case 'loan': return { kind: 'loan', from: x.from, amount: round(Number(x.amount)), years: Math.round(Number(x.years)), rate: Math.round(Number(x.rate) * 100) / 100 };
+    case 'arms': return { kind: 'arms', from: x.from, tanks: int(x.tanks), aircraft: int(x.aircraft), missiles: int(x.missiles) };
+    case 'fta': case 'nap': case 'access': return { kind: x.kind };
+    default: return null;
+  }
+}
+
+// A clean copy of a package's terms
+export function packageTerms(t) {
+  const parts = (Array.isArray(t?.parts) ? t.parts : []).slice(0, MAX_PARTS).map(partTerms).filter(Boolean);
+  return { parts, secret: Boolean(t?.secret) };
+}
+
+// Any proposal that can be negotiated, as a package: a resource agreement is one part, a loan another, a treaty a
+// third. from is the side proposing it (a loan's lender, unless it names another).
+export function asPackage(kind, terms, from) {
+  if (kind === 'package') return packageTerms(terms);
+  if (kind === 'deal') {
+    const d = dealTerms(terms);
+    return { parts: [partTerms({ ...d, kind: 'goods' })], secret: d.secret };
+  }
+  if (kind === 'loan') return { parts: [partTerms({ kind: 'loan', from: terms?.lender ?? from, amount: terms?.amount, years: terms?.years, rate: terms?.rate })], secret: Boolean(terms?.secret) };
+  if (TREATY_PARTS[kind]) return { parts: [{ kind }], secret: Boolean(terms?.secret) };
+  return { parts: [], secret: false };
+}
+
+// The simplest proposal that says the same as a package: one lot of goods is a resource agreement, one loan a
+// loan; anything else stays a package
+export function fromPackage(pkg) {
+  const t = packageTerms(pkg);
+  if (t.parts.length === 1 && t.parts[0].kind === 'goods') {
+    const { kind, ...d } = t.parts[0];
+    void kind;
+    return { kind: 'deal', terms: dealTerms({ ...d, secret: t.secret }) };
+  }
+  if (t.parts.length === 1 && t.parts[0].kind === 'loan') {
+    const l = t.parts[0];
+    return { kind: 'loan', terms: { lender: l.from, amount: l.amount, years: l.years, rate: l.rate, secret: t.secret } };
+  }
+  return { kind: 'package', terms: t };
+}
+
+const partKey = (p) => (p.kind === 'goods' ? `goods:${p.seller}:${p.res}` : TREATY_PARTS[p.kind] ? p.kind : `${p.kind}:${p.from}`);
+
+// Why a package can't be offered between a and b, or null. (What each side can afford, and who is at war, are
+// checked by the engine.)
+export function packageProblem(t, a, b) {
+  if (!t.parts.length) return 'Add at least one part to the package.';
+  const seen = new Set();
+  for (const p of t.parts) {
+    const key = partKey(p);
+    if (seen.has(key)) return p.kind === 'goods' ? 'Put each resource one side sends in one part.' : TREATY_PARTS[p.kind] ? `${TREATY_PARTS[p.kind][0].toUpperCase()}${TREATY_PARTS[p.kind].slice(1)} is in the package twice.` : `Put each side's ${p.kind === 'arms' ? 'weapons' : p.kind} in one part.`;
+    seen.add(key);
+    const by = p.kind === 'goods' ? p.seller : p.from;
+    if (!TREATY_PARTS[p.kind] && by !== a && by !== b) return 'Choose which side gives each part.';
+    if (p.kind === 'goods') {
+      const bad = termsProblem(p);
+      if (bad) return bad;
+    } else if (p.kind === 'money') {
+      if (!(p.amount > 0) || !Number.isFinite(p.amount)) return 'Set how much money is paid up front.';
+    } else if (p.kind === 'loan') {
+      if (!(p.amount > 0) || !Number.isFinite(p.amount)) return 'Set how much is lent.';
+      if (!(p.years >= 1 && p.years <= 30) || !(p.rate >= 0 && p.rate <= 25)) return 'Loans run 1 to 30 years at 0–25% interest.';
+    } else if (p.kind === 'arms') {
+      if (!(p.tanks + p.aircraft + p.missiles > 0)) return 'Set how many tanks, aircraft or missiles are handed over.';
+    }
+  }
+  return null;
+}
+
+/* ---------- Packages in plain English ---------- */
+
+const listText = (xs) => (xs.length < 2 ? xs[0] ?? '' : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const weaponsText = (p) => listText(['tanks', 'aircraft', 'missiles'].filter((k) => p[k] > 0).map((k) => `${p[k].toLocaleString('en')} ${WEAPON_NAMES[k][p[k] === 1 ? 0 : 1]}`)) || 'no weapons yet';
+
+// One part, in a clause: "Saudi Arabia sends Japan 14 million barrels of oil every month, 12 deliveries, for $1.0
+// billion a delivery". a and b are the two sides.
+export function partText(p, { a, b, name, money }) {
+  const other = (id) => (id === a ? b : a);
+  switch (p.kind) {
+    case 'goods': {
+      const pay = p.pay === 'goods' ? `, for ${goodsText(p.payRes, p.payQty)} in return` : p.price > 0 ? `, for ${money(Number(p.price))}${p.every === 'once' ? '' : ' a delivery'}` : '';
+      return `${name(p.seller)} sends ${name(other(p.seller))} ${goodsText(p.res, p.qty)} ${scheduleText(p)}${pay}${p.exclusive ? ' (and sells it to no one else)' : ''}`;
+    }
+    case 'money': return `${name(p.from)} pays ${name(other(p.from))} ${money(p.amount)} up front`;
+    case 'loan': return `${name(p.from)} lends ${name(other(p.from))} ${money(p.amount)} over ${p.years} year${p.years === 1 ? '' : 's'} at ${p.rate}%`;
+    case 'arms': return `${name(p.from)} hands ${name(other(p.from))} ${weaponsText(p)}`;
+    default: return TREATY_PARTS[p.kind] ?? p.kind;
+  }
+}
+
+// The whole package in one sentence: what each side gives, then the treaties the two sign
+export function packageSentence(t, { a, b, name, money }) {
+  const clauses = t.parts.filter((p) => !TREATY_PARTS[p.kind]).map((p) => partText(p, { a, b, name, money }));
+  const treaties = t.parts.filter((p) => TREATY_PARTS[p.kind]).map((p) => (p.kind === 'access' ? 'grant each other military access' : `sign ${TREATY_PARTS[p.kind]}`));
+  if (treaties.length) clauses.push(`${clauses.length ? 'and ' : ''}the two ${listText(treaties)}`);
+  const text = clauses.length > 2 ? clauses.join('; ') : clauses.join(clauses[1]?.startsWith('and ') ? ', ' : '; ');
+  return t.secret ? `${text} (in private)` : text;
+}
+
+/* ---------- What a package is worth to each side ---------- */
+
+// Deliveries a part is weighed over: all of them, or a year's worth if it runs until cancelled
+export const deliveriesCounted = (p) => (p.every === 'once' ? 1 : p.times ?? deliveriesAYear(p.every));
+export const weaponsValue = (p) => p.tanks * WEAPON_VALUE.tanks + p.aircraft * WEAPON_VALUE.aircraft + p.missiles * WEAPON_VALUE.missiles;
+// The interest a loan saves the borrower against the going rate (a loan at more than the going rate costs it)
+export const loanGift = (p) => p.amount * ((REF_RATE - p.rate) / 100) * p.years * 0.5;
+
+// What one side gives and gets under a package, at world prices, in $ billions. Treaties have no price.
+export function packageBalance(s, t, side) {
+  let give = 0;
+  let get = 0;
+  for (const p of t.parts) {
+    if (p.kind === 'goods') {
+      const n = deliveriesCounted(p);
+      const goods = marketValue(s, p.res, p.qty) * n;
+      const pay = (p.pay === 'goods' ? marketValue(s, p.payRes, p.payQty) : Number(p.price) || 0) * n;
+      if (p.seller === side) { give += goods; get += pay; } else { get += goods; give += pay; }
+    } else if (p.kind === 'money') {
+      if (p.from === side) give += p.amount; else get += p.amount;
+    } else if (p.kind === 'loan') {
+      const gift = loanGift(p);
+      const lender = p.from === side;
+      if (gift >= 0) { if (lender) give += gift; else get += gift; } else if (lender) get -= gift; else give -= gift;
+    } else if (p.kind === 'arms') {
+      if (p.from === side) give += weaponsValue(p); else get += weaponsValue(p);
+    }
+  }
+  return { give, get };
+}
+
+// Whether a package is fair to one side: 'fair', 'give' (it gives more) or 'get' (it gets more), within a tenth
+export function balanceOf({ give, get }) {
+  const big = Math.max(give, get);
+  if (big < 1e-6 || Math.abs(get - give) <= big * 0.1) return 'fair';
+  return give > get ? 'give' : 'get';
+}
+
+/* ---------- Counter-offers ---------- */
+
+// What changed between two versions of a package, in short phrases ("price $1.0 billion → $1.1 billion a delivery")
+export function packageChanges(before, after, { a, b, name, money }) {
+  const old = new Map(before.parts.map((p) => [partKey(p), p]));
+  const now = new Map(after.parts.map((p) => [partKey(p), p]));
+  const out = [];
+  const what = (p) => (p.kind === 'goods' ? resName(p.res) : p.kind === 'money' ? 'money up front' : p.kind === 'arms' ? 'weapons' : p.kind);
+  for (const [key, p] of now) {
+    const q = old.get(key);
+    if (!q) { out.push(`adds: ${partText(p, { a, b, name, money })}`); continue; }
+    if (p.kind === 'goods') {
+      if (p.qty !== q.qty) out.push(`${what(p)} ${volumeText(p.res, q.qty)} → ${volumeText(p.res, p.qty)} a delivery`);
+      if (p.every !== q.every || p.times !== q.times) out.push(`${what(p)} ${scheduleText(q)} → ${scheduleText(p)}`);
+      if (p.pay !== q.pay || p.price !== q.price || p.payQty !== q.payQty || p.payRes !== q.payRes) {
+        const pay = (x) => (x.pay === 'goods' ? goodsText(x.payRes, x.payQty) : money(Number(x.price) || 0));
+        out.push(`price ${pay(q)} → ${pay(p)}${p.every === 'once' ? '' : ' a delivery'}`);
+      }
+      if (p.exclusive !== q.exclusive) out.push(p.exclusive ? 'made exclusive' : 'no longer exclusive');
+    } else if (p.kind === 'money' && p.amount !== q.amount) out.push(`money up front ${money(q.amount)} → ${money(p.amount)}`);
+    else if (p.kind === 'loan') {
+      if (p.amount !== q.amount) out.push(`loan ${money(q.amount)} → ${money(p.amount)}`);
+      if (p.rate !== q.rate) out.push(`interest ${q.rate}% → ${p.rate}%`);
+      if (p.years !== q.years) out.push(`repaid over ${q.years} → ${p.years} years`);
+    } else if (p.kind === 'arms' && weaponsText(p) !== weaponsText(q)) out.push(`weapons: ${weaponsText(q)} → ${weaponsText(p)}`);
+  }
+  for (const [key, q] of old) if (!now.has(key)) out.push(`drops: ${partText(q, { a, b, name, money })}`);
+  if (before.secret !== after.secret) out.push(after.secret ? 'made private' : 'made public');
+  return out;
+}

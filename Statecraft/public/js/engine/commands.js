@@ -21,7 +21,7 @@ import { setCarbonTax, makePledge } from './climate.js';
 import { launchSatellite, startProgramme, cancelProgramme, antiSatellite } from './space.js';
 import { cartelJoin, cartelLeave, cartelFound, setCut, setEmbargo, setCheat, expel, releaseReserve, setPipeline, sabotagePipeline, buildPipeline, proposePipeline, answerPipeline, cancelPipelineRequest } from './energy.js';
 import {
-  declareWar, propose, respond, createAlliance, leaveAlliance, setSanctions, setTariff, giveAid, shareTech, embassy,
+  declareWar, propose, respond, counter, createAlliance, leaveAlliance, setSanctions, setTariff, giveAid, shareTech, embassy,
   annex, setChokepoint, proposeResolution, vote,
 } from './diplomacy.js';
 import { covertOp } from './events.js';
@@ -403,6 +403,8 @@ const HANDLERS = {
   war(s, c, { target, goal }) { return declareWar(s, c, target, goal, { leaveShared: true }); },
   propose(s, c, { to, kind, terms }) { return propose(s, c.id, to, kind, terms && typeof terms === 'object' ? terms : {}); },
   respond(s, c, { id, accept, price }) { return respond(s, c.id, id, Boolean(accept), { price }); },
+  // Answer a proposal with terms of our own (a resource agreement, a loan or a package)
+  counter(s, c, { id, kind, terms }) { return counter(s, c.id, id, { kind, terms: terms && typeof terms === 'object' ? terms : {} }); },
   allianceCreate(s, c, { name, kind, invite, secret }) {
     const result = createAlliance(s, c, { name, kind, secret: Boolean(secret) });
     if (typeof result === 'string') return result;

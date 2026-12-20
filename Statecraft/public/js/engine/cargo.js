@@ -358,8 +358,12 @@ export function exposeCargo(s, c, sh) {
 
 export function exposeDeal(s, c, t) {
   if (t.exposed || !t.secret) return 'Everyone already knows about it.';
-  t.exposed = true;
-  for (const sh of s.shipments ?? []) if (sh.deal === t.id) sh.exposed = true;
+  // A delivery that is part of a private package gives the rest of the package's deliveries away too
+  const parts = t.pkg ? s.treaties.filter((x) => x.kind === 'deal' && x.pkg === t.pkg && x.secret && !x.exposed) : [t];
+  for (const x of parts) {
+    x.exposed = true;
+    for (const sh of s.shipments ?? []) if (sh.deal === x.id) sh.exposed = true;
+  }
   told(s, c, t.a, t.b, t.res, false, true);
   return null;
 }

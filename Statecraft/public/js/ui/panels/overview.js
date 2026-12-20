@@ -2,10 +2,10 @@
 
 import { h, flag, money, pct, tone, spark, nationName, regionName, troops } from '../dom.js';
 import { RESOURCE_INFO } from '../../engine/data/regions.js';
-import { marketValue, goodsText, scheduleText, deliveriesAYear } from '../../engine/deals.js';
-import { describeProposal } from '../describe.js';
+import { asPackage, packageBalance, balanceOf, COUNTERABLE, MAX_ROUNDS } from '../../engine/deals.js';
+import { describeProposal, talksLines } from '../describe.js';
 import { decisionCards } from '../decisions.js';
-import { modal, numberField } from '../dialogs.js';
+import { dealDialog } from '../deal-dialog.js';
 
 export function overview(ctx) {
   const s = ctx.state;
@@ -57,7 +57,7 @@ function warnings(ctx) {
   const add = (kind, text, onClick) => out.push(h('div.warning', { class: kind, style: onClick ? { cursor: 'pointer' } : null, onclick: onClick }, text));
 
   for (const p of s.proposals.filter((x) => x.to === s.me)) {
-    add(p.kind === 'callToArms' ? 'bad' : 'info', `${nationName(s, p.from)} asks: ${describeProposal(s, p)}. Answer below.`);
+    add(p.kind === 'callToArms' ? 'bad' : 'info', `${nationName(s, p.from)} ${p.round ? 'answers with a counter-offer' : 'asks'}: ${describeProposal(s, p)}. Answer below.`);
   }
   for (const r of s.un.filter((x) => !x.done && !x.votes[s.me])) add('info', `UN vote open: ${r.kind} ${nationName(s, r.target)}. Vote in Diplomacy.`, () => ctx.go('diplomacy', 'un'));
   for (const [id, m] of Object.entries(s.minors)) if (m.settle) add('good', `${m.name} has surrendered to you. Decide its fate.`, () => ctx.go('diplomacy', 'world'));
@@ -130,46 +130,34 @@ function inbox(ctx) {
       h('div.meta', { style: { color: 'var(--ink)' } }, m.text)))) : h('div.empty', 'No reports yet.'));
 }
 
+// A proposal sent to us: what it says, how it weighs at world prices, the talks so far, and Accept, Counter and
+// Decline. A buyer who asked us to name our price for a private deal gets our price as a counter-offer.
 export function proposalCard(ctx, p) {
   const s = ctx.state;
-  return h('div.item',
-    h('div.item-head', flag(p.from), h('span.name', nationName(s, p.from)), h('span.muted.small', `expires week ${p.expires}`)),
-    h('div.meta', { style: { color: 'var(--ink)' } }, `Proposes ${describeProposal(s, p)}.`),
+  const round = p.round ?? 0;
+  const talks = COUNTERABLE.includes(p.kind);
+  const canCounter = talks && round < MAX_ROUNDS;
+  const naming = asksPrice(p) && p.terms.seller === s.me;
+  const bal = ['deal', 'package', 'loan'].includes(p.kind) && !asksPrice(p) ? balanceOf(packageBalance(s, asPackage(p.kind, p.terms, p.from), s.me)) : null;
+  const lines = talksLines(s, p);
+  return h('div.item.proposal-card',
+    h('div.item-head', flag(p.from), h('span.name', nationName(s, p.from)),
+      round ? h('span.chip.accent', { title: `Counter-offer ${round} of at most ${MAX_ROUNDS}` }, `Counter-offer ${round}/${MAX_ROUNDS}`) : null,
+      h('span.muted.small', `expires week ${p.expires}`)),
+    h('div.meta', { style: { color: 'var(--ink)' } }, `${round ? 'Offers' : 'Proposes'} ${describeProposal(s, p)}.`),
+    bal ? h('div.meta.deal-balance', { class: bal }, `At world prices: ${bal === 'fair' ? 'roughly fair' : bal === 'give' ? 'we give more than we get' : 'we get more than we give'}.`) : null,
+    lines.length ? h('ol.deal-talks', lines.map((x) => h('li', x))) : null,
+    talks && !canCounter ? h('div.meta.faint', 'No more counter-offers: accept or decline.') : null,
     h('div.actions',
-      asksPrice(p) && p.terms.seller === s.me
-        ? h('button.btn.small.primary', { onclick: () => namePrice(ctx, p) }, 'Name our price…')
+      naming
+        ? h('button.btn.small.primary', { title: 'Answer with our price: they accept, counter or decline it', onclick: () => dealDialog(ctx, { proposal: p }) }, 'Name our price…')
         : h('button.btn.small.primary', { onclick: () => ctx.send({ type: 'respond', id: p.id, accept: true }) }, p.kind === 'callToArms' ? 'Go to war' : 'Accept'),
+      canCounter && !naming ? h('button.btn.small', { title: 'Change the terms and send them back', onclick: () => dealDialog(ctx, { proposal: p }) }, 'Counter…') : null,
       h('button.btn.small', { onclick: () => ctx.send({ type: 'respond', id: p.id, accept: false }) }, 'Decline'),
       s.countries[p.from]?.human ? h('button.btn.small.ghost', { onclick: () => ctx.chat.directTo(p.from) }, 'Reply') : null));
 }
 
 const asksPrice = (p) => p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '');
-
-// In a private deal the seller can be asked to name the price: our answer goes back to the buyer to accept
-function namePrice(ctx, p) {
-  const s = ctx.state;
-  const t = p.terms;
-  const value = marketValue(s, t.res, t.qty);
-  const once = t.every === 'once';
-  const price = numberField(once ? 'Our price' : 'Our price each delivery', { value: Math.round(value * 1.15 * 1000) / 1000, min: 0, step: 'any', suffix: '$ billions' });
-  const year = deliveriesAYear(t.every);
-  const note = h('p.small.muted');
-  const sync = () => {
-    const v = Number(price.input.value) || 0;
-    note.textContent = `${value > 0 ? `${Math.round(v / value * 100)}% of the world price` : ''}${once ? '' : ` · ${money(v * year)} a year`}.`;
-  };
-  price.input.addEventListener('input', sync);
-  sync();
-  modal({
-    title: `Our price for ${nationName(s, p.from)}`,
-    body: h('div.stack',
-      h('p', `${nationName(s, p.from)} wants ${goodsText(t.res, t.qty)} ${scheduleText(t)}, in private. ${once ? 'It is' : 'Each delivery is'} worth about ${money(value)} at world prices.`),
-      price.el,
-      note,
-      h('p.muted.small', 'They see our price and accept or decline it. Once agreed, our convoys sail from our stock along the shortest way (we can change it in Economy, Trade), and we pay for the shipping.')),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Send our price', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'respond', id: p.id, accept: true, price: Number(price.input.value) })) || false }],
-  });
-}
 
 function kindClass(kind) {
   return { good: 'good', bad: 'bad', war: 'bad', nuclear: 'bad', warn: 'warn', proposal: 'accent', un: 'accent', decision: 'warn' }[kind] ?? '';

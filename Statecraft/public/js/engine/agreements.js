@@ -22,15 +22,16 @@ export const dealText = (s, t) => dealSentence(t, { seller: t.a, buyer: t.b, nam
 
 /* ---------- Signing ---------- */
 
-// An agreed proposal becomes a standing agreement. Its first delivery is due at once.
-export function startDeal(s, p) {
+// An agreed proposal becomes a standing agreement. Its first delivery is due at once. pkg: the package deal it is
+// part of (quiet: the package makes the headline).
+export function startDeal(s, p, { pkg = null, quiet = false } = {}) {
   const t = dealTerms(p.terms);
   const buyer = t.seller === p.from ? p.to : p.from;
   const deal = {
     id: nextId(s, 't'), kind: 'deal', a: t.seller, b: buyer, res: t.res, qty: t.qty, every: t.every, times: t.times, left: t.times,
     price: Number(t.price) || 0, pay: t.pay, ...(t.pay === 'goods' ? { payRes: t.payRes, payQty: t.payQty } : {}),
     since: s.week, until: s.week + 99999, next: s.week, secret: Boolean(t.secret), exclusive: Boolean(t.exclusive), proposer: p.from,
-    route: null, mode: null, ends: null, sailing: [], log: newLog(), history: [], faults: {},
+    route: null, mode: null, ends: null, sailing: [], log: newLog(), history: [], faults: {}, ...(pkg ? { pkg } : {}),
   };
   s.treaties.push(deal);
   // The way its convoys go, found now so it is on the map at once (a leader who sells can change it)
@@ -39,7 +40,7 @@ export function startDeal(s, p) {
   if (deal.secret) secretTradeFound(s, { seller: deal.a, buyer: deal.b, res: deal.res, deal: deal.id });
   addRel(s, p.from, p.to, 6);
   // A private agreement makes no headlines: only spies deep inside either government find out
-  if (!deal.secret) news(s, `${nameOf(s, deal.a)} agrees to ${deal.every === 'once' ? 'send' : 'supply'} ${nameOf(s, deal.b)} ${deal.every === 'once' ? `a shipment of ${resName(deal.res)}` : `with ${resName(deal.res)}`}${deal.pay === 'goods' ? ` in exchange for ${resName(deal.payRes)}` : ''}${deal.exclusive ? ', and no one else' : ''}.`, 'trade', [deal.a, deal.b]);
+  if (!deal.secret && !quiet) news(s, `${nameOf(s, deal.a)} agrees to ${deal.every === 'once' ? 'send' : 'supply'} ${nameOf(s, deal.b)} ${deal.every === 'once' ? `a shipment of ${resName(deal.res)}` : `with ${resName(deal.res)}`}${deal.pay === 'goods' ? ` in exchange for ${resName(deal.payRes)}` : ''}${deal.exclusive ? ', and no one else' : ''}.`, 'trade', [deal.a, deal.b]);
   if (s.countries[deal.a]?.human && !deal.route) alert(s, deal.a, `No way is open yet for our ${resName(deal.res)} convoys to ${nameOf(s, deal.b)}. They will sail as soon as one is, or plan one yourself (Economy, Trade).`, 'warn', { plan: deal.id });
   return deal;
 }
@@ -251,23 +252,29 @@ function finish(s, t) {
 
 /* ---------- Cancelling ---------- */
 
+// Cancelling one delivery of a package deal cancels all its deliveries still running, both ways: one side can't keep
+// what it gets and stop what it gives. It is free if the other side let any of them down lately. Money, weapons,
+// loans and treaties signed with the package stand.
 export function cancelDeal(s, c, id) {
   const t = s.treaties.find((x) => x.id === id && x.kind === 'deal');
   if (!t || (t.a !== c.id && t.b !== c.id)) return 'That agreement has ended.';
   if (t.done) return 'Its last delivery is already on its way: the agreement ends when it arrives.';
+  const parts = t.pkg ? s.treaties.filter((x) => x.kind === 'deal' && x.pkg === t.pkg && !x.done) : [t];
   const other = t.a === c.id ? t.b : t.a;
-  const free = freeToCancel(s, t, c.id);
+  const free = parts.some((x) => freeToCancel(s, x, c.id));
   const open = !t.secret || t.exposed;
   if (!free) {
     addRel(s, c.id, other, -12);
     // Breaking a public agreement costs standing; a private one only the partner's goodwill
     if (open) c.rep = Math.max(0, c.rep - 3);
   }
-  s.treaties = s.treaties.filter((x) => x !== t);
-  const what = resName(t.res);
-  const why = free ? ` after ${nameOf(s, other)} ${t.faultWhy?.[other] === 'unpaid' ? 'failed to pay' : 'failed to deliver'}` : '';
-  if (open) news(s, `${c.name} cancels its ${what} agreement with ${nameOf(s, other)}${why}.`, 'trade', [c.id, other]);
-  alert(s, other, `${c.name} has cancelled our ${what} agreement${why}.${t.sailing?.length ? ' Convoys already on their way still arrive.' : ''}`, free ? 'warn' : 'bad');
-  alert(s, c.id, `We cancelled our ${what} agreement with ${nameOf(s, other)}${free ? ', without penalty: they had let it down' : `. ${nameOf(s, other)} resents it${open ? ', and our standing suffers' : ''}`}.`, free ? 'info' : 'warn');
+  s.treaties = s.treaties.filter((x) => !parts.includes(x));
+  const faulty = parts.find((x) => freeToCancel(s, x, c.id)) ?? t;
+  const what = t.pkg ? `package of ${[...new Set(parts.map((x) => resName(x.res)))].join(' and ')} deliveries` : `${resName(t.res)} agreement`;
+  const why = free ? ` after ${nameOf(s, other)} ${faulty.faultWhy?.[other] === 'unpaid' ? 'failed to pay' : 'failed to deliver'}` : '';
+  const sailing = parts.some((x) => x.sailing?.length);
+  if (open) news(s, `${c.name} cancels its ${what} with ${nameOf(s, other)}${why}.`, 'trade', [c.id, other]);
+  alert(s, other, `${c.name} has cancelled our ${what}${why}.${sailing ? ' Convoys already on their way still arrive.' : ''}`, free ? 'warn' : 'bad');
+  alert(s, c.id, `We cancelled our ${what} with ${nameOf(s, other)}${free ? ', without penalty: they had let it down' : `. ${nameOf(s, other)} resents it${open ? ', and our standing suffers' : ''}`}.`, free ? 'info' : 'warn');
   return null;
 }
