@@ -467,7 +467,7 @@ const HANDLERS = {
   // The exchange: post a buy ('bid') or sell ('ask') order, cancel one, or buy or sell now from the best orders
   marketOrder(s, c, { side, res, qty, price, private: quiet, covert, weeks }) { return placeOrder(s, c, { side, res, qty, price, private: Boolean(quiet), covert: Boolean(covert), weeks }); },
   marketCancel(s, c, { id }) { return cancelOrder(s, c, { id: String(id) }); },
-  marketNow(s, c, { side, res, qty, private: quiet, covert, limit, world }) { return tradeNow(s, c, { side: side === 'sell' ? 'sell' : 'buy', res, qty, private: Boolean(quiet), covert: Boolean(covert), limit, world: world !== false }); },
+  marketNow(s, c, { side, res, qty, order, private: quiet, covert, limit, world }) { return tradeNow(s, c, { side: side === 'sell' ? 'sell' : 'buy', res, qty, order: order == null ? null : String(order), private: Boolean(quiet), covert: Boolean(covert), limit, world: world !== false }); },
   // At sea a fleet has to sail out and meet the cargo; overland, a country it crosses seizes it at the border
   // fleet: one of ours at sea, or 'new' (warships in port put to sea from the best port)
   intercept(s, c, { id, how, fleet, ships, destroyers, carriers }) {

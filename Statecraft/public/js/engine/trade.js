@@ -623,19 +623,21 @@ export function buy(s, c, { res, qty, from, order, covert = false, private: quie
 }
 
 // Buy now or sell now. Selling, the best bids take it first (only those paying more than the world market), and
-// whatever they don't take goes to the world market, unless `world` is false.
-export function tradeNow(s, c, { side, res, qty, private: quiet = false, covert = false, limit, world = true }) {
-  if (side === 'buy') return buy(s, c, { res, qty, covert, private: quiet, limit });
+// whatever they don't take goes to the world market, unless `world` is false. `order`: into that one bid only.
+export function tradeNow(s, c, { side, res, qty, order, private: quiet = false, covert = false, limit, world = true }) {
+  if (side === 'buy') return buy(s, c, { res, qty, order, covert, private: quiet, limit });
   ensureExchange(s);
+  if (order) world = false;
   if (!RESOURCES.includes(res)) return 'Pick a resource.';
   qty = Math.min(Number(qty), c.stock[res] ?? 0);
   if (!(qty > 0)) return 'You have none of that in reserve.';
   const floor = Math.max(Number(limit) || 0, world ? unitValue(s, res) * WORLD_BID : 0);
   const ask = { id: 'now', side: 'ask', res, by: c.id, qty, price: floor, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
-  const done = execute(s, planSell(s, ask));
+  const done = execute(s, planSell(s, ask, { only: order ?? null }));
   sweep(s);
   if (ask.qty > EPS && world) return sellToWorld(s, c, { res, qty: ask.qty });
-  return done ? null : 'Nobody is bidding that much right now.';
+  if (!done) return order ? 'That bid has been filled, or you can\'t ship to its buyer.' : 'Nobody is bidding that much right now.';
+  return null;
 }
 
 export function sellToWorld(s, c, { res, qty }) {
