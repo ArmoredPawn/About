@@ -523,14 +523,15 @@ export function proposePipeline(s, c, { res, partner, role = 'buy', size = 'medi
   const seller = role === 'sell' ? c.id : partner;
   const buyer = role === 'sell' ? partner : c.id;
   if (openRequests(s).some((r) => r.by === c.id && r.def.seller === seller && r.def.buyers?.includes(buyer) && r.def.res === res)) return `We are already waiting on a ${res} pipeline with ${other.name}.`;
-  const route = findPipelineRoute(worldOf(s), { seller, buyer, res, avoid: Array.isArray(avoid) ? avoid.map(String).slice(0, 40) : [], sea: sea !== false });
-  if (!route) return `There is no way to ${other.name}: every route crosses a country at war with one of us${avoid?.length ? ' or one we chose to avoid' : ''}${sea === false ? '. Allowing undersea sections may help' : ''}.`;
+  const skip = Array.isArray(avoid) ? [...new Set(avoid.map(String))].slice(0, 40) : [];
+  const route = findPipelineRoute(worldOf(s), { seller, buyer, res, avoid: skip, sea: sea !== false });
+  if (!route) return `There is no way to ${other.name}: every route crosses a country at war with one of us${skip.length ? ' or one we chose to avoid' : ''}${sea === false ? '. Allowing undersea sections may help' : ''}.`;
   const quote = pipelineQuote(route, size);
   const req = {
     id: nextId(s, 'pr'), by: c.id, partner, made: s.week, until: s.week + ASK_WEEKS, project: null,
     cost: quote.cost, weeks: quote.weeks, pay: pay === 'split' && s.countries[partner] ? 'split' : 'us',
     fee: route.transit.length ? clamp(Number(fee ?? quote.fee) || 0, 0, MAX_FEE) : 0,
-    transit: route.transit,
+    transit: route.transit, avoid: skip,
     def: {
       name: cleanName(name) || `${nameOf(s, seller)}–${nameOf(s, buyer)}`, res, seller, buyers: [buyer], from: route.from, to: route.to, via: route.via,
       share: quote.share, size, km: route.km, landKm: route.landKm, seaKm: route.seaKm, undersea: route.undersea, pts: route.pts,
@@ -830,15 +831,16 @@ function aiTransit(s, c) {
 }
 
 // Now and then a big importer on good terms with an exporter proposes a pipeline from it
+// (the dice are only rolled once there is a friend to ask, so a world without one plays out exactly as before)
 function aiPipelines(s, c) {
-  if (c.minor || !chance(s, 0.012)) return;
-  if (openRequests(s).some((r) => r.by === c.id)) return;
+  if (c.minor || openRequests(s).some((r) => r.by === c.id)) return;
   const res = ['gas', 'oil'].find((r) => (c.net?.[r] ?? 0) < 0 && pipelineShare(s, c.id, r) < 0.4);
   if (!res) return;
   const sellers = Object.values(s.countries)
     .filter((x) => x.id !== c.id && alive(s, x.id) && (x.net?.[res] ?? 0) > 0 && rel(s, c.id, x.id) >= 15 && !atWar(s, c.id, x.id) && !sanctioning(s, c.id, x.id) && !sanctioning(s, x.id, c.id))
     .sort((a, b) => rel(s, c.id, b.id) - rel(s, c.id, a.id))
     .slice(0, 3);
+  if (!sellers.length || !chance(s, 0.012)) return;
   for (const x of sellers) {
     if ((s.pipelines ?? []).some((p) => { const d = defOf(p); return d?.seller === x.id && d.res === res && d.buyers?.includes(c.id); })) continue;
     const route = findPipelineRoute(worldOf(s), { seller: x.id, buyer: c.id, res });
@@ -863,7 +865,7 @@ export function energyView(s, cid) {
     // Requests to build a pipeline are seen only by the countries involved
     pipeRequests: (s.pipeRequests ?? []).filter(mine).map((r) => ({
       id: r.id, by: r.by, partner: r.partner, made: r.made, until: r.until, project: r.project, cost: r.cost, weeks: r.weeks, pay: r.pay,
-      fee: r.fee, transit: r.transit, def: r.def, answers: r.answers, roles: r.roles, failed: r.failed,
+      fee: r.fee, transit: r.transit, avoid: r.avoid ?? [], def: r.def, answers: r.answers, roles: r.roles, failed: r.failed,
     })),
   };
 }
