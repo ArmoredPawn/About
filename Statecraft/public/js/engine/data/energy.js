@@ -29,3 +29,21 @@ export const PIPELINE_PROJECTS = [
   { id: 'tapi', name: 'TAPI', res: 'gas', from: 'm-turkmenistan', to: 'ind-dl', via: ['m-afghanistan', 'pak-kp', 'pak-lh'], seller: 'm-turkmenistan', buyers: ['pak', 'ind'], share: 0.1, cost: 10, weeks: 156, note: 'Turkmenistan–Afghanistan–Pakistan–India: decades of plans, little pipe.' },
   { id: 'basra', name: 'Basra–Aqaba', res: 'oil', from: 'irq-bs', to: 'm-jordan', via: ['irq-an'], seller: 'irq', bypass: 'hormuz', share: 0.3, cost: 9, weeks: 130, note: 'Would give Iraq a way to export that avoids Hormuz.' },
 ];
+
+// New pipelines that leaders agree between themselves. Each size carries that share of the buyer's need for the
+// fuel; cost is relative to a medium one, and fee is the yearly transit fee ($ billions) suggested for each
+// country it crosses.
+export const PIPE_SIZES = {
+  small: { label: 'Small', share: 0.1, cost: 0.6, fee: 0.3 },
+  medium: { label: 'Medium', share: 0.2, cost: 1, fee: 0.5 },
+  large: { label: 'Large', share: 0.3, cost: 1.5, fee: 0.8 },
+};
+// $ billions: a fixed sum for each pipeline, then per km over land and under the sea. Nord Stream cost about
+// $8 billion for 1,224 km under the Baltic; TAPI's 1,800 km overland were costed at $10 billion.
+export const PIPE_COST = { base: 0.5, land: 0.0035, sea: 0.006 };
+// The longest stretch a pipeline can run under the sea (EastMed's would be 1,900 km)
+export const MAX_SEA_KM = 2000;
+// How long the countries asked have to answer a request to build one, in weeks
+export const ASK_WEEKS = 4;
+// The highest yearly transit fee ($ billions) that can be offered to each country on the route
+export const MAX_FEE = 5;
