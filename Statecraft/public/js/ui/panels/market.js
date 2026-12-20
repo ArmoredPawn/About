@@ -1,8 +1,8 @@
 // The market: the resource exchange (an order book per resource: buy or sell now, or post an order at our price,
-// openly or anonymously), the cargoes at sea and on the road, the straits they pass through, oil and pipelines, and
-// world prices.
+// openly or anonymously, and what the exchange is doing to the world price), a summary of our trade, the cargoes at
+// sea and on the road, the straits they pass through, oil and pipelines, and world prices.
 
-import { h, flag, money, nationName, regionName, spark, RES_COLORS, RES_LETTERS, num } from '../dom.js';
+import { h, flag, money, nationName, regionName, spark, svg, RES_COLORS, RES_LETTERS, num } from '../dom.js';
 import { RESOURCES, RESOURCE_INFO } from '../../engine/data/regions.js';
 import { CHOKEPOINTS } from '../../engine/data/world.js';
 import { fmtQty, TOLLS, STRAIT_POLICIES, PATROL_MODES, SHUN_BELOW_REFUSE } from '../../engine/trade.js';
@@ -17,11 +17,11 @@ export function market(ctx) {
   const s = ctx.state;
   const mine = (s.shipments ?? []).filter((x) => x.buyer === s.me || x.seller === s.me).length;
   const open = s.market.exchange?.orders.length ?? 0;
-  const tabs = [['exchange', `Exchange${open ? ` (${open})` : ''}`], ['ships', `Shipping${mine ? ` (${mine})` : ''}`], ['straits', 'Straits'], ['energy', 'Oil & pipelines'], ['prices', 'Prices']];
+  const tabs = [['exchange', `Exchange${open ? ` (${open})` : ''}`], ['summary', 'Trade summary'], ['ships', `Shipping${mine ? ` (${mine})` : ''}`], ['straits', 'Straits'], ['energy', 'Oil & pipelines'], ['prices', 'Prices']];
   return h('div',
     h('div.panel-title', h('h2', 'Market'), h('span.muted.small', `${money(s.you.treasury)} in reserves`)),
     h('div.tabs', { role: 'tablist' }, tabs.map(([id, label]) => h('button', { role: 'tab', 'aria-selected': String(tab === id), onclick: () => ctx.setSub('market', id) }, label))),
-    ({ exchange, ships, straits, energy, prices }[tab] ?? exchange)(ctx));
+    ({ exchange, summary, ships, straits, energy, prices }[tab] ?? exchange)(ctx));
 }
 
 const resDot = (r) => h('span.res-dot', { style: { background: RES_COLORS[r], display: 'inline-grid', width: '16px', height: '16px', marginRight: '6px', verticalAlign: 'middle' } }, RES_LETTERS[r]);
@@ -78,7 +78,63 @@ function exSummary(ctx, r, book) {
       h('div.kpi', h('span', 'Best offer · bid'), h('b', `${bestAsk ? idxText(r, bestAsk.to) : '—'} · ${bestBid ? idxText(r, bestBid.to) : '—'}`), h('small', 'to us, as an index')),
       h('div.kpi', h('span', 'Our reserves'), h('b', { class: short ? 'bad' : weeks != null && weeks < 4 ? 'warn' : '' }, short ? `short ${Math.round(me.short[r] * 100)}%` : weeks == null ? fmtQty(r, me.stock[r] ?? 0) : `${weeks.toFixed(0)} wk`),
         h('small', `we make ${fmt(me.prod[r])}, need ${fmt(dem)} ${info.unit}`))),
-    h('div.ex-chart', { title: `${info.name}: world price over time` }, spark(s.market.history[r], RES_COLORS[r])));
+    moveLine(s, r, book),
+    priceChart(s.market.history[r], book.exHist, RES_COLORS[r], info.name));
+}
+
+// Why the world price moved this week, in a few words
+export const MOVE_WHY = {
+  buying: 'heavy buying on the exchange',
+  dumping: 'selling and dumping on the exchange',
+  straits: 'closed straits, blockades and tolls',
+  short: 'demand outstrips supply',
+  recovering: 'buyers coming back after a fall',
+  easing: 'easing back as supply catches up',
+  glut: 'more on offer than the world wants',
+  steady: 'supply and demand in balance',
+};
+
+// This week's move and why, and any campaign that has been pushing the price one way
+function moveLine(s, r, book) {
+  const m = book.move;
+  if (!m) return null;
+  const pct = Math.round(m.pct * 1000) / 10;
+  const ex = Math.round(m.ex * 1000) / 10;
+  const head = m.why === 'steady' ? 'Steady this week' : `${pct > 0 ? 'Up' : 'Down'} ${Math.abs(pct)}% this week`;
+  const side = m.why !== 'buying' && m.why !== 'dumping' && Math.abs(ex) >= 0.5 ? `; buying and selling on the exchange ${ex > 0 ? 'pushed it up' : 'pushed it down'} ${Math.abs(ex)}%` : '';
+  const d = book.drive;
+  const who = d ? (d.mine ? (d.by === s.me ? 'us' : 'us and others') : d.by ? nationName(s, d.by) : d.dir > 0 ? 'an unknown buyer or many' : 'an unknown seller or many') : null;
+  return h('div.ex-move', { class: m.why === 'buying' || m.why === 'short' || m.why === 'straits' ? 'up' : m.why === 'dumping' || m.why === 'glut' ? 'down' : '' },
+    h('b', head), `: ${MOVE_WHY[m.why] ?? m.why}${side}.`,
+    d && Math.abs(d.pct) >= 3 ? h('span.ex-drive', ` ${d.dir > 0 ? 'Driven up' : 'Driven down'} ${Math.abs(d.pct)}% since week ${d.since} by ${who}.`) : null);
+}
+
+// The world price over the last year, with the exchange's push each week as bars under it (up: buying; down:
+// selling)
+function priceChart(history, push, color, name) {
+  const span = 52;
+  const vals = (history ?? []).slice(-span);
+  const bars = (push ?? []).slice(-vals.length);
+  const el = svg('svg', { class: 'ex-price-chart', viewBox: '0 0 200 64', preserveAspectRatio: 'none', role: 'img', 'aria-label': `${name}: world price over the last year` });
+  if (vals.length < 2) return h('div.ex-chart', el, h('div.ex-chart-legend.small.faint', 'The price history starts after the first week.'));
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const range = hi - lo || 0.01;
+  const x = (i) => (i / (vals.length - 1)) * 200;
+  const y = (v) => 42 - ((v - lo) / range) * 38;
+  el.append(svg('polyline', { points: vals.map((v, i) => `${x(i)},${y(v)}`).join(' '), fill: 'none', stroke: color, 'stroke-width': 1.8, 'vector-effect': 'non-scaling-stroke' }));
+  // The exchange's push, around a line at 56
+  const most = Math.max(0.02, ...bars.map((b) => Math.abs(b)));
+  el.append(svg('line', { x1: 0, x2: 200, y1: 56, y2: 56, class: 'ex-chart-zero', 'vector-effect': 'non-scaling-stroke' }));
+  const off = vals.length - bars.length;
+  bars.forEach((b, i) => {
+    if (Math.abs(b) < 0.001) return;
+    const hgt = (Math.abs(b) / most) * 7;
+    el.append(svg('rect', { x: x(i + off) - 0.8, width: 1.6, y: b > 0 ? 56 - hgt : 56, height: hgt, class: b > 0 ? 'ex-push-up' : 'ex-push-down' }));
+  });
+  const idx = (v) => Math.round(v * 100);
+  return h('div.ex-chart', { title: `${name}: world price over the last year; the bars below show how much buying (up) or selling (down) on the exchange pushed it each week` }, el,
+    h('div.ex-chart-legend.small.faint', `${vals.length} weeks: from ${idx(vals[0])} to ${idx(vals.at(-1))} · low ${idx(lo)} · high ${idx(hi)}`, h('span', ' · bars: the exchange\'s push')));
 }
 
 // What a trade at once would come to, from the best orders in the book that we can take. Buying, `limit` is the most
@@ -391,6 +447,132 @@ function noSellers(s) {
   return 'Nobody has any to spare right now.';
 }
 
+/* ---------- Trade summary ---------- */
+
+// Where trade money comes from and goes: [label, income key, spending key] in each week of our ledger (trade.js)
+const LEDGER_ROWS = [
+  ['Exchange', 'exSell', 'exBuy', 'Sales are paid when the cargo is delivered; purchases when they are made'],
+  ['World market', 'world', 'worldBuy', 'Sold to the world market at once, and reserves bought from it'],
+  ['Agreements', 'dealIn', 'dealOut', 'Paid on delivery, under each agreement\'s terms'],
+  ['Strait tolls', 'tollIn', 'tollOut', 'Tolls on cargoes through a strait'],
+  ['Pipeline transit fees', 'pipeIn', 'pipeOut', 'Fees for pipelines crossing other countries'],
+  ['Refunds', 'refund', null, 'What came back when a cargo we paid for was stopped on the way'],
+];
+const SUMMARY_WEEKS = 12;
+
+function summary(ctx) {
+  const s = ctx.state;
+  const me = s.you;
+  const ex = s.market.exchange;
+  if (!me || !ex) return h('div.empty', 'The trade summary is kept for leaders of a country.');
+  const L = me.ledger ?? { weeks: [], lost: [] };
+  const recent = L.weeks.filter((e) => e.w > s.week - SUMMARY_WEEKS);
+  const now = L.weeks.find((e) => e.w === s.week) ?? {};
+  const sum = (list, key) => (key ? list.reduce((n, e) => n + (e[key] ?? 0), 0) : 0);
+  const totals = (list) => LEDGER_ROWS.reduce((t, [, inc, out]) => ({ in: t.in + sum(list, inc), out: t.out + sum(list, out) }), { in: 0, out: 0 });
+  const week = totals([now]);
+  const all = totals(recent);
+  const held = ex.orders.reduce((n, o) => n + (o.escrow ?? 0), 0);
+  const signed = (v) => (Math.abs(v) < 0.0005 ? '$0' : `${v > 0 ? '+' : ''}${money(v)}`);
+  const cell = (v, kind) => h('td.num', { class: v > 0.0005 ? kind : 'faint' }, v > 0.0005 ? money(v) : '—');
+  return h('div.trade-summary',
+    h('div.kpis',
+      h('div.kpi', h('span', 'This week'), h('b', { class: week.in - week.out >= 0 ? 'good' : 'bad' }, signed(week.in - week.out)), h('small', `${money(week.in)} in · ${money(week.out)} out`)),
+      h('div.kpi', h('span', `Last ${SUMMARY_WEEKS} weeks`), h('b', { class: all.in - all.out >= 0 ? 'good' : 'bad' }, signed(all.in - all.out)), h('small', `${money(all.in)} in · ${money(all.out)} out`)),
+      h('div.kpi', h('span', 'Open orders'), h('b', String(ex.orders.length)), h('small', held > 0 ? `${money(held)} held for bids` : 'no money held'))),
+    ledgerBars(s, L.weeks),
+    h('div.section',
+      h('h3', 'Income and spending'),
+      h('table.tbl.ledger-tbl',
+        h('thead', h('tr', h('th', ''), h('th.num', 'This week in'), h('th.num', 'out'), h('th.num', `${SUMMARY_WEEKS} wk in`), h('th.num', 'out'))),
+        h('tbody', LEDGER_ROWS.map(([label, inc, out, title]) => h('tr', { title },
+          h('td', label), cell(sum([now], inc), 'good'), cell(sum([now], out), 'bad'), cell(sum(recent, inc), 'good'), cell(sum(recent, out), 'bad'))))),
+      h('p.small.faint', 'Freight a seller pays to ship its agreements\' convoys is not counted here (see each agreement in Economy → Trade).')),
+    cargoesCard(ctx, L),
+    resourcesCard(ctx, recent),
+    ordersCard(ctx, ex));
+}
+
+// Net trade money, week by week: income up, spending down
+function ledgerBars(s, weeks) {
+  const list = [];
+  for (let w = s.week - SUMMARY_WEEKS + 1; w <= s.week; w++) {
+    const e = weeks.find((x) => x.w === w) ?? {};
+    let inc = 0;
+    let out = 0;
+    for (const [, a, b] of LEDGER_ROWS) { inc += e[a] ?? 0; out += b ? e[b] ?? 0 : 0; }
+    list.push({ w, inc, out });
+  }
+  const most = Math.max(0.001, ...list.map((x) => Math.max(x.inc, x.out)));
+  if (!list.some((x) => x.inc > 0 || x.out > 0)) return h('p.small.muted', { style: { marginTop: '8px' } }, 'No trade yet in the last few weeks. Buy or sell on the Exchange, or agree a resource deal.');
+  const el = svg('svg', { class: 'ledger-bars', viewBox: `0 0 ${SUMMARY_WEEKS * 10} 50`, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'Trade income and spending, week by week' });
+  el.append(svg('line', { x1: 0, x2: SUMMARY_WEEKS * 10, y1: 25, y2: 25, class: 'ex-chart-zero', 'vector-effect': 'non-scaling-stroke' }));
+  list.forEach((x, i) => {
+    const up = (x.inc / most) * 23;
+    const down = (x.out / most) * 23;
+    if (up > 0) el.append(svg('rect', { x: i * 10 + 2, width: 6, y: 25 - up, height: up, class: 'ex-bar-up' }, svg('title', {}, `Week ${x.w}: ${money(x.inc)} in`)));
+    if (down > 0) el.append(svg('rect', { x: i * 10 + 2, width: 6, y: 25, height: down, class: 'ex-bar-down' }, svg('title', {}, `Week ${x.w}: ${money(x.out)} out`)));
+  });
+  return h('div.ex-chart', el, h('div.ex-chart-legend.small.faint', `The last ${SUMMARY_WEEKS} weeks: income above the line, spending below (largest ${money(most)})`));
+}
+
+// Cargoes coming in soon, ours on their way out, and those late, lost or seized
+function cargoesCard(ctx, L) {
+  const s = ctx.state;
+  const all = (s.shipments ?? []).filter((x) => x.buyer === s.me || x.seller === s.me);
+  const coming = all.filter((x) => x.buyer === s.me).sort((a, b) => a.left - b.left);
+  const going = all.filter((x) => x.seller === s.me);
+  const late = all.filter((x) => x.late);
+  const lost = [...(L.lost ?? [])].reverse();
+  const row = (x) => h('div.item',
+    h('div.item-head', resDot(x.res), h('span.name', `${fmtQty(x.res, x.qty)} of ${RESOURCE_INFO[x.res].name.toLowerCase()} from ${nationName(s, x.seller)}`),
+      x.deal ? h('span.chip', 'agreement') : h('span.chip', 'exchange'), x.late ? h('span.chip.warn', { title: 'Later than first expected: a longer way round' }, 'late') : null,
+      h('span.muted.small', { style: { marginLeft: 'auto' } }, x.left <= 1 ? 'arrives this week' : `${x.left} wk left`)),
+    h('div.meta', `${x.mode === 'land' ? 'overland' : 'by sea'}${x.straits?.length ? ` through the ${x.straits.map((k) => CHOKEPOINTS[k]?.name).join(', ')}` : ''}${x.cost ? ` · ${money(x.cost)}` : ''}`));
+  const goingValue = going.reduce((n, x) => n + (x.cost ?? 0), 0);
+  return h('div.section',
+    h('h3', `Cargoes coming in${coming.length ? ` (${coming.length})` : ''}`),
+    coming.length ? h('div.list', coming.slice(0, 8).map(row)) : h('div.empty.small', 'Nothing on its way to us.'),
+    coming.length > 8 ? h('p.small.muted', `And ${coming.length - 8} more under Shipping.`) : null,
+    going.length ? h('p.small', { style: { marginTop: '8px' } }, `${going.length} cargo${going.length === 1 ? '' : 'es'} of ours on the way to buyers${goingValue > 0 ? `, ${money(goingValue)} to be paid on delivery` : ''}.`) : null,
+    late.length || lost.length ? h('div', { style: { marginTop: '10px' } },
+      h('b.small', 'Late, lost or seized'),
+      h('div.list', { style: { marginTop: '6px' } },
+        late.map((x) => h('div.item', h('div.item-head', resDot(x.res), h('span.name', `${RESOURCE_INFO[x.res].name} ${x.buyer === s.me ? `from ${nationName(s, x.seller)}` : `to ${nationName(s, x.buyer)}`}`), h('span.chip.warn', 'late')), h('div.meta', `Taking ${x.total} weeks, longer than first expected; ${x.left} to go.`))),
+        lost.map((x) => h('div.item', h('div.item-head', resDot(x.res), h('span.name', `${fmtQty(x.res, x.qty)} of ${RESOURCE_INFO[x.res].name.toLowerCase()} ${x.to === s.me ? `from ${nationName(s, x.from)}` : `to ${nationName(s, x.to)}`}`), h('span.chip.bad', x.how), h('span.muted.small', { style: { marginLeft: 'auto' } }, `wk ${x.w}`)),
+          h('div.meta', `${x.how === 'seized' ? 'Seized' : 'Sunk'} by ${nationName(s, x.by)}${x.where ? ` ${x.where}` : ''}${x.deal ? ' · an agreement convoy' : x.to === s.me ? ' · our payment was refunded' : ' · we were not paid'}.`)))))
+      : null);
+}
+
+// Each resource: are we a net buyer or seller, what the exchange and agreements brought in or sent out lately, and
+// how long our stock lasts
+function resourcesCard(ctx, recent) {
+  const s = ctx.state;
+  const me = s.you;
+  const rows = RESOURCES.map((r) => {
+    const dem = me.demand[r] ?? 0;
+    const prod = me.prod[r] ?? 0;
+    const traded = recent.reduce((n, e) => n + (e.q?.[r] ?? 0), 0);
+    // A week's trade: through the world market (+ sold) and our own trades (+ bought)
+    const flow = (me.net?.[r] ?? 0) - traded / SUMMARY_WEEKS;
+    const weeks = dem > 0 ? (me.stock[r] ?? 0) / dem : null;
+    const role = Math.abs(flow) < Math.max(dem, prod, 0.001) * 0.03 ? ['Balanced', ''] : flow > 0 ? ['Net seller', 'good'] : ['Net buyer', 'warn'];
+    const go = () => { ctx.ui.marketRes = r; ctx.setSub('market', 'exchange'); };
+    return h('tr.clickable', { onclick: go, title: `Open ${RESOURCE_INFO[r].name.toLowerCase()} on the Exchange` },
+      h('td', resDot(r), RESOURCE_INFO[r].name),
+      h('td', h('span.chip', { class: role[1] }, role[0])),
+      h('td.num', Math.abs(flow) > 1e-6 ? `${fmtQty(r, Math.abs(flow))}/wk` : '—'),
+      h('td.num', Math.abs(traded) > 1e-6 ? `${traded > 0 ? 'in' : 'out'} ${fmtQty(r, Math.abs(traded))}` : '—'),
+      h('td.num', { class: (me.short[r] ?? 0) > 0.02 ? 'bad' : weeks != null && weeks < 4 ? 'warn' : '' }, (me.short[r] ?? 0) > 0.02 ? `short ${Math.round(me.short[r] * 100)}%` : weeks == null ? '—' : `${Math.round(weeks)} wk`));
+  });
+  return h('div.section',
+    h('h3', 'Each resource'),
+    h('table.tbl.ledger-tbl',
+      h('thead', h('tr', h('th', 'Resource'), h('th', 'We are'), h('th.num', 'A week'), h('th.num', `Our trades, ${SUMMARY_WEEKS} wk`), h('th.num', 'Stock lasts'))),
+      h('tbody', rows)),
+    h('p.small.faint', '"A week" is what we sell (or buy) each week through the world market and our own trades. Click a resource to trade it.'));
+}
+
 /* ---------- Shipping ---------- */
 
 function ships(ctx) {
@@ -567,10 +749,18 @@ function straitCard(ctx, key, cp) {
 function prices(ctx) {
   const s = ctx.state;
   return h('div',
-    h('p.muted.small', 'World prices, as an index where 2025 = 100. Shortages, wars, blockades, tolls and closed straits push them up. Click one to see where it is found.'),
+    h('p.muted.small', 'World prices, as an index where 2025 = 100. Shortages, wars, blockades, tolls and closed straits push them up, and so does heavy buying on the exchange; dumping pushes them down. Click one to see where it is found.'),
     h('div.list', { style: { marginTop: '10px' } }, RESOURCES.map((r) => h('div.item.clickable', { onclick: () => ctx.mapMode('resources', r) },
       h('div.item-head', resDot(r), h('span.name', RESOURCE_INFO[r].name), h('span.mono', { class: s.market.price[r] > 1.3 ? 'bad' : s.market.price[r] < 0.8 ? 'good' : '' }, Math.round(s.market.price[r] * 100))),
+      priceNote(s.market.exchange?.books?.[r]?.move),
       spark(s.market.history[r], RES_COLORS[r])))));
+}
+
+// One line on this week's move
+function priceNote(m) {
+  if (!m || m.why === 'steady') return null;
+  const pct = Math.round(m.pct * 1000) / 10;
+  return h('div.meta', `${pct > 0 ? 'Up' : 'Down'} ${Math.abs(pct)}% this week: ${MOVE_WHY[m.why] ?? m.why}.`);
 }
 
 function fmt(v) {
