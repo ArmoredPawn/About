@@ -22,7 +22,13 @@ every few seconds, armies glide across the map and front lines creep through con
   war never trade; around sanctions only through intermediaries (dearer, secret, and it can be exposed), and a
   country that thinks badly of you deals only through middlemen, one that hates you not at all. Every trade is a
   cargo that sails through the real straits or goes overland, paid on delivery, and can be seized or sunk on the
-  way, with both sides told who did it. The map shows real cargoes, not estimated trade lanes. Hold a strait's shores to close it, charge a toll or attack enemy cargoes. Send any fleet that can reach a cargo (best first) or a new one from the nearest port; fleets can hunt shipping across a whole sea, seizing or sinking as each is set to.
+  way, with both sides told who did it. Heavy buying on the exchange pushes the world price up and dumping pushes it
+  down, scaled to the size of the world market for that resource: a major power that keeps at it can corner or crash
+  a market, and the news names it unless its orders were private, while the importers or exporters it hurts resent
+  it. Computer-run countries stock up on oil, food and munitions before a war, sell into high prices and buy cheap,
+  and may dump a resource below the world price to hurt a rival that lives off exporting it. A Trade summary tab
+  shows the last 12 weeks' trade income and spending, cargoes coming in, late, lost or seized, and each resource's
+  net position. The map shows real cargoes, not estimated trade lanes. Hold a strait's shores to close it, charge a toll or attack enemy cargoes. Send any fleet that can reach a cargo (best first) or a new one from the nearest port; fleets can hunt shipping across a whole sea, seizing or sinking as each is set to.
 - **Navies:** every fleet sits at its exact spot on the water. Form one at any of your ports, click it, then click
   anywhere on the sea: it sails the shortest way round the land (through the straits and canals) to hold position,
   blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Warships do every job;

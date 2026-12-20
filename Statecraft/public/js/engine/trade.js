@@ -1064,6 +1064,7 @@ function speculate(s, c, war) {
 // loss. What the exchange doesn't take at once goes to the world market at the same cut price.
 export function dumpOnRival(s, c) {
   let best = null;
+  const keepWar = readying(s, c);
   for (const x of Object.values(s.countries)) {
     if (x.id === c.id || !alive(s, x.id)) continue;
     const war = atWar(s, c.id, x.id);
@@ -1073,7 +1074,7 @@ export function dumpOnRival(s, c) {
       if (!(exports > 0)) continue;
       const reliance = (exports * unitValue(s, r) * 52) / Math.max(1, x.gdp);
       if (reliance < DUMP_RELIANCE) continue;
-      const spare = (c.stock[r] ?? 0) - Math.max(c.demand[r] ?? 0, 0.001) * STOCK_WEEKS * (readying(s, c) && WAR_GOODS.includes(r) ? WAR_STOCK : 1) - listedBy(s, c.id, r);
+      const spare = (c.stock[r] ?? 0) - Math.max(c.demand[r] ?? 0, 0.001) * STOCK_WEEKS * (keepWar && WAR_GOODS.includes(r) ? WAR_STOCK : 1) - listedBy(s, c.id, r);
       if (!(spare > 0)) continue;
       const score = reliance * spare * unitValue(s, r);
       if (!best || score > best.score) best = { x, r, spare, war, score };
