@@ -27,6 +27,7 @@ import { CONSCRIPTION, setConscription, handleProtest, handleUprising, neighbour
 import { plant, initSpies } from './spies.js';
 import { startResearch, projectCost, maxResearch } from './science.js';
 import { setStraitPolicy } from './trade.js';
+import { dealTerms, marketValue, unitValue, periodOf, deliveriesAYear } from './deals.js';
 import { CHOKEPOINTS } from './data/world.js';
 import { aiFinance } from './finance.js';
 import { aiCoups } from './coups.js';
@@ -58,7 +59,7 @@ export function aiTick(s) {
   for (const c of Object.values(s.countries)) {
     if (c.human || !alive(s, c.id)) continue;
     answerProposals(s, c);
-    if ((s.week + c.ai.next) % 4 === 0) { economy(s, c); homeFront(s, c); aiPeoples(s, c); }
+    if ((s.week + c.ai.next) % 4 === 0) { economy(s, c); homeFront(s, c); aiPeoples(s, c); offerDeals(s, c); }
     if ((s.week + c.ai.next) % 4 === 1) aiEnergy(s, c);
     if ((s.week + c.ai.next) % 4 === 3) { aiFinance(s, c); aiCoups(s, c); }
     if ((s.week + c.ai.next) % 26 === 7) aiClimate(s, c);
@@ -182,9 +183,9 @@ function answerProposals(s, c) {
     if (p.to !== c.id) continue;
     if (s.week - p.week < 1 && p.kind !== 'callToArms') continue; // a week to think it over
     const yes = judge(s, c, p);
-    // Asked to name a price for a secret deal: the market value, plus more the less it likes the buyer
-    const asking = p.kind === 'deal' && (p.terms.price == null || p.terms.price === '');
-    const quote = asking ? Number(p.terms.qty) * RESOURCE_INFO[p.terms.res].value * s.market.price[p.terms.res] * (1.15 + Math.max(0, -rel(s, c.id, p.from)) / 100) : undefined;
+    // Asked to name a price for a private deal: the market value of a delivery, plus more the less it likes the buyer
+    const asking = p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '');
+    const quote = asking ? Math.round(marketValue(s, p.terms.res, p.terms.qty) * (1.15 + Math.max(0, -rel(s, c.id, p.from)) / 100) * 10000) / 10000 : undefined;
     respond(s, c.id, p.id, yes, { price: quote });
   }
 }
@@ -210,18 +211,7 @@ function judge(s, c, p) {
     case 'fta': return r >= 5 && !sanctioning(s, c.id, p.from) && !sanctioning(s, p.from, c.id) && !(c.minor && s.treaties.filter((t) => t.kind === 'fta' && (t.a === c.id || t.b === c.id)).length >= 4);
     case 'nap': return r >= -30;
     case 'access': return r >= 40;
-    case 'deal': {
-      const value = Number(t.qty) * RESOURCE_INFO[t.res].value * s.market.price[t.res];
-      const asking = t.price == null || t.price === '';
-      const price = asking ? value * 1.15 : Number(t.price);
-      if (r < -20) return false;
-      if (t.seller === c.id) {
-        const spare = (c.prod[t.res] ?? 0) - (c.demand[t.res] ?? 0);
-        return price >= value * 0.95 && (spare >= Number(t.qty) * 0.8 || (c.stock[t.res] ?? 0) > Number(t.qty) * 12);
-      }
-      const need = (c.demand[t.res] ?? 0) - (c.prod[t.res] ?? 0);
-      return price <= value * 1.1 && (need > 0 || (c.short[t.res] ?? 0) > 0);
-    }
+    case 'deal': return judgeDeal(s, c, p, r);
     case 'loan': return r >= -10 && (c.treasury < c.gdp * 0.02 || (c.deficit ?? 0) > 5) && t.rate <= c.bond + 1.5;
     case 'peace': return judgePeace(s, c, p);
     case 'joinWar': {
@@ -230,6 +220,80 @@ function judge(s, c, p) {
     }
     default: return false;
   }
+}
+
+// A resource agreement on its merits: what a delivery is worth at world prices against what is paid for it, whether
+// we can spare it (selling) or need it (buying), how often, and how we feel about them
+function judgeDeal(s, c, p, r) {
+  const d = dealTerms(p.terms);
+  if (r < -20 || atWar(s, c.id, p.from)) return false;
+  const value = marketValue(s, d.res, d.qty);
+  const asking = d.pay === 'money' && d.price == null;
+  const paid = d.pay === 'goods' ? marketValue(s, d.payRes, d.payQty) : asking ? value * 1.15 : d.price;
+  // A one-off is weighed against a month's needs; a recurring one by the week
+  const weeks = periodOf(d.every) || 4;
+  const rate = d.qty / weeks;
+  const warm = r >= 50 ? 0.05 : r >= 25 ? 0.02 : 0;
+  const spareOf = (res) => (c.prod[res] ?? 0) - (c.demand[res] ?? 0);
+  const reserve = (res) => (c.demand[res] ?? 0) * 4;
+  const short = (res) => (c.short[res] ?? 0) > 0 || (c.stock[res] ?? 0) < (c.demand[res] ?? 0) * 4;
+  if (d.seller === c.id) {
+    const stock = c.stock[d.res] ?? 0;
+    const can = d.every === 'once' ? stock - reserve(d.res) >= d.qty * 0.8 : spareOf(d.res) >= rate * 0.8 || stock - reserve(d.res) > rate * 26;
+    if (!can) return false;
+    // Goods in return are worth less to us than money, unless we are short of them
+    const worth = d.pay === 'goods' ? paid * (spareOf(d.payRes) < 0 || short(d.payRes) ? 1.05 : 0.85) : paid;
+    return worth >= value * (0.95 - warm);
+  }
+  const need = Math.max(0, -spareOf(d.res));
+  if (!(need > 0 || short(d.res))) return false;
+  // Not far more than it uses
+  if (d.every !== 'once' && rate > Math.max(need, (c.demand[d.res] ?? 0) * 0.3) * 1.5) return false;
+  if (d.every === 'once' && d.qty > Math.max((c.demand[d.res] ?? 0) * 12, need * 26)) return false;
+  if (d.pay === 'goods') {
+    const can = d.every === 'once' ? (c.stock[d.payRes] ?? 0) - reserve(d.payRes) >= d.payQty : spareOf(d.payRes) >= (d.payQty / weeks) * 0.8 || (c.stock[d.payRes] ?? 0) - reserve(d.payRes) > (d.payQty / weeks) * 26;
+    if (!can) return false;
+  } else if (paid * deliveriesAYear(d.every) > c.gdp * 0.04) return false;
+  // Desperate buyers pay over the odds
+  return paid <= value * ((c.short[d.res] ?? 0) > 0 ? 1.3 : 1.1 + warm);
+}
+
+// Now and then a computer-run country short of something offers to buy it from a leader with plenty, or one with
+// plenty offers to sell to a leader running short: a monthly agreement for a year, near the world price. Rare: a
+// leader hears such an offer at most once a quarter, and a country makes one at most once a year.
+function offerDeals(s, c) {
+  // About one check in thirty, picked without the dice (so the rest of the world's luck is unchanged)
+  let hash = s.week * 31;
+  for (const ch of c.id) hash = (hash * 33 + ch.charCodeAt(0)) >>> 0;
+  if ((c.cooldown?.dealOffer ?? -1) > s.week || hash % 30 !== 0) return;
+  c.cooldown ??= {};
+  const best = { score: 0, h: null, r: null, buy: false, rate: 0 };
+  for (const h of Object.values(s.countries)) {
+    if (!h.human || !alive(s, h.id) || h.exile || atWar(s, c.id, h.id) || rel(s, c.id, h.id) < 10) continue;
+    if ((h.cooldown?.dealOffered ?? -1) > s.week || sanctioning(s, c.id, h.id) || sanctioning(s, h.id, c.id)) continue;
+    if (Object.values(s.proposals).some((p) => p.to === h.id && p.kind === 'deal' && !s.countries[p.from]?.human)) continue;
+    for (const r of RESOURCES) {
+      if (s.treaties.some((t) => t.kind === 'deal' && t.res === r && ((t.a === c.id && t.b === h.id) || (t.a === h.id && t.b === c.id)))) continue;
+      const mine = (c.prod[r] ?? 0) - (c.demand[r] ?? 0);
+      const theirs = (h.prod[r] ?? 0) - (h.demand[r] ?? 0);
+      const iShort = (c.short[r] ?? 0) > 0 || (c.stock[r] ?? 0) < (c.demand[r] ?? 0) * 4;
+      const theyShort = (h.short[r] ?? 0) > 0 || (h.stock[r] ?? 0) < (h.demand[r] ?? 0) * 4;
+      let buy = null;
+      let rate = 0;
+      if (mine < 0 && iShort && theirs > 0) { buy = true; rate = Math.min(-mine, theirs * 0.5); }
+      else if (mine > 0 && theirs < 0 && theyShort) { buy = false; rate = Math.min(mine * 0.5, -theirs); }
+      if (buy == null || !(rate > 0)) continue;
+      const score = rate * unitValue(s, r);
+      if (score > best.score) Object.assign(best, { score, h, r, buy, rate });
+    }
+  }
+  if (!best.h || best.score * 4 < 0.02) return;
+  const qty = Math.round(best.rate * 4 * 1000) / 1000;
+  const price = Math.round(marketValue(s, best.r, qty) * (best.buy ? 1.05 : 1.08) * 10000) / 10000;
+  const err = propose(s, c.id, best.h.id, 'deal', { seller: best.buy ? best.h.id : c.id, res: best.r, qty, every: 'month', times: 12, price, pay: 'money', secret: false, exclusive: false });
+  if (err) return;
+  c.cooldown.dealOffer = s.week + 52;
+  (best.h.cooldown ??= {}).dealOffered = s.week + 13;
 }
 
 function judgePeace(s, c, p) {

@@ -1,9 +1,10 @@
 // Diplomacy: war and peace, alliances, treaties, deals, sanctions, the straits and the UN Security Council.
 
-import { routeFor, ship } from './trade.js';
-import { CONVOY_WEEKS, planDealRoute, dealEnds, routeBlocked, shippingCost, secretTradeFound, secretPactFound } from './cargo.js';
+import { secretPactFound } from './cargo.js';
+import { dealTerms, termsProblem } from './deals.js';
+import { startDeal, dealsTick, dealText } from './agreements.js';
 import { regimeChange } from './coups.js';
-import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
+import { RESOURCE_INFO } from './data/regions.js';
 import { CHOKEPOINTS } from './data/world.js';
 import { REGION_NAMES } from './names.js';
 import {
@@ -21,7 +22,7 @@ export const PROPOSALS = {
   fta: 'Free trade agreement',
   nap: 'Non-aggression pact',
   access: 'Military access',
-  deal: 'Resource deal',
+  deal: 'Resource agreement',
   loan: 'Loan',
   peace: 'Peace treaty',
   joinWar: 'Join the war',
@@ -207,6 +208,7 @@ export function propose(s, from, to, kind, terms = {}, system = false) {
   if (kind === 'callToArms' && !system) return 'Ask for help with a request to join the war.';
   if (!alive(s, to) || !s.countries[to]) return 'You can only make proposals to a country with a government.';
   if (from === to) return 'Pick another country.';
+  if (kind === 'deal') terms = dealTerms(terms);
   const dup = Object.values(s.proposals).find((p) => p.from === from && p.to === to && p.kind === kind && JSON.stringify(p.terms) === JSON.stringify(terms));
   if (dup) return 'That proposal is already waiting for an answer.';
   const err = system ? null : validate(s, from, to, kind, terms);
@@ -247,16 +249,14 @@ function validate(s, from, to, kind, t) {
       if (atWar(s, from, to)) return 'You are at war with them.';
       return null;
     case 'deal': {
-      if (!RESOURCES.includes(t.res)) return 'Pick a resource.';
-      const qty = Number(t.qty);
-      const asking = t.price == null || t.price === '';
-      const price = Number(t.price);
-      const weeks = Number(t.weeks);
+      t = dealTerms(t);
       if (t.seller !== from && t.seller !== to) return 'Choose who sells.';
-      // In a private deal the seller names the price: a buyer asks for one, and the seller answers with it
-      if (asking && !(t.secret && t.seller === to)) return 'Set a yearly price.';
-      if (!(qty > 0) || !(asking || price >= 0) || !(weeks >= 4 && weeks <= 520)) return 'Set an amount, a yearly price and a length of 4 to 520 weeks.';
-      const exclusive = s.treaties.find((x) => x.kind === 'deal' && x.a === t.seller && x.res === t.res && x.exclusive);
+      if (atWar(s, from, to)) return 'You are at war with them.';
+      const bad = termsProblem(t);
+      if (bad) return bad;
+      // In a private deal the seller can be asked to name the price: a buyer asks, and the seller answers with it
+      if (t.pay === 'money' && t.price == null && !(t.secret && t.seller === to)) return 'Set a price for each delivery.';
+      const exclusive = s.treaties.find((x) => x.kind === 'deal' && x.a === t.seller && x.res === t.res && x.exclusive && !x.done);
       if (exclusive) return `${nameOf(s, t.seller)} has promised all its ${RESOURCE_INFO[t.res].name.toLowerCase()} to ${nameOf(s, exclusive.b)}.`;
       return null;
     }
@@ -313,10 +313,8 @@ function describeTerms(s, p) {
     case 'nap': return 'a non-aggression pact';
     case 'access': return 'mutual military access';
     case 'deal': {
-      const info = RESOURCE_INFO[t.res];
-      const buyer = t.seller === p.from ? p.to : p.from;
-      const price = t.price == null || t.price === '' ? `at a price ${nameOf(s, t.seller)} names` : `for ${money(Number(t.price))} a year`;
-      return `${nameOf(s, t.seller)} sells ${nameOf(s, buyer)} ${t.qty} ${info.unit} of ${info.name.toLowerCase()} a year ${price}, for ${t.weeks} weeks${t.exclusive ? ', and to no one else' : ''}${t.secret ? ' (in secret)' : ''}`;
+      const d = dealTerms(t);
+      return dealText(s, { ...d, a: d.seller, b: d.seller === p.from ? p.to : p.from });
     }
     case 'loan': return `a loan of ${money(Number(t.amount))} over ${t.years} years at ${t.rate}%`;
     case 'peace': {
@@ -375,13 +373,13 @@ export function respond(s, cid, id, accept, { price } = {}) {
   const p = s.proposals[id];
   if (!p || p.to !== cid) return 'That proposal is no longer open.';
   // A buyer asked us to name our price for a private deal: our answer goes back to them as an offer
-  if (accept && p.kind === 'deal' && (p.terms.price == null || p.terms.price === '')) {
-    price = Number(price);
-    if (!(price >= 0)) return 'Name a yearly price.';
+  if (accept && p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '')) {
+    price = price == null || price === '' ? NaN : Number(price);
+    if (!(price >= 0) || !Number.isFinite(price)) return 'Name a price for each delivery.';
     delete s.proposals[id];
-    const err = propose(s, cid, p.from, 'deal', { ...p.terms, price: Math.round(price * 1000) / 1000 });
+    const err = propose(s, cid, p.from, 'deal', { ...p.terms, price: Math.round(price * 10000) / 10000 });
     if (err) return err;
-    alert(s, p.from, `${nameOf(s, cid)} named its price for the secret deal: ${money(price)} a year. Accept or decline it in Diplomacy, Proposals.`, 'proposal');
+    alert(s, p.from, `${nameOf(s, cid)} named its price for the private ${RESOURCE_INFO[p.terms.res]?.name.toLowerCase() ?? ''} agreement: ${money(price)}${p.terms.every === 'once' ? '' : ' a delivery'}. Accept or decline it in Diplomacy, Proposals.`, 'proposal');
     return null;
   }
   delete s.proposals[id];
@@ -439,25 +437,9 @@ export function respond(s, cid, id, accept, { price } = {}) {
       if (p.kind === 'access') resumeMarch(s, p);
       break;
     }
-    case 'deal': {
-      const buyer = t.seller === p.from ? p.to : p.from;
-      const deal = {
-        id: nextId(s, 't'), kind: 'deal', a: t.seller, b: buyer, res: t.res, qty: Number(t.qty), price: Number(t.price), since: s.week, until: s.week + Number(t.weeks),
-        secret: Boolean(t.secret), exclusive: Boolean(t.exclusive), route: null,
-      };
-      // How its convoys go (overland to a neighbour, else by sea), and where they start and end. A leader who
-      // sells plans the route; the computer finds its own.
-      const way = routeFor(s, deal.a, deal.b);
-      deal.mode = way?.mode ?? 'sea';
-      deal.ends = dealEnds(s, deal.a, deal.b, deal.mode);
-      s.treaties.push(deal);
-      if (s.countries[deal.a]?.human) alert(s, deal.a, `Plan the route for our ${RESOURCE_INFO[t.res].name.toLowerCase()} convoys to ${nameOf(s, buyer)}: up to 10 checkpoints on the map (Economy, Trade). No convoy sails until it is planned.`, 'decision', { plan: deal.id });
-      if (deal.secret) secretTradeFound(s, { seller: deal.a, buyer: deal.b, res: deal.res, deal: deal.id });
-      addRel(s, p.from, p.to, 6);
-      // A secret deal makes no headlines: only spies deep inside either government find out
-      if (!t.secret) news(s, `${nameOf(s, t.seller)} agrees to supply ${nameOf(s, buyer)} with ${RESOURCE_INFO[t.res].name.toLowerCase()}${t.exclusive ? ', and no one else' : ''}.`, 'trade', [p.from, p.to]);
+    case 'deal':
+      startDeal(s, p);
       break;
-    }
     case 'loan': {
       const lender = s.countries[p.from];
       const borrower = s.countries[p.to];
@@ -751,62 +733,9 @@ export function diplomacyTick(s) {
     delete s.proposals[p.id];
     alert(s, p.from, `${nameOf(s, p.to)} let your proposal lapse: ${describe(s, p)}.`, 'warn');
   }
-  // Resource deals deliver weekly; loans and reparations are paid in the budget
-  // A deal sails as a convoy every two weeks, carrying two weeks' worth: it can be seen at sea, escorted, and
-  // stopped like any other cargo. The buyer pays on arrival.
-  for (const t of s.treaties) {
-    if (t.kind !== 'deal') continue;
-    const seller = nation(s, t.a);
-    const buyer = nation(s, t.b);
-    if (!seller || !buyer) continue;
-    if (s.week - (t.lastConvoy ?? t.since - CONVOY_WEEKS) < CONVOY_WEEKS) continue;
-    t.lastConvoy = s.week;
-    const want = t.qty * CONVOY_WEEKS;
-    const give = Math.min(want, Math.max(0, seller.stock[t.res] ?? 0));
-    if (give <= 0) continue;
-    const human = s.countries[t.a]?.human;
-    // The route can be closed under it: a strait shut, a war along the way, a port lost
-    const blocked = t.route ? routeBlocked(s, t.route, t.a, t.b) : null;
-    if (blocked) {
-      t.route = null;
-      // Start and end afresh: a lost port, or a new war, can change the way
-      const way = routeFor(s, t.a, t.b);
-      t.mode = way?.mode ?? 'sea';
-      t.ends = dealEnds(s, t.a, t.b, t.mode);
-      if (human) alert(s, t.a, `Our ${RESOURCE_INFO[t.res].name.toLowerCase()} convoys to ${nameOf(s, t.b)} can't go: ${blocked}. Plan a new route (Economy, Trade).`, 'warn', { plan: t.id });
-    }
-    if (!t.route) {
-      if (human) {
-        // Waiting on the seller's plan: reminded once a month
-        if (s.week > t.since && (s.week - t.since) % 4 === 0) alert(s, t.a, `Our ${RESOURCE_INFO[t.res].name.toLowerCase()} convoys to ${nameOf(s, t.b)} are waiting for a route. Plan it in Economy, Trade.`, 'warn', { plan: t.id });
-        t.lastConvoy = s.week - CONVOY_WEEKS + 1;
-        continue;
-      }
-      const way = routeFor(s, t.a, t.b);
-      if (way) { t.mode = way.mode; t.ends = dealEnds(s, t.a, t.b, way.mode); }
-      const plan = way && t.ends ? planDealRoute(s, t, { auto: true, ends: t.ends }) : { error: 'no route' };
-      if (plan.error) {
-        alert(s, t.b, `No ${RESOURCE_INFO[t.res].name.toLowerCase()} could leave ${nameOf(s, t.a)} under our deal: there is no open route.`, 'warn');
-        continue;
-      }
-      t.route = plan;
-    }
-    seller.stock[t.res] -= give;
-    // The seller pays to ship it
-    const freight = shippingCost(s, t.res, give, t.route.km, t.route.mode);
-    if (s.countries[t.a]) { s.countries[t.a].treasury -= freight; t.freight = (t.freight ?? 0) + freight; }
-    ship(s, {
-      seller: t.a, buyer: t.b, res: t.res, qty: give, cost: 0, deal: t.id, secret: t.secret && !t.exposed, exposed: Boolean(t.exposed), payment: (t.price / 52) * CONVOY_WEEKS * (give / want),
-      route: { mode: t.route.mode, weeks: t.route.weeks, straits: t.route.straits, transit: t.route.transit }, path: t.route.pts,
-    });
-  }
-  const ending = s.treaties.filter((t) => t.until <= s.week);
-  for (const t of ending) {
-    if (t.kind === 'deal') {
-      alert(s, t.a, `Your ${RESOURCE_INFO[t.res].name.toLowerCase()} deal with ${nameOf(s, t.b)} has ended.`, 'info');
-      alert(s, t.b, `Your ${RESOURCE_INFO[t.res].name.toLowerCase()} deal with ${nameOf(s, t.a)} has ended.`, 'info');
-    }
-  }
+  // Resource agreements send their convoys as deliveries fall due (agreements.js); loans and reparations are paid
+  // in the budget
+  dealsTick(s);
   s.treaties = s.treaties.filter((t) => t.until > s.week && alive(s, t.a) && alive(s, t.b));
   checkChokepoints(s);
   unTick(s);

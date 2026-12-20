@@ -229,7 +229,7 @@ export function marketTick(s) {
     for (const h of reg.held ? Object.keys(reg.held) : [reg.ctrl]) (index.get(h) ?? index.set(h, []).get(h)).push(reg);
   }
 
-  const exclusives = new Set(s.treaties.filter((t) => t.kind === 'deal' && t.exclusive).map((t) => `${t.a}>${t.res}`));
+  const exclusives = new Set(s.treaties.filter((t) => t.kind === 'deal' && t.exclusive && !t.done).map((t) => `${t.a}>${t.res}`));
   for (const r of RESOURCES) {
     const rows = [];
     let offers = 0;

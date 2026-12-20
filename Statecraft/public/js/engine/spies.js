@@ -15,6 +15,7 @@ import { revealAlliance } from './diplomacy.js';
 import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
 import { worldFlows, routeFor, CHOKEPOINTS } from './trade.js';
 import { pipelineDef, pipelineFlows } from './energy.js';
+import { yearlyPrice } from './deals.js';
 
 const regionName = (id) => REGION_NAMES[id] ?? id;
 
@@ -313,7 +314,8 @@ export function supplyPicture(s, target, lie = false) {
   }
   res.sort((a, b) => b.imported - a.imported);
   const deals = s.treaties.filter((d) => d.kind === 'deal' && d.b === target && (!lie || !d.secret))
-    .map((d) => ({ id: d.id, from: who(d.a), res: d.res, price: d.price, secret: Boolean(d.secret) }));
+    // What it pays a year, goods in return valued at world prices
+    .map((d) => ({ id: d.id, from: who(d.a), res: d.res, price: yearlyPrice(s, d), every: d.every ?? null, secret: Boolean(d.secret) }));
   // A turned network sometimes invents a secret deal, to provoke us into a false accusation
   if (lie && res.length && chance(s, 0.4)) {
     const x = pick(s, res);
