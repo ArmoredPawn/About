@@ -27,7 +27,7 @@ import {
 import { covertOp } from './events.js';
 import { startRail } from './rail.js';
 import { setConscription, setSecurity, setPress, handleProtest, handleUprising, makeWarCase } from './government.js';
-import { buy, sellToWorld, placeOrder, cancelOrder, tradeNow, orderIntercept, setToll, setStraitPolicy, interceptProblem } from './trade.js';
+import { buy, sellToWorld, placeOrder, cancelOrder, tradeNow, orderIntercept, setToll, setStraitPolicy, interceptProblem, worldPurchase } from './trade.js';
 import { huntCargo, callOffHunt } from './shipping.js';
 import { setDealRoute, exposeCargo, exposeSpiedDeal, exposeSpiedPact } from './cargo.js';
 import { cancelDeal } from './agreements.js';
@@ -130,6 +130,7 @@ const HANDLERS = {
     if (s.market.offer[res] < qty / 4) return 'The world market can\'t supply that much right now.';
     c.treasury -= cost;
     c.stock[res] = (c.stock[res] ?? 0) + qty;
+    worldPurchase(s, c, res, qty, cost);
     return null;
   },
 

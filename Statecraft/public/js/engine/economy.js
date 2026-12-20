@@ -8,7 +8,7 @@ import { demandWeight, STOCK_WEEKS } from './setup.js';
 import { clamp, news, alert, alive, atWar, allied, enemiesOf, alliancesOf, treaty, chance, rand, money, nameOf, isMinor } from './core.js';
 import { REGION_NAMES } from './names.js';
 import { researchTick, rangeTick } from './science.js';
-import { patrolBlocks } from './trade.js';
+import { patrolBlocks, exchangePush, priceMoved } from './trade.js';
 import { seasOf, fleetStrength, DESTROYER_WEIGHT } from './navy.js';
 import { cartelOutput, embargoCut, pipelineShare, bypassShare } from './energy.js';
 import { climateYield } from './climate.js';
@@ -285,8 +285,16 @@ export function marketTick(s) {
     m.ratio0 ??= {};
     const ratio = offers ? bids / offers : 4;
     m.ratio0[r] ??= ratio || 1;
-    const target = clamp(Math.pow(ratio / m.ratio0[r], ELASTIC[r]) * (1 + shock * (r === 'oil' || r === 'gas' ? 1 : 0.4)), 0.3, 6);
+    const lift = 1 + shock * (r === 'oil' || r === 'gas' ? 1 : 0.4);
+    // Where the world market alone takes the price, and where it goes with the exchange's buying and dumping added
+    // (trade.js): heavy buying adds to the bids, dumping to the offers
+    const base = clamp(Math.pow(ratio / m.ratio0[r], ELASTIC[r]) * lift, 0.3, 6);
+    const push = exchangePush(s, r, offers, bids);
+    const target = push.offers === offers && push.bids === bids ? base
+      : clamp(Math.pow((push.offers ? push.bids / push.offers : 4) / m.ratio0[r], ELASTIC[r]) * lift, 0.3, 6);
+    const was = m.price[r];
     m.price[r] += (target - m.price[r]) * 0.2;
+    priceMoved(s, r, { was, base, target, shock: lift - 1, offers, bids });
     m.offer[r] = offers;
     m.bid[r] = bids;
     const price = m.price[r];

@@ -472,7 +472,7 @@ export function view(s, cid, { gar, ranks }) {
     shipments: (s.shipments ?? []).filter((x) => !x.done && cargoSeen(s, cid, x, knows))
       .map((x) => ({
         id: x.id, seller: x.seller, buyer: x.buyer, res: x.res, qty: x.qty, cost: Math.round((x.cost || x.payment || 0) * 1000) / 1000, mode: x.mode, straits: x.straits, transit: x.transit,
-        left: x.left, total: x.total, covert: x.covert, secret: x.secret, deal: Boolean(x.deal), lane: x.lane ?? null, x: x.x, y: x.y,
+        left: x.left, total: x.total, late: x.quoted != null && x.total > x.quoted + Math.max(1, x.quoted * 0.25), covert: x.covert, secret: x.secret, deal: Boolean(x.deal), lane: x.lane ?? null, x: x.x, y: x.y,
         // The way it goes: its planned checkpoints, if its seller planned them (else the lane between the ports)
         path: x.path ?? null, private: cargoPrivate(x), exposed: Boolean(x.exposed), seen: seenHow(s, cid, x),
         // Our fleets' chances against it, the one of ours already after it, and a new fleet from our nearest port
@@ -503,7 +503,7 @@ function own(s, c) {
     'queue', 'projects', 'nukeProgram', 'intel', 'cooldown', 'claims', 'electionWeek', 'exile', 'blockades', 'airOps', 'history',
     'deficit', 'revenue', 'spending', 'interest', 'upkeep', 'ration', 'martial', 'stimulus', 'readiness', 'rally', 'windfall',
     'conscription', 'conscripts', 'security', 'press', 'protests', 'threat', 'draftDrag', 'protestDrag', 'strike', 'civilWar', 'rebels',
-    'research', 'range', 'rangeWork', 'counterIntel', 'caught', 'sweepUntil', 'logistics', 'offers', 'tollIncome', 'tollsPaid', 'dead', 'boost', 'warCases', 'blockadeCarriers',
+    'research', 'range', 'rangeWork', 'counterIntel', 'caught', 'sweepUntil', 'logistics', 'offers', 'tollIncome', 'tollsPaid', 'ledger', 'dead', 'boost', 'warCases', 'blockadeCarriers',
     'refugees', 'refugeeCost', 'refugeesFrom', 'borderClosed', 'railway', 'refitUntil', 'cartelCheat', 'cartelCaught', 'releasing', 'carbonTax', 'carbonEffect', 'carbonRevenue', 'emissions',
     'fuel', 'fuelShort', 'fuelCrisis', 'lines', 'neglect', 'powerSharing', 'airlifts', 'innovations', 'designs', 'edge', 'vehicles', 'armyNeeds',
   ]);
