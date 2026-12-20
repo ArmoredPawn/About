@@ -982,3 +982,12 @@ body:has(.design-studio) .toasts { left: auto; right: 16px; bottom: 16px; width:
 .ex-tape-row .mono { text-align: right; }
 .ex-fills { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
 .ex-fills .flag { vertical-align: middle; }
+
+/* Pipeline politics */
+.map .lng-terminal { stroke: #0b1726; pointer-events: all; }
+.map .lng-terminal.export { fill: #5ec3e6; }
+.map .lng-terminal.import { fill: #0b1726; stroke: #5ec3e6; }
+.map .lng-terminal.idle { opacity: 0.45; }
+.meta.warn { color: var(--warn); }
+.pipe-disputes .item-head .flag { flex: none; }
+.lng .kpis { flex-wrap: wrap; }

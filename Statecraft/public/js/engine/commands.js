@@ -19,7 +19,7 @@ import { setProvincePolicy, holdReferendum, setBorder } from './peoples.js';
 import { startAid, stopAid } from './proxy.js';
 import { setCarbonTax, makePledge } from './climate.js';
 import { launchSatellite, startProgramme, cancelProgramme, antiSatellite } from './space.js';
-import { cartelJoin, cartelLeave, cartelFound, setCut, setEmbargo, setCheat, expel, releaseReserve, setPipeline, sabotagePipeline, buildPipeline, proposePipeline, answerPipeline, cancelPipelineRequest } from './energy.js';
+import { cartelJoin, cartelLeave, cartelFound, setCut, setEmbargo, setCheat, expel, releaseReserve, setPipeline, sabotagePipeline, buildPipeline, proposePipeline, answerPipeline, cancelPipelineRequest, demandFee, setSiphon, enlargePipeline, proposeBypass, buildLng } from './energy.js';
 import {
   declareWar, propose, respond, createAlliance, leaveAlliance, setSanctions, setTariff, giveAid, shareTech, embassy,
   annex, setChokepoint, proposeResolution, vote,
@@ -456,6 +456,14 @@ const HANDLERS = {
   pipelinePropose(s, c, { res, partner, role, size, pay, fee, avoid, sea, name }) { return proposePipeline(s, c, { res, partner, role, size, pay, fee, avoid: Array.isArray(avoid) ? avoid : [], sea: sea !== false, name }); },
   pipelineAnswer(s, c, { id, yes }) { return answerPipeline(s, c, { id, yes: Boolean(yes) }); },
   pipelineCancel(s, c, { id }) { return cancelPipelineRequest(s, c, { id }); },
+  // A country a pipeline crosses demands a higher transit fee, or quietly siphons some of the fuel off
+  pipelineFee(s, c, { id, fee }) { return demandFee(s, c, { id, fee }); },
+  pipelineSiphon(s, c, { id, on }) { return setSiphon(s, c, { id, on: Boolean(on) }); },
+  // The seller or a buyer enlarges a pipeline, with the consent of the countries it crosses
+  pipelineEnlarge(s, c, { id }) { return enlargePipeline(s, c, { id }); },
+  // An exporter proposes a pipeline round a strait to a coast beyond it
+  pipelineBypass(s, c, { strait, res, size, fee, avoid }) { return proposeBypass(s, c, { strait, res, size, fee, avoid: Array.isArray(avoid) ? avoid : [] }); },
+  lngBuild(s, c, { kind }) { return buildLng(s, c, { kind }); },
   /* ---------- Climate ---------- */
   carbonTax(s, c, { level }) { return setCarbonTax(s, c, level); },
   pledge(s, c, { cut, year }) { return makePledge(s, c, { cut, year }); },
