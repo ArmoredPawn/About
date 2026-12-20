@@ -103,9 +103,14 @@ every few seconds, armies glide across the map and front lines creep through con
   weeks, month, quarter or year), for a number of deliveries or until cancelled, with the amount per delivery (the
   dialog shows your output, use, stock and shortfall, with quick amounts such as "cover our shortfall") and a price
   per delivery in money or goods shipped back. Public or private (in a private deal the buyer can let the seller name
-  the price) and optionally exclusive. Each delivery sails as a convoy and is paid for on arrival; a seller short of
-  stock sends what it has. Either side can cancel, at a cost in relations unless the other side let the deal down.
-  Computer-run countries judge offers against world prices and their needs, and now and then offer one.
+  the price, which comes back as a counter-offer) and optionally exclusive. "+ Add a part" makes it a package: goods
+  the other way, money up front, a loan, weapons, a treaty, summed up in one sentence and weighed at world prices
+  ("roughly fair", "we give more", "they give more"). The other side accepts, declines or counters (any term, up to
+  four rounds). Each delivery sails as a convoy and is paid for on arrival; a seller short of stock sends what it
+  has. Either side can cancel, at a cost in relations unless the other side let the deal down (cancelling one
+  delivery of a package stops all of them). Computer-run countries judge offers against world prices, their needs,
+  their finances, their government and how they feel about you; they counter close offers, meet a counter half way
+  or walk away, and now and then offer a deal themselves.
 - **Planned cargo routes** (Economy → Trade): a deal's convoys take the shortest open way; the seller can plan its
   own with up to 10 checkpoints on the map (straight lines between them, never over land by sea or over the sea by
   truck) and sees what shipping costs per convoy and over the deal before going ahead. A public cargo and its route are on every map; a private one is seen only
@@ -129,7 +134,10 @@ every few seconds, armies glide across the map and front lines creep through con
   Azerbaijan, Serbia and Kosovo, Venezuela and Guyana…). Invaded, they mobilise, conscript, draft every reservist, fortify, gather their armies for counter-offensives and call on their friends; allies send expeditionary armies to the front.
 - **Diplomacy:** public or secret alliances and trade blocs, free trade, non-aggression pacts, military access, resource
   deals, loans, money aid that arrives at once, sanctions, tariffs, UN resolutions with P5 vetoes. An alliance with
-  one other country is one proposal. Free trade, non-aggression pacts, military access, loans, alliances, resource
+  one other country is one proposal. Package deals bundle goods both ways, money up front, a loan, weapons and
+  treaties, all signed together. Deals, loans and treaties can be answered with a counter-offer (up to four rounds,
+  with the talks kept on the proposal); computer-run countries counter close offers, split the difference or walk
+  away. Free trade, non-aggression pacts, military access, loans, alliances, resource
   deals and exchange orders can all be public or secret: a secret one is known only to the two sides and spies
   inside either, and neutral spies who find it may broadcast it (secret military access comes out when the troops do).
 - **Spies:** plant agents abroad; once settled in they relay armies on the move, weapons being built, secret pacts and

@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
 import { MAX_ROUNDS, marketValue, packageTerms, packageSentence, packageBalance, balanceOf, packageChanges } from '../public/js/engine/deals.js';
 import { setRel } from '../public/js/engine/core.js';
+import { propose } from '../public/js/engine/diplomacy.js';
 
 function game(seed, ...leaders) {
   const g = Game.create({ seed });
@@ -131,6 +132,26 @@ test('a computer-run country counters a lowball offer, accepts a fair one, split
   assert.ok(!s.proposals[p.id], 'the talks are over');
   assert.ok(told(s, 'jpn', /walked away from the talks/));
   assert.ok(!s.treaties.some((t) => t.kind === 'deal' && t.a === 'sau' && t.every === 'quarter'));
+});
+
+test('a computer-run country\'s own offer can be countered: it meets us half way', () => {
+  const g = game(57, 'jpn');
+  const s = g.s;
+  const sau = s.countries.sau;
+  setRel(s, 'jpn', 'sau', 30);
+  sau.stock.oil = Math.max(sau.stock.oil ?? 0, 200);
+  const qty = Math.min(2, Math.max(0.1, ((sau.prod.oil ?? 0) - (sau.demand.oil ?? 0)) * 2));
+  const value = marketValue(s, 'oil', qty);
+  // Saudi Arabia offers to sell, as it now and then does
+  assert.equal(propose(s, 'sau', 'jpn', 'deal', { seller: 'sau', res: 'oil', qty, every: 'month', times: 12, price: value * 1.1, pay: 'money' }), null);
+  const p = between(s, 'sau', 'jpn');
+  assert.equal(g.command('jpn', { type: 'counter', id: p.id, terms: { ...p.terms, price: value * 0.9 } }), null);
+  calm(g, 2);
+  assert.equal(p.from, 'sau');
+  assert.equal(p.round, 2);
+  assert.ok(p.terms.price > value * 0.9 && p.terms.price < value * 1.1, 'between its offer and ours');
+  assert.equal(g.command('jpn', { type: 'respond', id: p.id, accept: true }), null);
+  assert.ok(s.treaties.some((t) => t.kind === 'deal' && t.a === 'sau' && t.b === 'jpn' && t.price === p.terms.price));
 });
 
 test('a computer-run country asked to name its price for a private deal answers with a counter-offer', () => {

@@ -257,7 +257,8 @@ export function counter(s, cid, id, { kind, terms } = {}) {
   // A loan countered with a loan keeps its lender unless the counter names another
   if (kind === 'loan') terms = { ...terms, lender: terms.lender ?? (p.kind === 'loan' ? p.terms.lender ?? p.from : p.from) };
   terms = cleanTerms(kind, terms, cid);
-  if (kind === p.kind && JSON.stringify(terms) === JSON.stringify(p.terms)) return 'Change something to make a counter-offer, or accept it as it is.';
+  const same = asksPrice({ kind, terms }) === asksPrice(p) && JSON.stringify(asPackage(kind, terms, cid)) === JSON.stringify(asPackage(p.kind, p.terms, p.from));
+  if (same) return 'Change something to make a counter-offer, or accept it as it is.';
   if (asksPrice({ kind, terms }) && round + 1 >= MAX_ROUNDS) return 'There is no round left for them to name a price: set one.';
   const err = validate(s, cid, p.from, kind, terms);
   if (err) return err;

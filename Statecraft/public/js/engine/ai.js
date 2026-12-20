@@ -259,7 +259,7 @@ function stocks(c) {
 function supply(c, d) {
   const { spare, reserve } = stocks(c);
   const stock = (c.stock[d.res] ?? 0) - reserve(d.res);
-  if (d.every === 'once') return { qty: Math.min(d.qty, Math.max(0, stock / 0.8)), times: 1 };
+  if (d.every === 'once') return { qty: stock >= d.qty * 0.8 ? d.qty : Math.max(0, stock), times: 1 };
   const weeks = periodOf(d.every);
   const rate = d.qty / weeks;
   if (spare(d.res) >= rate * 0.8) return { qty: d.qty, times: d.times };
