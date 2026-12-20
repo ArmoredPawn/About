@@ -592,7 +592,7 @@ function ask(s, req, asked) {
     const what = req.roles[cid] === 'transit'
       ? `to let the ${d.name} pipeline (${d.res}) cross our land${req.fee ? ` for ${money(req.fee)} a year` : ', with no transit fee'}`
       : d.seller === cid ? `to sell it ${d.res} through a new pipeline, the ${d.name}` : `to build the ${d.name} pipeline bringing us ${d.res}`;
-    alert(s, cid, `${nameOf(s, req.by)} asks us ${what}. Answer in Market → Oil & pipelines within ${ASK_WEEKS} weeks.`, 'proposal');
+    alert(s, cid, `${nameOf(s, req.by)} asks us ${what}. Answer in Market → Oil & pipelines within ${ASK_WEEKS} weeks.`, 'proposal', { pipeline: req.id });
   }
   if (!Object.keys(req.answers).length) startPipeline(s, req);
   return null;
@@ -611,7 +611,7 @@ export function answerPipeline(s, c, { id, yes }) {
     return null;
   }
   if (Object.values(req.answers).every((a) => a === 'yes')) startPipeline(s, req);
-  else alert(s, req.by, `${nameOf(s, c.id)} agrees to the ${name} pipeline. Still waiting on ${waitingOn(s, req)}.`, 'good');
+  else alert(s, req.by, `${nameOf(s, c.id)} agrees to the ${name} pipeline. Still waiting on ${waitingOn(s, req)}.`, 'good', { pipeline: req.id });
   return null;
 }
 
@@ -629,7 +629,7 @@ const waitingOn = (s, req) => Object.keys(req.answers).filter((x) => req.answers
 function failRequest(s, req, why, refused = []) {
   req.failed = { week: s.week, why, refused };
   const tip = refused.length ? ' We can propose it again on a route that goes round them (Market → Oil & pipelines).' : '';
-  alert(s, req.by, `The ${req.def.name} pipeline won't be built: ${why}.${tip}`, 'bad');
+  alert(s, req.by, `The ${req.def.name} pipeline won't be built: ${why}.${tip}`, 'bad', { pipeline: req.id });
   for (const cid of Object.keys(req.answers)) if (cid !== refused[0] && s.countries[cid]?.human) alert(s, cid, `The ${req.def.name} pipeline plan has fallen through: ${why}.`, 'info');
 }
 

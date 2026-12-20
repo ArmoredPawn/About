@@ -468,7 +468,7 @@ function frontNews(m, me) {
 function onAlert(item) {
   if (app.state) frontNews(item, app.state.me);
   const kind = item.kind === 'war' ? 'war' : item.kind;
-  const go = item.decision ? () => openDecision(ctx, item.decision) : item.plan ? () => planRoute(ctx, item.plan) : item.army ? () => ctx.selectArmy(item.army, true) : item.region ? () => ctx.openRegion(item.region, true) : item.sea ? () => map.focusPoint({ x: item.sea[0], y: item.sea[1] }) : item.proposal ? () => ctx.go('overview') : item.resolution ? () => ctx.go('diplomacy', 'un') : item.settle ? () => ctx.openCountry(item.settle) : item.country ? () => ctx.openCountry(item.country) : null;
+  const go = item.decision ? () => openDecision(ctx, item.decision) : item.plan ? () => planRoute(ctx, item.plan) : item.army ? () => ctx.selectArmy(item.army, true) : item.region ? () => ctx.openRegion(item.region, true) : item.sea ? () => map.focusPoint({ x: item.sea[0], y: item.sea[1] }) : item.pipeline ? () => ctx.go('market', 'energy') : item.proposal ? () => ctx.go('overview') : item.resolution ? () => ctx.go('diplomacy', 'un') : item.settle ? () => ctx.openCountry(item.settle) : item.country ? () => ctx.openCountry(item.country) : null;
   toast(item.text, kind, go);
 }
 

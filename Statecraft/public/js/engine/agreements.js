@@ -98,9 +98,11 @@ function track(s, t) {
   for (const x of t.sailing) {
     const sh = list.find((y) => y.id === x.sh);
     if (sh && !sh.done) { x.left = sh.left; keep.push(x); continue; }
-    // Gone from the sea: it docked in its last week, unless someone stopped it (the news says so)
+    // Gone from the sea: it docked if the market saw it arrive (a game saved before that was recorded falls back
+    // on the news: it docked in its last week, unless someone stopped it)
     const what = ` a cargo of ${resName(x.res ?? t.res)} from ${nameOf(s, x.back ? t.b : t.a)} to ${nameOf(s, x.back ? t.a : t.b)}`;
-    const stopped = Boolean(sh) || x.left > 1 || (s.news ?? []).some((n) => n.w >= s.week - 1 && n.text.includes(what));
+    const stopped = s.dealArrivals ? !s.dealArrivals.includes(x.sh)
+      : Boolean(sh) || x.left > 1 || (s.news ?? []).some((n) => n.w >= s.week - 1 && n.text.includes(what));
     if (x.back) {
       if (!stopped) t.log.got = (t.log.got ?? 0) + x.qty;
       else note(t, s.week, 'lost', x.qty, true);

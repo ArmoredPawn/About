@@ -12,6 +12,7 @@ import { CHOKEPOINTS } from './data/world.js';
 // this module, which the navy needs)
 export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null };
 import { STOCK_WEEKS } from './setup.js';
+import { periodOf } from './deals.js';
 import {
   clamp, chance, rand, news, alert, nameOf, nation, alive, atWar, allied, rel, addRel, nextId, money, sanctioning, pick, enemiesOf,
 } from './core.js';
@@ -174,13 +175,35 @@ const EPS = 1e-6;
 const human = (s, id) => Boolean(s.countries[id]?.human);
 
 // What a computer-run nation can spare: exporters sell what they produce beyond their needs (four weeks of it at a
-// time); others only let go of unusually large stockpiles
+// time); others only let go of unusually large stockpiles. What it has promised under its agreements is kept back
+// for the convoys, and a resource promised to one buyer alone isn't offered at all.
 function spareOf(s, id, r) {
   const c = s.countries[id];
   const n = nation(s, id);
+  const owed = promisedBy(s, id, r);
+  if (owed.exclusive) return 0;
   const prod = c ? (c.prod[r] ?? 0) : minorProd(s, id, r);
-  const dem = c ? (c.demand[r] ?? 0) : prod * 0.25;
-  return Math.max(0, prod - dem) * 4 + Math.max(0, (n.stock[r] ?? 0) - Math.max(dem, 0.001) * 14);
+  const dem = (c ? (c.demand[r] ?? 0) : prod * 0.25) + owed.rate;
+  return Math.max(0, prod - dem) * 4 + Math.max(0, (n.stock[r] ?? 0) - owed.room - Math.max(dem, 0.001) * 14);
+}
+
+// A seller's standing agreements for a resource: { rate (a week), room (one delivery each), exclusive }
+const promisedCache = { week: -1, seed: null, map: new Map() };
+function promisedBy(s, id, r) {
+  if (promisedCache.week !== s.week || promisedCache.seed !== s) {
+    promisedCache.week = s.week; promisedCache.seed = s; promisedCache.map = new Map();
+    for (const t of s.treaties ?? []) {
+      if (t.kind !== 'deal' || t.done) continue;
+      const k = `${t.a}>${t.res}`;
+      const p = promisedCache.map.get(k) ?? { rate: 0, room: 0, exclusive: false };
+      const weeks = periodOf(t.every);
+      if (weeks) p.rate += t.qty / weeks;
+      p.room += t.qty ?? 0;
+      if (t.exclusive) p.exclusive = true;
+      promisedCache.map.set(k, p);
+    }
+  }
+  return promisedCache.map.get(`${id}>${r}`) ?? { rate: 0, room: 0, exclusive: false };
 }
 
 // Whether a seller and a buyer can trade, and on what terms. If not: { ok: false, why }. If so: { ok, markup (what
@@ -880,6 +903,8 @@ export function patrolBlocks(s, key, nationId) {
 
 export function tradeTick(s) {
   s.shipments ??= [];
+  // The deal convoys that dock this week (agreements.js reads them to tell a delivery from a loss)
+  s.dealArrivals = [];
   for (const st of Object.values(s.chokepoints)) st.patrols ??= {};
   exchangeTick(s);
   for (const sh of s.shipments) {
@@ -950,6 +975,7 @@ function deliver(s, sh) {
   }
   const seller = s.countries[sh.seller];
   if (sh.deal) {
+    s.dealArrivals = [...(s.dealArrivals ?? []), sh.id];
     // Paid for on arrival, under the deal's terms
     paid = sh.payment ?? 0;
     const b = s.countries[sh.buyer];
