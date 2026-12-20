@@ -14,6 +14,7 @@ import { citiesIn, CITIES_OF } from '../engine/cities.js';
 import { cityCell, GW as GRID_W, CELL as GRID_CELL } from '../engine/land.js';
 import { LandView } from './land-view.js';
 
+// The real pipelines' routes; ones agreed during the game carry their own (state.pipelines[].def)
 const PIPE_DEFS = Object.fromEntries([...PIPELINES, ...PIPELINE_PROJECTS].map((p) => [p.id, p]));
 import { svg, colorOf, RES_COLORS, RES_LETTERS, regionName } from './dom.js';
 
@@ -311,22 +312,41 @@ export class WorldMap {
     Object.assign(a, { fx: a.x, fy: a.y, tx: x, ty: y, t0: now, dur: (this.stepMs ?? 1000) * 1.05 });
   }
 
-  // Oil (amber) and gas (blue) pipelines; dashed while shut, cut by war, wrecked or still being built
+  // Oil (amber) and gas (blue) pipelines; dashed while shut, closed, cut by war, wrecked or still being built.
+  // Ones agreed during the game carry their own route; a stretch under the sea is drawn finer and paler.
   #drawPipelines() {
     const s = this.state;
     const unit = this.#unit();
     const out = [];
     for (const p of s.pipelines ?? []) {
-      const d = PIPE_DEFS[p.id];
-      const pts = [d.from, ...(d.via ?? []), d.to].map((id) => GEO[id]).filter(Boolean);
+      const d = p.def ?? PIPE_DEFS[p.id];
+      if (!d) continue;
+      const pts = d.pts ?? [d.from, ...(d.via ?? []), d.to].map((id) => GEO[id]).filter(Boolean).map((g) => [g.x, g.y, 0]);
       if (pts.length < 2) continue;
       const color = d.res === 'gas' ? '#5ec3e6' : '#d89a3a';
       const live = p.status === 'open' && p.flowing;
-      const path = pts.map((g, i) => `${i ? 'L' : 'M'}${g.x} ${g.y}`).join('');
-      out.push(svg('path', {
-        class: 'pipeline', d: path, stroke: color, 'stroke-width': (live ? 2.2 : 1.6) / unit, 'stroke-opacity': live ? 0.85 : 0.5,
-        'stroke-dasharray': live ? null : `${4 / unit} ${3 / unit}`,
-      }, svg('title', {}, `${d.name} pipeline (${d.res}): ${p.status === 'building' ? `being built, ${p.left} weeks left` : p.status === 'sabotaged' ? 'wrecked by sabotage' : p.status === 'shut' ? 'shut' : live ? 'flowing' : 'cut by war'}`)));
+      const state = p.status === 'building' ? `being built, ${p.left} weeks left` : p.status === 'sabotaged' ? 'wrecked by sabotage' : p.status === 'shut' ? 'shut' : p.closed?.length ? 'closed by a country it crosses' : live ? 'flowing' : 'cut by war';
+      const title = `${d.name} pipeline (${d.res}${d.seaKm ? ', partly under the sea' : ''}): ${state}`;
+      // Runs of land and of sea, each its own line; copies either side where it crosses the Pacific edge
+      const runs = [];
+      for (let i = 1; i < pts.length; i++) {
+        const wet = Boolean(pts[i][2]);
+        const last = runs[runs.length - 1];
+        if (last && last.wet === wet) last.pts.push(pts[i]);
+        else runs.push({ wet, pts: [pts[i - 1], pts[i]] });
+      }
+      const xs = pts.map((q) => q[0]);
+      const shifts = [0, ...(Math.min(...xs) < 0 ? [W] : []), ...(Math.max(...xs) > W ? [-W] : [])];
+      for (const shift of shifts) {
+        for (const run of runs) {
+          const path = run.pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x + shift} ${y}`).join('');
+          out.push(svg('path', {
+            class: `pipeline${run.wet ? ' undersea' : ''}`, d: path, stroke: color,
+            'stroke-width': ((live ? 2.2 : 1.6) * (run.wet ? 0.75 : 1)) / unit, 'stroke-opacity': (live ? 0.85 : 0.5) * (run.wet ? 0.7 : 1),
+            'stroke-dasharray': live ? (run.wet ? `${6 / unit} ${2 / unit}` : null) : `${4 / unit} ${3 / unit}`,
+          }, svg('title', {}, title)));
+        }
+      }
     }
     this.gLines.replaceChildren(...out);
   }

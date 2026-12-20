@@ -19,7 +19,7 @@ import { setProvincePolicy, holdReferendum, setBorder } from './peoples.js';
 import { startAid, stopAid } from './proxy.js';
 import { setCarbonTax, makePledge } from './climate.js';
 import { launchSatellite, startProgramme, cancelProgramme, antiSatellite } from './space.js';
-import { cartelJoin, cartelLeave, cartelFound, setCut, setEmbargo, setCheat, expel, releaseReserve, setPipeline, sabotagePipeline, buildPipeline } from './energy.js';
+import { cartelJoin, cartelLeave, cartelFound, setCut, setEmbargo, setCheat, expel, releaseReserve, setPipeline, sabotagePipeline, buildPipeline, proposePipeline, answerPipeline, cancelPipelineRequest } from './energy.js';
 import {
   declareWar, propose, respond, createAlliance, leaveAlliance, setSanctions, setTariff, giveAid, shareTech, embassy,
   annex, setChokepoint, proposeResolution, vote,
@@ -449,7 +449,12 @@ const HANDLERS = {
   releaseReserve(s, c, { res, share }) { return releaseReserve(s, c, { res, share }); },
   pipeline(s, c, { id, shut }) { return setPipeline(s, c, { id, shut }); },
   pipelineSabotage(s, c, { id }) { return sabotagePipeline(s, c, { id }); },
-  pipelineBuild(s, c, { id }) { return buildPipeline(s, c, { id }); },
+  // A planned pipeline goes to its other parties and the countries on its route for their agreement
+  pipelineBuild(s, c, { id, pay, fee }) { return buildPipeline(s, c, { id, pay, fee }); },
+  // A new pipeline between us and any country: the other end and every country on the way must agree
+  pipelinePropose(s, c, { res, partner, role, size, pay, fee, avoid, sea, name }) { return proposePipeline(s, c, { res, partner, role, size, pay, fee, avoid: Array.isArray(avoid) ? avoid : [], sea: sea !== false, name }); },
+  pipelineAnswer(s, c, { id, yes }) { return answerPipeline(s, c, { id, yes: Boolean(yes) }); },
+  pipelineCancel(s, c, { id }) { return cancelPipelineRequest(s, c, { id }); },
   /* ---------- Climate ---------- */
   carbonTax(s, c, { level }) { return setCarbonTax(s, c, level); },
   pledge(s, c, { cut, year }) { return makePledge(s, c, { cut, year }); },
