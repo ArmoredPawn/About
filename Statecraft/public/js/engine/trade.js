@@ -14,7 +14,7 @@ export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null };
 import { STOCK_WEEKS } from './setup.js';
 import { periodOf } from './deals.js';
 import {
-  clamp, chance, rand, news, alert, nameOf, nation, alive, atWar, allied, rel, addRel, nextId, money, sanctioning, pick, enemiesOf,
+  clamp, chance, rand, news, alert, nameOf, nation, alive, atWar, allied, rel, addRel, nextId, money, sanctioning, pick, enemiesOf, warCaseOf,
 } from './core.js';
 
 /* ---------- Seas ---------- */
@@ -364,6 +364,7 @@ function newOrder(s, o) {
   return {
     id: o.id ?? nextId(s, 'o'), side: o.side, res: o.res, by: o.by, qty: o.qty, price: o.price, private: Boolean(o.private), covert: Boolean(o.covert),
     week: s.week, seq: ++s.exchange.seq, expires: o.expires ?? null, escrow: o.escrow ?? null, ai: Boolean(o.ai),
+    ...(o.motive ? { motive: o.motive } : {}),
   };
 }
 
@@ -377,7 +378,7 @@ function aiMarkup(id) {
 // Computer-run nations put what they can spare on the exchange, afresh every week
 function aiAsks(s) {
   const ex = s.exchange;
-  ex.orders = ex.orders.filter((o) => !(o.ai && o.side === 'ask'));
+  ex.orders = ex.orders.filter((o) => !(o.ai && o.side === 'ask' && !o.motive));
   for (const id of [...Object.keys(s.countries), ...Object.keys(s.minors)]) {
     if (human(s, id) || !alive(s, id) || nation(s, id).capitulated) continue;
     for (const r of RESOURCES) {
@@ -422,9 +423,10 @@ function askQuote(s, a, buyerId, buyerCovert) {
   return { t, to: askPrice(a, t) };
 }
 
-// How much an ask can deliver now: a leader's only what is in reserve
+// How much an ask can deliver now: a leader's only what is in reserve, and so is a computer-run trader's sale with a
+// purpose (its routine asks are what it can spare, worked out each week)
 function available(s, a) {
-  return human(s, a.by) ? Math.min(a.qty, Math.max(0, s.countries[a.by].stock[a.res] ?? 0)) : a.qty;
+  return human(s, a.by) || a.motive ? Math.min(a.qty, Math.max(0, nation(s, a.by)?.stock[a.res] ?? 0)) : a.qty;
 }
 
 // The trades that would fill a bid, the cheapest to its buyer first. `only`: one country's public asks, or one
@@ -518,6 +520,10 @@ function trade(s, p, qty) {
   const secret = !t.covert && (t.shunned || ask.private || bid.private);
   const sh = ship(s, { seller: ask.by, buyer: bid.by, res: r, qty, cost, covert: t.covert, secret, route });
   sh.fee = cost - gets;
+  // Buying or selling with a purpose moves the world price (routine restocking is already in the world market)
+  if (purposeful(bid)) marketFlow(s, 'buy', r, bid.by, qty, bid.private || t.shunned || t.covert);
+  if (purposeful(ask)) marketFlow(s, 'sell', r, ask.by, qty, ask.private || t.shunned || t.covert);
+  book(s, bid.by, 'exBuy', cost, r, qty);
   // The public record: a private side is anonymous, and trade around sanctions isn't on it at all
   const ex = s.exchange;
   if (!t.covert) {
@@ -573,6 +579,7 @@ function exchangeTick(s) {
   expire(s);
   aiAsks(s);
   aiBids(s);
+  aiTraders(s);
   matchAll(s);
 }
 
@@ -670,7 +677,15 @@ export function sellToWorld(s, c, { res, qty }) {
   const value = qty * unitValue(s, res) * WORLD_BID;
   c.stock[res] -= qty;
   c.treasury += value;
+  marketFlow(s, 'sell', res, c.id, qty, false);
+  book(s, c.id, 'world', value, res, -qty);
   return null;
+}
+
+// Reserves bought straight from the world market (commands.js): they push the price up like any other purchase
+export function worldPurchase(s, c, res, qty, cost) {
+  marketFlow(s, 'buy', res, c.id, qty, false);
+  book(s, c.id, 'worldBuy', cost, res, qty);
 }
 
 // One leader's view of the exchange: for each resource the best asks and bids as they stand for us (what we would
@@ -724,12 +739,22 @@ export function exchangeView(s, cid) {
       out[side] = [...open, ...shut];
     }
     const tape = ex.tape.filter((x) => x.r === r).slice(-8).reverse().map((x) => ({ w: x.w, q: r4(x.q), p: r4(x.p), seller: x.seller, buyer: x.buyer }));
-    books[r] = { asks: out.ask, bids: out.bid, depth: [r4(depth.ask), r4(depth.bid)], tape };
+    books[r] = { asks: out.ask, bids: out.bid, depth: [r4(depth.ask), r4(depth.bid)], tape, move: s.market.move?.[r] ?? null, exHist: s.market.exHist?.[r] ?? [], drive: driveView(s, r, cid) };
   }
   const orders = ex.orders.filter((o) => o.by === cid && o.qty > EPS).map((o) => ({
     id: o.id, side: o.side, res: o.res, qty: r4(o.qty), price: r4(o.price), private: o.private, covert: o.covert, week: o.week, expires: o.expires, escrow: o.escrow == null ? null : r4(o.escrow),
   }));
   return { books, orders, limit: ORDER_LIMIT, fee: PRIVATE_PREMIUM, worldBid: WORLD_BID };
+}
+
+// A campaign pushing a price one way, as one leader may see it: how far, since when, and who is behind it if that
+// is public (or it is us)
+function driveView(s, r, cid) {
+  const d = s.market.drive?.[r];
+  if (!d) return null;
+  const top = driver(d);
+  const pct = Math.round((s.market.price[r] / d.from - 1) * 1000) / 10;
+  return { dir: d.dir, pct, since: d.w, by: top && (top.named || top.id === cid) ? top.id : null, mine: (d.who[cid]?.[0] ?? 0) + (d.who[cid]?.[1] ?? 0) > 0 };
 }
 
 export function fmtQty(r, qty) {
@@ -741,13 +766,346 @@ export function fmtQty(r, qty) {
   return `${total >= 10 ? Math.round(total) : total.toFixed(total >= 1 ? 1 : 2)} ${info.unit}`;
 }
 
+/* ---------- A living market: what the exchange does to world prices ---------- */
+
+// World prices are set each week by the world market (economy.js), an abstract pool of what every nation offers and
+// bids. Routine restocking is already in that pool. Buying and selling with a purpose is not: a leader's orders and
+// sales to the world market, and computer-run traders stockpiling for a war, dumping on a rival or playing the
+// market. Each week's purposeful volume is added to the side of the pool it falls on, a share of it (PUSH), and is
+// remembered for a few weeks (PUSH_KEEP of it carries over each week), so a sustained campaign moves the price a long
+// way and a one-off barely at all. The bigger the world market for a resource, the more it takes to move it.
+export const PUSH = 0.6;
+export const PUSH_KEEP = 0.5;
+export const PUSH_MAX = 0.25;
+// News when someone has driven a price this far (and each further step as far again)
+export const DRIVE_NEWS = 0.2;
+// A ledger of each leader's trade, a week at a time, and the cargoes it lost
+export const LEDGER_WEEKS = 26;
+const LOST_KEEP = 12;
+
+const purposeful = (o) => !o.ai || Boolean(o.motive);
+
+// Purposeful buying or selling since the last market week: { buy, sell, who: { id: [public, private] } }, buying
+// counted up and selling down
+export function marketFlow(s, side, r, id, qty, hidden = false) {
+  if (!(qty > 0) || !RESOURCES.includes(r)) return;
+  s.market.flow ??= {};
+  const f = (s.market.flow[r] ??= { buy: 0, sell: 0, who: {} });
+  f[side] += qty;
+  const w = (f.who[id] ??= [0, 0]);
+  w[hidden ? 1 : 0] += side === 'buy' ? qty : -qty;
+}
+
+// The world market's offers and bids with the exchange's push added: called by marketTick for each resource
+export function exchangePush(s, r, offers, bids) {
+  const m = s.market;
+  m.push ??= {};
+  const f = m.flow?.[r];
+  const p = (m.push[r] ??= { buy: 0, sell: 0 });
+  p.buy = p.buy * PUSH_KEEP + (f?.buy ?? 0) * PUSH;
+  p.sell = p.sell * PUSH_KEEP + (f?.sell ?? 0) * PUSH;
+  const pool = Math.max(offers, bids, EPS);
+  if (p.buy < pool * 1e-4) p.buy = 0;
+  if (p.sell < pool * 1e-4) p.sell = 0;
+  // However hard it is pushed, the exchange adds at most a quarter to either side in a week
+  const net = p.buy - p.sell;
+  return { offers: offers + clamp(-net, 0, offers * PUSH_MAX), bids: bids + clamp(net, 0, bids * PUSH_MAX) };
+}
+
+// After marketTick has moved a price: why it moved (for the Exchange tab), the exchange's part of it, and news when
+// someone has driven it hard. `base` is where the world market alone was taking it, `target` where it went with the
+// exchange's push.
+export function priceMoved(s, r, { was, base, target, shock = 0, offers = 0, bids = 0 }) {
+  const m = s.market;
+  const now = m.price[r];
+  const pct = was > 0 ? now / was - 1 : 0;
+  const byExchange = was > 0 ? ((target - base) * 0.2) / was : 0;
+  const byWorld = was > 0 ? ((base - was) * 0.2) / was : 0;
+  let why = 'steady';
+  if (Math.abs(pct) >= 0.004) {
+    if (Math.sign(byExchange) === Math.sign(pct) && Math.abs(byExchange) >= Math.abs(byWorld) * 0.8 && Math.abs(byExchange) >= 0.003) why = byExchange > 0 ? 'buying' : 'dumping';
+    else if (pct > 0) why = shock > 0.02 ? 'straits' : now < 0.98 ? 'recovering' : 'short';
+    else why = now > 1.02 ? 'easing' : 'glut';
+  }
+  const r4 = (v) => Math.round(v * 1e4) / 1e4;
+  (m.move ??= {})[r] = { w: s.week, pct: r4(pct), ex: r4(byExchange), why };
+  const hist = ((m.exHist ??= {})[r] ??= []);
+  hist.push(r4(byExchange));
+  if (hist.length > 104) hist.shift();
+  drive(s, r, { was, now, pool: Math.max(offers, bids) });
+  if (m.flow) delete m.flow[r];
+}
+
+// A campaign of buying (or selling) that keeps pushing one way: who is behind it, and how far it has moved the price
+function drive(s, r, { was, now, pool }) {
+  const m = s.market;
+  m.drive ??= {};
+  const p = m.push?.[r] ?? { buy: 0, sell: 0 };
+  const net = p.buy - p.sell;
+  const dir = Math.abs(net) >= pool * 0.01 && pool > 0 ? Math.sign(net) : 0;
+  if (!dir) { delete m.drive[r]; return; }
+  let d = m.drive[r];
+  if (!d || d.dir !== dir) d = m.drive[r] = { dir, from: was, w: s.week, who: {}, told: 0 };
+  for (const [id, [pub, priv]] of Object.entries(m.flow?.[r]?.who ?? {})) {
+    const add = [Math.sign(pub) === dir ? Math.abs(pub) : 0, Math.sign(priv) === dir ? Math.abs(priv) : 0];
+    if (!(add[0] + add[1] > 0)) continue;
+    const w = (d.who[id] ??= [0, 0]);
+    w[0] += add[0];
+    w[1] += add[1];
+  }
+  const move = dir * (now / d.from - 1);
+  if (move >= Math.max(DRIVE_NEWS, d.told + DRIVE_NEWS)) {
+    d.told = move;
+    driveNews(s, r, d, move, pool);
+  }
+}
+
+// Who drove a market: the biggest trader behind the campaign, if it did at least two fifths of it (else many did),
+// named if most of what it did was in the open
+export function driver(d) {
+  let top = null;
+  let all = 0;
+  for (const [id, [pub, priv]] of Object.entries(d?.who ?? {})) {
+    all += pub + priv;
+    if (!top || pub + priv > top.q) top = { id, q: pub + priv, named: pub >= priv && pub > 0 };
+  }
+  return top && top.q >= all * 0.4 ? top : null;
+}
+
+function driveNews(s, r, d, move, pool) {
+  const what = RESOURCE_INFO[r].name.toLowerCase();
+  const pct = Math.round(move * 100);
+  const top = driver(d);
+  const named = top?.named ? top.id : null;
+  // Many traders at once, or one keeping out of sight
+  const crowd = !top;
+  if (d.dir > 0) news(s, named ? `${nameOf(s, named)}'s buying sends ${what} up ${pct}% on the exchange.` : crowd ? `A rush of buying on the exchange sends ${what} up ${pct}%.` : `An unknown buyer on the exchange sends ${what} up ${pct}%.`, 'trade', named ? [named] : []);
+  else news(s, named ? `${nameOf(s, named)} dumps ${what} on the exchange: the price falls ${pct}%.` : crowd ? `A wave of selling on the exchange sends ${what} down ${pct}%.` : `An unknown seller dumps ${what} on the exchange: the price falls ${pct}%.`, 'trade', named ? [named] : []);
+  if (top && human(s, top.id)) alert(s, top.id, `Our ${d.dir > 0 ? 'buying' : 'selling'} has moved ${what} ${d.dir > 0 ? 'up' : 'down'} ${pct}%.${named ? ` ${d.dir > 0 ? 'Importers' : 'Exporters'} hit by it blame us.` : ' Our orders were private: nobody knows it was us.'}`, 'info');
+  if (!named) return;
+  // A squeeze hurts the countries that import it, a crash those that export it; the big ones resent whoever did it
+  const hurt = Math.min(8, Math.round(move * 12));
+  for (const c of Object.values(s.countries)) {
+    if (c.id === named || !alive(s, c.id) || allied(s, c.id, named)) continue;
+    const net = c.net?.[r] ?? 0;
+    if (d.dir * -net < pool * 0.02) continue;
+    addRel(s, c.id, named, -hurt);
+  }
+}
+
+/* ---------- The trade ledger ---------- */
+
+// Money a leader's country made or spent on trade this week, under `key`, and the goods that came or went (`qty`,
+// coming in counted up)
+// exBuy, exSell: the exchange (bought when the trade is made, sold when the cargo is delivered)
+// world, worldBuy: sold to or bought from the world market at once
+// dealIn, dealOut: agreements, paid on delivery
+// tollIn, tollOut, pipeIn, pipeOut: strait tolls and pipeline transit fees
+// refund: payments that came back when a cargo was stopped
+function book(s, id, key, v, r = null, qty = 0) {
+  const c = s.countries[id];
+  if (!c?.human || !(Math.abs(v) > 0 || Math.abs(qty) > 0)) return;
+  const L = (c.ledger ??= { weeks: [], lost: [] });
+  let e = L.weeks.at(-1);
+  if (!e || e.w !== s.week) {
+    e = { w: s.week };
+    L.weeks.push(e);
+    if (L.weeks.length > LEDGER_WEEKS) L.weeks.splice(0, L.weeks.length - LEDGER_WEEKS);
+  }
+  if (v) e[key] = (e[key] ?? 0) + v;
+  if (r && qty) (e.q ??= {})[r] = (e.q[r] ?? 0) + qty;
+}
+
+// A cargo of ours stopped on the way
+function logCargo(s, id, x) {
+  const c = s.countries[id];
+  if (!c?.human) return;
+  const L = (c.ledger ??= { weeks: [], lost: [] });
+  L.lost.push({ w: s.week, ...x, qty: Math.round(x.qty * 1e4) / 1e4 });
+  if (L.lost.length > LOST_KEEP) L.lost.splice(0, L.lost.length - LOST_KEEP);
+}
+
+// Pipeline transit fees (energy.js keeps only each pipeline's running total): what changed hands this week, split
+// between those who pay for the pipeline and the countries it crosses
+function pipelineFees(s) {
+  const ex = s.exchange;
+  const first = !ex.pipePaid;
+  ex.pipePaid ??= {};
+  for (const p of s.pipelines ?? []) {
+    const paid = p.paid ?? 0;
+    const delta = first ? 0 : paid - (ex.pipePaid[p.id] ?? 0);
+    ex.pipePaid[p.id] = paid;
+    if (!(delta > 0)) continue;
+    const payers = Object.entries(p.payers ?? { [p.by]: 1 }).filter(([id]) => s.countries[id]);
+    const total = payers.reduce((n, [, x]) => n + x, 0) || 1;
+    for (const [id, x] of payers) book(s, id, 'pipeOut', (delta * x) / total);
+    const hosts = (p.transit ?? []).filter((id) => s.countries[id] && !payers.some(([x]) => x === id));
+    for (const id of hosts) book(s, id, 'pipeIn', delta / hosts.length);
+  }
+}
+
+/* ---------- Computer-run traders with a purpose ---------- */
+
+// A number from 0 to n-1 that changes with the week, the country and what it is about: a fixed dice, so these
+// choices don't draw on the game's random numbers
+function roll(s, id, salt, n) {
+  const key = `${s.week}|${id}|${salt}`;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619) >>> 0;
+  return hash % n;
+}
+
+// What a war runs on: fuel, food, and the iron and metal that become shells and spare parts
+export const WAR_GOODS = ['oil', 'food', 'iron', 'metal'];
+// A country readying for war (or fighting one) wants this many times its usual reserve of them
+export const WAR_STOCK = 1.8;
+// Below these relations (or at war) a computer-run country may dump a resource to hurt a rival that lives off it
+export const DUMP_HOSTILE = -50;
+// A rival is worth hurting this way if its exports of the resource earn it this share of its economy
+const DUMP_RELIANCE = 0.015;
+// Dumped below the world price by this much
+export const DUMP_PRICE = 0.8;
+
+// Is a computer-run country readying a war (its case being made, or made and not yet used) or fighting one?
+export function readying(s, c) {
+  if (enemiesOf(s, c.id).size) return true;
+  for (const t of Object.keys(c.warCases ?? {})) {
+    const w = warCaseOf(c, t);
+    if (w && w.until >= s.week) return true;
+  }
+  return false;
+}
+
+// What is already on its way to a country
+function inbound(s, id, r) {
+  let n = 0;
+  for (const sh of s.shipments ?? []) if (!sh.done && sh.buyer === id && sh.res === r) n += sh.qty;
+  return n;
+}
+const ordersOf = (s, id, r, side) => s.exchange.orders.filter((o) => o.by === id && o.res === r && o.side === side && o.qty > EPS);
+const listedBy = (s, id, r) => ordersOf(s, id, r, 'ask').filter((o) => o.motive).reduce((n, o) => n + o.qty, 0);
+
+function aiTraders(s) {
+  for (const c of Object.values(s.countries)) {
+    if (c.human || !alive(s, c.id) || c.capitulated) continue;
+    const war = readying(s, c);
+    if (war) stockpile(s, c);
+    if (roll(s, c.id, 'market', 4) === 0) speculate(s, c, war);
+    if (roll(s, c.id, 'dump', 13) === 0) dumpOnRival(s, c);
+  }
+}
+
+// A bid with a purpose: its money is held, and it takes what it crosses at once
+function motiveBid(s, c, r, qty, price, motive, quiet) {
+  const escrow = qty * price * (1 + (quiet ? PRIVATE_PREMIUM : 0));
+  if (escrow > c.treasury) return null;
+  const bid = newOrder(s, { side: 'bid', res: r, by: c.id, qty, price, private: quiet, covert: c.gov !== 'democracy', ai: true, motive, expires: s.week + 2, escrow });
+  c.treasury -= escrow;
+  s.exchange.orders.push(bid);
+  execute(s, planBuy(s, bid, { cap: 4 }));
+  return bid;
+}
+
+function motiveAsk(s, c, r, qty, price, motive, { quiet = false, weeks = 2 } = {}) {
+  const ask = newOrder(s, { side: 'ask', res: r, by: c.id, qty, price, private: quiet, covert: true, ai: true, motive, expires: s.week + weeks });
+  s.exchange.orders.push(ask);
+  execute(s, planSell(s, ask, { cap: 4 }));
+  return ask;
+}
+
+// Readying for war: the fuel, food and munitions it imports are bought up to well above the usual reserve, paying
+// more the further short it is, and quietly until the war begins. (What it makes itself it keeps at home instead.)
+function stockpile(s, c) {
+  const quiet = !enemiesOf(s, c.id).size;
+  for (const r of WAR_GOODS) {
+    const dem = c.demand[r] ?? 0;
+    if (!(dem > 0) || (c.prod[r] ?? 0) >= dem) continue;
+    const want = dem * STOCK_WEEKS * WAR_STOCK;
+    const have = (c.stock[r] ?? 0) + inbound(s, c.id, r);
+    if (have >= want || ordersOf(s, c.id, r, 'bid').some((o) => o.motive)) continue;
+    const urgency = clamp(1 - have / want, 0, 1);
+    const price = unitValue(s, r) * (1.1 + 0.4 * urgency);
+    const qty = Math.min(want - have, dem * 4, (Math.max(0, c.treasury) * 0.1) / price);
+    if (!(qty * price >= MIN_FILL)) continue;
+    motiveBid(s, c, r, qty, price, 'stockpile', quiet);
+  }
+}
+
+// Playing the market: sell what is held beyond a comfortable reserve while prices are high; an importer tops up
+// while they are low. Each a small part of the world market (SPECULATE of it) at a time.
+const SPECULATE = 0.03;
+function speculate(s, c, war) {
+  for (const r of RESOURCES) {
+    const p = s.market.price[r];
+    const recent = (s.market.history[r] ?? []).slice(-26);
+    const avg = recent.length ? recent.reduce((n, x) => n + x, 0) / recent.length : p;
+    const dem = c.demand[r] ?? 0;
+    const stock = c.stock[r] ?? 0;
+    const unit = unitValue(s, r);
+    const most = (s.market.offer[r] ?? 0) * SPECULATE;
+    if (p > Math.max(1.25, avg * 1.12)) {
+      const keep = Math.max(dem, 0.001) * STOCK_WEEKS * (war && WAR_GOODS.includes(r) ? WAR_STOCK : 1.2);
+      const qty = Math.min((stock - keep - listedBy(s, c.id, r)) * 0.15, most);
+      if (qty * unit >= MIN_ASK) motiveAsk(s, c, r, qty, unit, 'profit');
+    } else if (p < Math.min(0.85, avg * 0.92) && dem > (c.prod[r] ?? 0)) {
+      if (ordersOf(s, c.id, r, 'bid').some((o) => o.motive)) continue;
+      const have = stock + inbound(s, c.id, r);
+      const want = dem * STOCK_WEEKS * 1.5;
+      if (have >= want) continue;
+      const price = unit * 1.03;
+      const qty = Math.min(want - have, dem * 0.75, most, (Math.max(0, c.treasury) * 0.05) / price);
+      if (qty * price >= MIN_FILL) motiveBid(s, c, r, qty, price, 'dip', false);
+    }
+  }
+}
+
+// Dumping to hurt a rival: a computer-run country hostile to (or at war with) a country that lives off exporting a
+// resource sells its own spare stock of it well under the world price, to push the price down, if it can afford the
+// loss. What the exchange doesn't take at once goes to the world market at the same cut price.
+export function dumpOnRival(s, c) {
+  let best = null;
+  for (const x of Object.values(s.countries)) {
+    if (x.id === c.id || !alive(s, x.id)) continue;
+    const war = atWar(s, c.id, x.id);
+    if (!war && rel(s, c.id, x.id) >= DUMP_HOSTILE) continue;
+    for (const r of RESOURCES) {
+      const exports = x.net?.[r] ?? 0;
+      if (!(exports > 0)) continue;
+      const reliance = (exports * unitValue(s, r) * 52) / Math.max(1, x.gdp);
+      if (reliance < DUMP_RELIANCE) continue;
+      const spare = (c.stock[r] ?? 0) - Math.max(c.demand[r] ?? 0, 0.001) * STOCK_WEEKS * (readying(s, c) && WAR_GOODS.includes(r) ? WAR_STOCK : 1) - listedBy(s, c.id, r);
+      if (!(spare > 0)) continue;
+      const score = reliance * spare * unitValue(s, r);
+      if (!best || score > best.score) best = { x, r, spare, war, score };
+    }
+  }
+  if (!best) return null;
+  const { x, r, spare, war } = best;
+  const unit = unitValue(s, r);
+  const qty = Math.min(spare * 0.5, (s.market.offer[r] ?? 0) * 0.12);
+  // It can afford to lose a twentieth of its treasury on it, no more
+  if (!(qty * unit >= MIN_ASK) || qty * unit * (1 - DUMP_PRICE) > Math.max(0, c.treasury) * 0.05) return null;
+  const ask = motiveAsk(s, c, r, qty, unit * DUMP_PRICE, 'dump', { quiet: !war, weeks: 1 });
+  ask.against = x.id;
+  // The rest is sold to the world market at the same cut price, at once
+  const rest = Math.min(ask.qty, Math.max(0, c.stock[r] ?? 0));
+  if (rest > EPS) {
+    c.stock[r] -= rest;
+    c.treasury += rest * unit * DUMP_PRICE;
+    marketFlow(s, 'sell', r, c.id, rest, !war);
+    ask.qty = 0;
+  }
+  sweep(s);
+  return { against: x.id, res: r, qty };
+}
+
 /* ---------- Shipments ---------- */
 
 export function ship(s, { seller, buyer, res, qty, cost, covert = false, secret = false, exposed = false, deal = null, payment = 0, route, path = null }) {
   s.shipments ??= [];
   const sh = {
     id: nextId(s, 'sh'), seller, buyer, res, qty, cost, covert, secret, exposed, deal, payment, mode: route.mode, straits: route.straits, transit: route.transit,
-    left: route.weeks, total: route.weeks, since: s.week, path,
+    left: route.weeks, total: route.weeks, since: s.week, path, quoted: route.weeks,
   };
   s.shipments.push(sh);
   // A private purchase (or one around sanctions) is a secret: neutral spies inside either country may give it away
@@ -825,7 +1183,7 @@ function stop(s, sh, by, how, where, at = null) {
   const sea = at ? { sea: at } : {};
   const what = RESOURCE_INFO[sh.res].name.toLowerCase();
   const buyer = s.countries[sh.buyer];
-  if (buyer && !sh.deal) buyer.treasury += sh.cost; // the escrow comes back
+  if (buyer && !sh.deal) { buyer.treasury += sh.cost; book(s, sh.buyer, 'refund', sh.cost); } // the escrow comes back
   const seized = how === 'seize';
   const taker = nation(s, by);
   if (seized && taker) taker.stock[sh.res] = (taker.stock[sh.res] ?? 0) + sh.qty;
@@ -846,6 +1204,7 @@ function stop(s, sh, by, how, where, at = null) {
   }
   if (!seized && (sh.res === 'oil' || sh.res === 'gas')) news(s, `An oil slick spreads${where ? ` ${where}` : ''} after the attack.`, 'disaster', [by]);
   if (!seized) cargoHooks.sinkWitnesses?.(s, sh, by, where, at);
+  for (const id of [sh.buyer, sh.seller]) logCargo(s, id, { res: sh.res, qty: sh.qty, by, how: seized ? 'seized' : 'sunk', from: sh.seller, to: sh.buyer, deal: Boolean(sh.deal), value: sh.cost || sh.payment || 0, where: where ?? null });
   sh.done = true;
 }
 
@@ -907,6 +1266,7 @@ export function tradeTick(s) {
   s.dealArrivals = [];
   for (const st of Object.values(s.chokepoints)) st.patrols ??= {};
   exchangeTick(s);
+  pipelineFees(s);
   for (const sh of s.shipments) {
     if (sh.done) continue;
     sh.left -= 1;
@@ -969,9 +1329,9 @@ function deliver(s, sh) {
     if (!toll || [sh.buyer, sh.seller].includes(toll.by) || allied(s, toll.by, sh.buyer)) continue;
     const fee = sh.cost * toll.rate / 100;
     const b = s.countries[sh.buyer];
-    if (b) { b.treasury -= fee; b.tollsPaid = (b.tollsPaid ?? 0) + fee; }
+    if (b) { b.treasury -= fee; b.tollsPaid = (b.tollsPaid ?? 0) + fee; book(s, sh.buyer, 'tollOut', fee); }
     const t = s.countries[toll.by];
-    if (t) { t.treasury += fee; t.tollIncome = (t.tollIncome ?? 0) + fee; }
+    if (t) { t.treasury += fee; t.tollIncome = (t.tollIncome ?? 0) + fee; book(s, toll.by, 'tollIn', fee); }
   }
   const seller = s.countries[sh.seller];
   if (sh.deal) {
@@ -980,7 +1340,9 @@ function deliver(s, sh) {
     paid = sh.payment ?? 0;
     const b = s.countries[sh.buyer];
     if (b) b.treasury -= paid;
-  }
+    book(s, sh.buyer, 'dealOut', paid, sh.res, sh.qty);
+    book(s, sh.seller, 'dealIn', paid, sh.res, -sh.qty);
+  } else book(s, sh.seller, 'exSell', paid, sh.res, -sh.qty);
   if (seller) seller.treasury += paid;
   sh.done = true;
   if (s.countries[sh.buyer]?.human) alert(s, sh.buyer, `Delivered: ${fmtQty(sh.res, sh.qty)} of ${RESOURCE_INFO[sh.res].name.toLowerCase()} from ${nameOf(s, sh.seller)}.`, 'good');
@@ -1012,9 +1374,10 @@ function straitsTick(s) {
         const fee = traded * share * st.toll.rate / 100 * 0.5;
         c.treasury -= fee;
         c.tollsPaid = (c.tollsPaid ?? 0) + fee;
+        book(s, c.id, 'tollOut', fee);
         flow += fee;
       }
-      if (t) { t.treasury += flow; t.tollIncome = (t.tollIncome ?? 0) + flow; }
+      if (t) { t.treasury += flow; t.tollIncome = (t.tollIncome ?? 0) + flow; book(s, t.id, 'tollIn', flow); }
     }
   }
 }
