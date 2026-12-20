@@ -45,7 +45,9 @@ test('real resources are where they should be', () => {
 });
 
 test('a quiet year keeps the economy and prices believable', () => {
-  const g = game(3);
+  // A seed whose year stays quiet: in others a war on a big producer (Russia on Kazakhstan's uranium, Thailand on
+  // Myanmar's rare earths) sends a price past the limits below, which is what a war should do
+  const g = game(8);
   for (let i = 0; i < 52; i++) g.tick();
   const { s } = g;
   for (const id of ['usa', 'chn', 'deu', 'ind', 'jpn']) {
