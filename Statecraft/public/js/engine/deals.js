@@ -261,7 +261,7 @@ export function packageProblem(t, a, b) {
 /* ---------- Packages in plain English ---------- */
 
 const listText = (xs) => (xs.length < 2 ? xs[0] ?? '' : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-export const weaponsText = (p) => listText(['tanks', 'aircraft', 'missiles'].filter((k) => p[k] > 0).map((k) => `${p[k].toLocaleString('en')} ${WEAPON_NAMES[k][p[k] === 1 ? 0 : 1]}`));
+export const weaponsText = (p) => listText(['tanks', 'aircraft', 'missiles'].filter((k) => p[k] > 0).map((k) => `${p[k].toLocaleString('en')} ${WEAPON_NAMES[k][p[k] === 1 ? 0 : 1]}`)) || 'no weapons yet';
 
 // One part, in a clause: "Saudi Arabia sends Japan 14 million barrels of oil every month, 12 deliveries, for $1.0
 // billion a delivery". a and b are the two sides.
