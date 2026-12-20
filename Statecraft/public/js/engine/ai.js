@@ -22,12 +22,15 @@ import { aiAid } from './proxy.js';
 import { aiEnergy } from './energy.js';
 import { aiClimate } from './climate.js';
 import { aiSpace } from './space.js';
-import { respond, propose, makePeace, setTariff, setChokepoint, declareWar, createAlliance } from './diplomacy.js';
+import { respond, counter, propose, makePeace, setTariff, setChokepoint, declareWar, createAlliance } from './diplomacy.js';
 import { CONSCRIPTION, setConscription, handleProtest, handleUprising, neighbours, makeWarCase } from './government.js';
 import { plant, initSpies } from './spies.js';
 import { startResearch, projectCost, maxResearch } from './science.js';
 import { setStraitPolicy } from './trade.js';
-import { dealTerms, marketValue, unitValue, periodOf, deliveriesAYear } from './deals.js';
+import {
+  dealTerms, marketValue, unitValue, periodOf, deliveriesAYear, packageTerms, asPackage, fromPackage, deliveriesCounted, weaponsValue,
+  MAX_ROUNDS, MAX_DEAL_WEEKS, TREATY_PARTS,
+} from './deals.js';
 import { CHOKEPOINTS } from './data/world.js';
 import { aiFinance } from './finance.js';
 import { aiCoups } from './coups.js';
@@ -178,15 +181,15 @@ function economy(s, c) {
 
 /* ---------- Proposals ---------- */
 
+// Each proposal waiting for us: accepted, declined, or (a resource agreement, a loan or a package that is close
+// but not good enough) answered with terms we would accept
 function answerProposals(s, c) {
   for (const p of Object.values(s.proposals)) {
     if (p.to !== c.id) continue;
     if (s.week - p.week < 1 && p.kind !== 'callToArms') continue; // a week to think it over
-    const yes = judge(s, c, p);
-    // Asked to name a price for a private deal: the market value of a delivery, plus more the less it likes the buyer
-    const asking = p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '');
-    const quote = asking ? Math.round(marketValue(s, p.terms.res, p.terms.qty) * (1.15 + Math.max(0, -rel(s, c.id, p.from)) / 100) * 10000) / 10000 : undefined;
-    respond(s, c.id, p.id, yes, { price: quote });
+    const answer = NEGOTIATE[p.kind]?.(s, c, p) ?? { yes: judge(s, c, p) };
+    if (answer.counter && (p.round ?? 0) < MAX_ROUNDS && !counter(s, c.id, p.id, answer.counter)) continue;
+    respond(s, c.id, p.id, Boolean(answer.yes));
   }
 }
 
@@ -211,7 +214,6 @@ function judge(s, c, p) {
     case 'fta': return r >= 5 && !sanctioning(s, c.id, p.from) && !sanctioning(s, p.from, c.id) && !(c.minor && s.treaties.filter((t) => t.kind === 'fta' && (t.a === c.id || t.b === c.id)).length >= 4);
     case 'nap': return r >= -30;
     case 'access': return r >= 40;
-    case 'deal': return judgeDeal(s, c, p, r);
     case 'loan': return r >= -10 && (c.treasury < c.gdp * 0.02 || (c.deficit ?? 0) > 5) && t.rate <= c.bond + 1.5;
     case 'peace': return judgePeace(s, c, p);
     case 'joinWar': {
@@ -222,41 +224,233 @@ function judge(s, c, p) {
   }
 }
 
-// A resource agreement on its merits: what a delivery is worth at world prices against what is paid for it, whether
-// we can spare it (selling) or need it (buying), how often, and how we feel about them
-function judgeDeal(s, c, p, r) {
-  const d = dealTerms(p.terms);
-  if (r < -20 || atWar(s, c.id, p.from)) return false;
-  const value = marketValue(s, d.res, d.qty);
-  const asking = d.pay === 'money' && d.price == null;
-  const paid = d.pay === 'goods' ? marketValue(s, d.payRes, d.payQty) : asking ? value * 1.15 : d.price;
-  // A one-off is weighed against a month's needs; a recurring one by the week
-  const weeks = periodOf(d.every) || 4;
-  const rate = d.qty / weeks;
-  const warm = r >= 50 ? 0.05 : r >= 25 ? 0.02 : 0;
-  const spareOf = (res) => (c.prod[res] ?? 0) - (c.demand[res] ?? 0);
+/* ---------- Bargaining ---------- */
+
+const YES = { yes: true };
+const NO = { yes: false };
+const r4 = (v) => Math.round(v * 1e4) / 1e4;
+
+// How a computer-run country bargains with another: kinder to friends and harder on rivals, autocracies haggle
+// hardest, and a country short of money settles for less
+function temper(s, c, other) {
+  const r = rel(s, c.id, other);
+  return {
+    r,
+    warm: r >= 50 ? 0.05 : r >= 25 ? 0.02 : 0,
+    cold: r < 0 ? Math.min(0.15, -r / 200) : 0,
+    haggle: { autocracy: 0.08, hybrid: 0.05, democracy: 0.03 }[c.gov] ?? 0.05,
+    broke: c.treasury < c.gdp * 0.02 || (c.deficit ?? 0) > 5,
+  };
+}
+
+// Our own last offer in these talks, if we made one
+const lastOffer = (p, cid) => [...(p.talks ?? [])].reverse().find((x) => x.by === cid) ?? null;
+
+// What a country can spare of a resource, keeps in reserve, and whether it is running short
+function stocks(c) {
+  const spare = (res) => (c.prod[res] ?? 0) - (c.demand[res] ?? 0);
   const reserve = (res) => (c.demand[res] ?? 0) * 4;
   const short = (res) => (c.short[res] ?? 0) > 0 || (c.stock[res] ?? 0) < (c.demand[res] ?? 0) * 4;
-  if (d.seller === c.id) {
-    const stock = c.stock[d.res] ?? 0;
-    const can = d.every === 'once' ? stock - reserve(d.res) >= d.qty * 0.8 : spareOf(d.res) >= rate * 0.8 || stock - reserve(d.res) > rate * 26;
-    if (!can) return false;
-    // Goods in return are worth less to us than money, unless we are short of them
-    const worth = d.pay === 'goods' ? paid * (spareOf(d.payRes) < 0 || short(d.payRes) ? 1.05 : 0.85) : paid;
-    return worth >= value * (0.95 - warm);
-  }
-  const need = Math.max(0, -spareOf(d.res));
-  if (!(need > 0 || short(d.res))) return false;
-  // Not far more than it uses
-  if (d.every !== 'once' && rate > Math.max(need, (c.demand[d.res] ?? 0) * 0.3) * 1.5) return false;
-  if (d.every === 'once' && d.qty > Math.max((c.demand[d.res] ?? 0) * 12, need * 26)) return false;
-  if (d.pay === 'goods') {
-    const can = d.every === 'once' ? (c.stock[d.payRes] ?? 0) - reserve(d.payRes) >= d.payQty : spareOf(d.payRes) >= (d.payQty / weeks) * 0.8 || (c.stock[d.payRes] ?? 0) - reserve(d.payRes) > (d.payQty / weeks) * 26;
-    if (!can) return false;
-  } else if (paid * deliveriesAYear(d.every) > c.gdp * 0.04) return false;
-  // Desperate buyers pay over the odds
-  return paid <= value * ((c.short[d.res] ?? 0) > 0 ? 1.3 : 1.1 + warm);
+  return { spare, reserve, short };
 }
+
+// How much of a delivery a seller can send, and for how many deliveries: from output it can spare, or from stock
+// above its reserve (a recurring agreement from stock alone runs only as long as the stock does)
+function supply(c, d) {
+  const { spare, reserve } = stocks(c);
+  const stock = (c.stock[d.res] ?? 0) - reserve(d.res);
+  if (d.every === 'once') return { qty: Math.min(d.qty, Math.max(0, stock / 0.8)), times: 1 };
+  const weeks = periodOf(d.every);
+  const rate = d.qty / weeks;
+  if (spare(d.res) >= rate * 0.8) return { qty: d.qty, times: d.times };
+  const cover = Math.floor(stock / d.qty);
+  if (stock > rate * 26 && d.times != null && d.times <= cover) return { qty: d.qty, times: d.times };
+  if (cover >= 2) return { qty: d.qty, times: Math.min(cover, Math.floor(MAX_DEAL_WEEKS / weeks)) };
+  return { qty: Math.max(0, spare(d.res) * weeks / 0.8), times: d.times };
+}
+
+// What a computer-run country makes of a resource agreement: accept, decline, or counter with a price near what it
+// wants, a smaller amount or fewer deliveries. A first offer far from the mark is turned down; a close one gets a
+// counter-offer. When the other side answers our counter, we accept it if it is good enough, split the difference if
+// it is near, or walk away.
+function negotiateDeal(s, c, p) {
+  const d = dealTerms(p.terms);
+  const m = temper(s, c, p.from);
+  if (m.r < -20 || atWar(s, c.id, p.from)) return NO;
+  const value = marketValue(s, d.res, d.qty);
+  if (!(value > 0)) return NO;
+  const { spare, reserve, short } = stocks(c);
+  const ours = lastOffer(p, c.id);
+  const ourTerms = ours?.kind === 'deal' ? dealTerms(ours.terms) : null;
+  // Goods in return are worth less to us than money, unless we are short of them
+  const goodsWorth = (res) => (spare(res) < 0 || short(res) ? 1.05 : 0.85);
+  // What is paid for each delivery, in money (null: they asked us to name it)
+  const paidOf = (t) => (t.pay === 'goods' ? marketValue(s, t.payRes, t.payQty) * goodsWorth(t.payRes) : t.price);
+  const ratioOf = (t) => paidOf(t) / Math.max(1e-9, marketValue(s, t.res, t.qty));
+  const terms = (qty, times, ratio) => {
+    const v = marketValue(s, d.res, qty);
+    const out = { ...d, qty: r4(qty), times: d.every === 'once' ? 1 : times };
+    if (d.pay === 'goods') out.payQty = r4((v * ratio) / Math.max(1e-9, marketValue(s, d.payRes, 1) * goodsWorth(d.payRes)));
+    else out.price = r4(v * ratio);
+    return { counter: { kind: 'deal', terms: out } };
+  };
+  if (d.seller === c.id) {
+    const can = supply(c, d);
+    if (!(can.qty >= d.qty * 0.25)) return NO;
+    const cut = can.qty < d.qty * 0.999 || can.times !== d.times;
+    const floor = 0.95 - m.warm - (m.broke ? 0.07 : 0) + m.cold;
+    const ask = Math.max(floor, 1.08 + m.haggle - m.warm + m.cold);
+    // Asked to name our price: the world price and then some, more the less we like them
+    if (d.pay === 'money' && d.price == null) return terms(can.qty, can.times, Math.max(ask, 1.15 + m.cold - m.warm));
+    const theirs = ratioOf(d);
+    if (!cut && theirs >= floor) return YES;
+    if (theirs < floor * (ourTerms ? 0.85 : 0.6)) return NO;
+    // Near enough: our price, or half way between our last and theirs
+    const ratio = theirs >= floor ? theirs : ourTerms ? Math.max(floor, (ratioOf(ourTerms) + theirs) / 2) : ask;
+    return terms(can.qty, can.times, ratio);
+  }
+  // Buying: only what we need, not far more than we use, at a price we can afford
+  const need = Math.max(0, -spare(d.res));
+  if (!(need > 0 || short(d.res))) return NO;
+  const weeks = periodOf(d.every) || 4;
+  const most = d.every === 'once' ? Math.max((c.demand[d.res] ?? 0) * 12, need * 26) : Math.max(need, (c.demand[d.res] ?? 0) * 0.3) * 1.5 * weeks;
+  const qty = Math.min(d.qty, most);
+  if (!(qty >= d.qty * 0.25)) return NO;
+  const cut = qty < d.qty * 0.999;
+  // Desperate buyers pay over the odds; no more than 4% of GDP a year on it
+  let ceiling = ((c.short[d.res] ?? 0) > 0 ? 1.3 : 1.1 + m.warm) - m.cold;
+  const yearly = marketValue(s, d.res, qty) * deliveriesAYear(d.every);
+  if (yearly > 0) ceiling = Math.min(ceiling, (c.gdp * 0.04) / yearly);
+  const bid = Math.min(ceiling, 0.95 - m.haggle + m.warm);
+  if (d.pay === 'goods') {
+    const each = d.payQty * (qty / d.qty);
+    const stock = (c.stock[d.payRes] ?? 0) - reserve(d.payRes);
+    const canPay = d.every === 'once' ? stock >= each : spare(d.payRes) >= (each / weeks) * 0.8 || stock > (each / weeks) * 26;
+    // Goods we can't spare: we offer money instead
+    if (!canPay) return ceiling > 0.5 ? { counter: { kind: 'deal', terms: { ...d, qty: r4(qty), pay: 'money', payRes: undefined, payQty: undefined, price: r4(marketValue(s, d.res, qty) * bid) } } } : NO;
+  }
+  if (!(ceiling > 0.5)) return NO;
+  const theirs = ratioOf(d);
+  if (!cut && theirs <= ceiling) return YES;
+  if (theirs > ceiling * (ourTerms ? 1.15 : 1.6)) return NO;
+  const ratio = theirs <= ceiling ? theirs : ourTerms ? Math.min(ceiling, (ratioOf(ourTerms) + theirs) / 2) : bid;
+  return terms(qty, d.times, ratio);
+}
+
+// A loan: borrowing when short of money at a rate near our own bond rate; lending, to friends, at one at least as
+// good as our own and no more than a third of our reserves
+function negotiateLoan(s, c, p) {
+  const t = p.terms;
+  const m = temper(s, c, p.from);
+  const lender = t.lender ?? p.from;
+  const rate = Number(t.rate);
+  const amount = Number(t.amount);
+  const ours = lastOffer(p, c.id)?.terms;
+  const bond = c.bond ?? 4;
+  const offer = (changes) => ({ counter: { kind: 'loan', terms: { lender, amount, years: t.years, rate, secret: Boolean(t.secret), ...changes } } });
+  if (lender === c.id) {
+    if (m.r < 30 || atWar(s, c.id, p.from)) return NO;
+    const most = Math.floor(Math.max(0, c.treasury) * 0.33 * 100) / 100;
+    const want = Math.round((bond + (m.haggle - m.warm) * 10) * 10) / 10;
+    if (amount <= most && rate >= bond - m.warm * 20) return YES;
+    if (!(most > 0.1) || rate < bond * (ours ? 0.6 : 0.4)) return NO;
+    return offer({ amount: Math.min(amount, most), rate: Math.max(rate, ours ? Math.round(((Number(ours.rate) + rate) / 2) * 10) / 10 : want) });
+  }
+  if (m.r < -10 || !m.broke) return NO;
+  if (rate <= bond + 1.5) return YES;
+  if (rate > bond + (ours ? 3 : 5)) return NO;
+  return offer({ rate: ours ? Math.round(((Number(ours.rate) + rate) / 2) * 10) / 10 : Math.round((bond + 0.5) * 10) / 10 });
+}
+
+// A package, part by part, at world prices: what we give against what we get, with goods we need worth more to us
+// and goods we don't need worth less. Parts we won't have at any price (a treaty we would refuse on its own, goods
+// we can't spare, weapons or loans for a country we don't trust) are taken out of our counter-offer, and if the
+// rest gives more than it gets we ask for money up front to even it out.
+function weighPackage(s, c, other, t) {
+  const m = temper(s, c, other);
+  const { spare, reserve, short } = stocks(c);
+  const drop = [];
+  let give = 0;
+  let get = 0;
+  for (const x of t.parts) {
+    const n = deliveriesCounted(x);
+    if (x.kind === 'goods') {
+      const val = marketValue(s, x.res, x.qty) * n;
+      const pay = (x.pay === 'goods' ? marketValue(s, x.payRes, x.payQty) : Number(x.price) || 0) * n;
+      if (x.seller === c.id) {
+        const can = supply(c, x);
+        if (can.qty < x.qty * 0.999 || can.times !== x.times) { drop.push(x); continue; }
+        give += val;
+        get += x.pay === 'goods' ? pay * (spare(x.payRes) < 0 || short(x.payRes) ? 1.05 : 0.85) : pay;
+      } else {
+        const needed = spare(x.res) < 0 || short(x.res);
+        if (x.pay === 'goods') {
+          const weeks = periodOf(x.every) || 4;
+          const stock = (c.stock[x.payRes] ?? 0) - reserve(x.payRes);
+          if (!(x.every === 'once' ? stock >= x.payQty : spare(x.payRes) >= (x.payQty / weeks) * 0.8 || stock > (x.payQty / weeks) * 26)) { drop.push(x); continue; }
+        }
+        get += val * (needed ? 1.1 : 0.6);
+        give += pay;
+      }
+    } else if (x.kind === 'money') {
+      if (x.from === c.id) { if (x.amount > c.treasury * 0.5) { drop.push(x); continue; } give += x.amount; } else get += x.amount * (m.broke ? 1.1 : 1);
+    } else if (x.kind === 'loan') {
+      const gift = x.amount * (((c.bond ?? 4) - x.rate) / 100) * x.years * 0.5;
+      if (x.from === c.id) {
+        if (m.r < 30 || x.amount > c.treasury * 0.33) { drop.push(x); continue; }
+        if (gift > 0) give += gift; else get -= gift;
+      } else {
+        if (gift > 0) get += gift; else give -= gift;
+        if (m.broke) get += x.amount * 0.05;
+      }
+    } else if (x.kind === 'arms') {
+      if (x.from === c.id) { if (m.r < 30 || enemiesOf(s, c.id).size) { drop.push(x); continue; } give += weaponsValue(x) * 1.2; } else get += weaponsValue(x) * (enemiesOf(s, c.id).size ? 1.2 : 0.6);
+    } else if (TREATY_PARTS[x.kind]) {
+      if (!judge(s, c, { kind: x.kind, from: other, to: c.id, terms: {} })) drop.push(x);
+    }
+  }
+  return { give, get, drop, m };
+}
+
+function negotiatePackage(s, c, p) {
+  const t = packageTerms(p.terms);
+  if (rel(s, c.id, p.from) < -20 || atWar(s, c.id, p.from)) return NO;
+  const w = weighPackage(s, c, p.from, t);
+  const { m } = w;
+  const fair = 1 + m.cold - m.warm;
+  if (!w.drop.length && w.get >= w.give * fair - 1e-9) return YES;
+  const ours = lastOffer(p, c.id);
+  // Far apart: walk away (sooner once we have already countered)
+  if (w.get < w.give * fair * (ours ? 0.85 : 0.6)) return NO;
+  const parts = t.parts.filter((x) => !w.drop.includes(x));
+  if (!parts.length) return NO;
+  const rest = weighPackage(s, c, p.from, { ...t, parts });
+  // What it takes to make it worth our while: our price at first, then half way between our last offer and theirs
+  let add = rest.give * (fair + m.haggle) - rest.get;
+  if (ours) {
+    const before = weighPackage(s, c, p.from, asPackage(ours.kind, ours.terms, c.id));
+    add = Math.max(rest.give * fair - rest.get, ((before.get - before.give) - (rest.get - rest.give)) / 2);
+  }
+  add = Math.ceil(Math.max(0, add) * 1000) / 1000;
+  const out = parts.map((x) => ({ ...x }));
+  if (add > 0) {
+    const mine = out.find((x) => x.kind === 'money' && x.from === c.id);
+    if (mine && mine.amount > add) mine.amount = r4(mine.amount - add);
+    else {
+      if (mine) { add = r4(add - mine.amount); out.splice(out.indexOf(mine), 1); }
+      const theirs = out.find((x) => x.kind === 'money' && x.from === p.from);
+      const payer = s.countries[p.from];
+      const owed = out.filter((x) => (x.kind === 'money' || x.kind === 'loan') && x.from === p.from && x !== theirs).reduce((a, x) => a + x.amount, 0);
+      const total = r4((theirs?.amount ?? 0) + add);
+      if (total > payer.treasury - owed) return NO;
+      if (theirs) theirs.amount = total; else if (add > 0) out.push({ kind: 'money', from: p.from, amount: total });
+    }
+  }
+  return { counter: fromPackage({ parts: out, secret: t.secret }) };
+}
+
+// Proposals we bargain over (anything else, treaties offered on their own included, is a yes or a no)
+const NEGOTIATE = { deal: negotiateDeal, loan: negotiateLoan, package: negotiatePackage };
 
 // Now and then a computer-run country short of something offers to buy it from a leader with plenty, or one with
 // plenty offers to sell to a leader running short: a monthly agreement for a year, near the world price. Rare: a
