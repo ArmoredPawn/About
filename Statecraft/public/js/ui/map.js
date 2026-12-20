@@ -332,14 +332,14 @@ export class WorldMap {
   }
 
   // Cargoes at sea: each shipment's real route between the seller's and the buyer's ports (round the land and
-  // through the straits), coloured by what it carries, with the ship where it is now. Our own trade stands out;
-  // our standing resource deals show as faint lanes.
+  // through the straits), coloured by what it carries, with the ship where it is now. Our own trade stands out.
+  // Only real cargoes are drawn: there are no estimated world trade lanes.
   #drawTrade() {
     const s = this.state;
     if (!s?.shipments) return;
     const unit = this.#unit();
     // Most updates change nothing about the lanes (they come every second in a war): then only the ships move
-    const key = JSON.stringify([unit, s.me, this.tradeRoutes?.size ?? 0, s.trade,
+    const key = JSON.stringify([unit, s.me, this.tradeRoutes?.size ?? 0,
       s.shipments.map((sh) => [sh.id, sh.mode, sh.lane, sh.path?.length ?? 0, sh.seller, sh.buyer, sh.res, sh.private, sh.seen, sh.deal, sh.left, sh.hunter?.name, sh.x == null])]);
     if (key === this.tradeKey) { this.#moveShips(); return; }
     this.tradeKey = key;
@@ -388,19 +388,6 @@ export class WorldMap {
     // under it: the browser checks what is under the pointer every frame anything on the map moves, and checking a
     // dashed line means cutting it into its dashes first, which for every lane in the world took ~10 ms each time.
     const hit = (d, width, title) => svg('path', { class: 'trade-hit', d, 'stroke-width': Math.max(width, 3 / unit) }, svg('title', {}, title));
-    // The world's main trade: a lane per big flow, thicker for more, its dashes flowing toward the buyer
-    const money = (v) => (v >= 1 ? `$${Math.round(v)}B` : `$${Math.round(v * 1000)}M`);
-    for (const [from, to, res, value] of s.trade ?? []) {
-      const r = lane(from, to);
-      if (!r) continue;
-      const ours = from === s.me || to === s.me;
-      const w = Math.max(1.4, Math.min(6, Math.sqrt(value) * 0.5));
-      const d = path(r);
-      lines.push(hit(d, w / unit, `${s.countries[from]?.name ?? from} → ${s.countries[to]?.name ?? to}: ${RESOURCE_INFO[res]?.name ?? res}, about ${money(value)} a year`), svg('path', {
-        class: `trade-flow${ours ? ' ours' : ''}`, d, stroke: RES_COLORS[res] ?? '#9aa4b8', 'stroke-width': w / unit,
-        'stroke-dasharray': `${6 / unit} ${6 / unit}`,
-      }));
-    }
     const seen = new Set();
     // A cargo's own way: the route its seller planned, else its lane between the two ports, else the lane between
     // the two countries

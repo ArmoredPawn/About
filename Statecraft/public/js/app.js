@@ -595,7 +595,7 @@ function renderMapTools() {
   // What the map shows on top of the land
   app.ui.layers ??= { armies: true, fleets: true, pipelines: true, trade: true };
   app.ui.layers.trade ??= true;
-  const layers = h('div.seg', { title: 'Show or hide on the map' }, [['armies', 'Armies'], ['fleets', 'Fleets'], ['trade', 'Trade'], ['pipelines', 'Pipelines']].map(([k, label]) => h('button', {
+  const layers = h('div.seg', { title: 'Show or hide on the map' }, [['armies', 'Armies'], ['fleets', 'Fleets'], ['trade', 'Cargoes'], ['pipelines', 'Pipelines']].map(([k, label]) => h('button', {
     'aria-pressed': String(app.ui.layers[k]),
     onclick: () => { app.ui.layers[k] = !app.ui.layers[k]; map.setLayers(app.ui.layers); renderMapTools(); },
   }, label)));

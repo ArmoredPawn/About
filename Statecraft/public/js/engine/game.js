@@ -14,7 +14,7 @@ import { aiTick, militaryPower, lostShare } from './ai.js';
 import { eventsTick } from './events.js';
 import { runCommand } from './commands.js';
 import { governmentTick, initGovernment } from './government.js';
-import { tradeTick, marketView } from './trade.js';
+import { tradeTick, marketView, initExchange, exchangeView } from './trade.js';
 import { huntOptions, hunterOf, spawnOption } from './shipping.js';
 import { canSeeCargo, cargoPrivate, seesDeal, dealEnds, cargoTick, neutralTo, seesPact, PACT_KINDS } from './cargo.js';
 import { routeFor } from './trade.js';
@@ -336,6 +336,8 @@ function upgrade(s) {
   if (!s.pipelines) initEnergy(s);
   initClimate(s);
   initSpace(s);
+  // The resource exchange (saves from before it lose their estimated trade lanes, and their listings become asks)
+  initExchange(s);
   // Saved before the front ran through provinces: ground is held cell by cell from now on
   s.occ ??= {};
   delete s.pockets;
@@ -450,7 +452,7 @@ export function view(s, cid, { gar, ranks }) {
     week: s.week, date: dateLabel(s.week), provinces: ORDER.length, over: s.over, winner: s.winner ?? null, final: s.final,
     me: cid,
     you: me ? own(s, me) : null,
-    countries, minors, regions, resources, armies, fleets, ranks, crises: crisesView(s, cid), trade: s.tradeFlows ?? [], aid: aidFor(s, cid), ...energyView(s, cid), climate: climateView(s), space: { debris: Math.round((s.space?.debris ?? 0) * 100), firsts: s.space?.firsts ?? {} },
+    countries, minors, regions, resources, armies, fleets, ranks, crises: crisesView(s, cid), aid: aidFor(s, cid), ...energyView(s, cid), climate: climateView(s), space: { debris: Math.round((s.space?.debris ?? 0) * 100), firsts: s.space?.firsts ?? {} },
     wars: s.wars.map((w) => ({ id: w.id, a: w.a, b: w.b, since: w.since, goal: w.goal, lossA: r1(w.lossA), lossB: r1(w.lossB) })),
     alliances: Object.values(s.alliances).filter((al) => !al.secret || !me || al.members.includes(cid) || al.members.some((m) => knows(m))),
     // Secret agreements only to the two countries and spies inside either
@@ -460,7 +462,7 @@ export function view(s, cid, { gar, ranks }) {
     tariffs: s.tariffs,
     proposals: Object.values(s.proposals).filter((p) => p.to === cid || p.from === cid),
     un: s.un.map((r) => ({ ...r, votes: r.done ? r.votes : { [cid]: r.votes[cid] ?? null }, count: Object.keys(r.votes).length })),
-    market: { price: s.market.price, history: s.market.history, offer: s.market.offer, bid: s.market.bid, sellers: me ? marketView(s, cid) : {} },
+    market: { price: s.market.price, history: s.market.history, offer: s.market.offer, bid: s.market.bid, sellers: me ? marketView(s, cid) : {}, exchange: me ? exchangeView(s, cid) : null },
     chokepoints: s.chokepoints,
     shipments: (s.shipments ?? []).filter((x) => !x.done && cargoSeen(s, cid, x, knows))
       .map((x) => ({

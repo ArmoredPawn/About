@@ -27,7 +27,7 @@ import {
 import { covertOp } from './events.js';
 import { startRail } from './rail.js';
 import { setConscription, setSecurity, setPress, handleProtest, handleUprising, makeWarCase } from './government.js';
-import { buy, sellToWorld, setOffer, orderIntercept, setToll, setStraitPolicy, interceptProblem } from './trade.js';
+import { buy, sellToWorld, placeOrder, cancelOrder, tradeNow, orderIntercept, setToll, setStraitPolicy, interceptProblem } from './trade.js';
 import { huntCargo, callOffHunt } from './shipping.js';
 import { setDealRoute, exposeCargo, exposeSpiedDeal, exposeSpiedPact } from './cargo.js';
 import { saveDesign, deleteDesign, designStats } from './designs.js';
@@ -460,10 +460,14 @@ const HANDLERS = {
   asat(s, c, { target, kind }) { return antiSatellite(s, c, { target, kind }); },
 
   /* ---------- Market and shipping ---------- */
-  marketBuy(s, c, { res, qty, from, covert, private: quiet }) { return buy(s, c, { res, qty, from, covert: Boolean(covert), private: Boolean(quiet) }); },
+  // Buy at once: from the best asks, from one country (`from`) or from one order in the book (`order`)
+  marketBuy(s, c, { res, qty, from, order, covert, private: quiet, limit }) { return buy(s, c, { res, qty, from, order: order == null ? null : String(order), covert: Boolean(covert), private: Boolean(quiet), limit }); },
   pactExpose(s, c, { id }) { return exposeSpiedPact(s, c, id); },
   marketSell(s, c, { res, qty }) { return sellToWorld(s, c, { res, qty }); },
-  marketOffer(s, c, { res, qty, markup }) { return setOffer(s, c, { res, qty, markup }); },
+  // The exchange: post a buy ('bid') or sell ('ask') order, cancel one, or buy or sell now from the best orders
+  marketOrder(s, c, { side, res, qty, price, private: quiet, covert, weeks }) { return placeOrder(s, c, { side, res, qty, price, private: Boolean(quiet), covert: Boolean(covert), weeks }); },
+  marketCancel(s, c, { id }) { return cancelOrder(s, c, { id: String(id) }); },
+  marketNow(s, c, { side, res, qty, private: quiet, covert, limit, world }) { return tradeNow(s, c, { side: side === 'sell' ? 'sell' : 'buy', res, qty, private: Boolean(quiet), covert: Boolean(covert), limit, world: world !== false }); },
   // At sea a fleet has to sail out and meet the cargo; overland, a country it crosses seizes it at the border
   // fleet: one of ours at sea, or 'new' (warships in port put to sea from the best port)
   intercept(s, c, { id, how, fleet, ships, destroyers, carriers }) {

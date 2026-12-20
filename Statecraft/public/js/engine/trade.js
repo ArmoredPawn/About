@@ -1,7 +1,8 @@
-// The market and the shipping lanes. Countries buy and sell resources from each other; every cargo travels by
-// sea (through the world's straits) or overland, and can be stopped on the way: by a blockade, a hostile navy
-// patrolling a strait, the country holding a strait's shores, a closed border, or a leader who orders it seized.
-// Sanctions close the front door, but intermediaries will still sell, at a price and a risk.
+// The market and the shipping lanes. Countries buy and sell resources from each other on an exchange, an order book
+// per resource, openly or anonymously; every trade is a cargo that travels by sea (through the world's straits) or
+// overland, and can be stopped on the way: by a blockade, a hostile navy patrolling a strait, the country holding a
+// strait's shores, a closed border, or a leader who orders it seized. Sanctions close the front door, but
+// intermediaries will still sell, at a price and a risk.
 
 import { GEO } from './data/geo.js';
 import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
@@ -162,51 +163,68 @@ function minorProd(s, id, r) {
 }
 
 const unitValue = (s, r) => (RESOURCE_INFO[r].value / 52) * s.market.price[r];
-// Computer-run countries' relations with a buyer: below SHUN_BELOW they sell only through middlemen (MIDDLEMEN dearer,
-// and private), below SHUN_BELOW_REFUSE not at all
+// Computer-run countries' relations with a trading partner: below SHUN_BELOW they deal only through middlemen
+// (MIDDLEMEN dearer, and private), below SHUN_BELOW_REFUSE not at all
 export const SHUN_BELOW = -45;
 export const SHUN_BELOW_REFUSE = -80;
 export const MIDDLEMEN = 0.2;
-const keepWeeks = 6;
+// Around sanctions, through shell companies and front firms: this much dearer, and the cargo can be exposed
+export const INTERMEDIARIES = 0.35;
+const EPS = 1e-6;
+const human = (s, id) => Boolean(s.countries[id]?.human);
 
-// What a seller will let go of, and on what terms: { qty, price (per unit), covert, why }
-export function sellerTerms(s, buyerId, sellerId, r) {
-  const seller = nation(s, sellerId);
-  if (!seller || sellerId === buyerId || !alive(s, sellerId)) return { qty: 0, why: 'Not a seller.' };
-  if (s.minors[sellerId]?.capitulated) return { qty: 0, why: 'Under occupation.' };
-  if (atWar(s, buyerId, sellerId)) return { qty: 0, why: 'At war with you.' };
-  const c = s.countries[sellerId];
-  let qty;
-  let markup = 0.04;
-  let shunned = false;
-  if (c?.human) {
-    const offer = c.offers?.[r];
-    if (!offer || offer.qty <= 0) return { qty: 0, why: 'Its leader has nothing on offer.' };
-    qty = Math.min(offer.qty, Math.max(0, c.stock[r] ?? 0));
-    markup = offer.markup / 100;
-  } else {
-    const prod = c ? (c.prod[r] ?? 0) : minorProd(s, sellerId, r);
-    const dem = c ? (c.demand[r] ?? 0) : prod * 0.25;
-    // Exporters sell what they produce beyond their needs; others only let go of unusually large stockpiles
-    qty = Math.max(0, prod - dem) * 4 + Math.max(0, (seller.stock[r] ?? 0) - Math.max(dem, 0.001) * 14);
-    if (c) {
-      const r0 = rel(s, buyerId, sellerId);
-      if (r0 < SHUN_BELOW_REFUSE) return { qty: 0, why: 'Refuses to trade with you.' };
-      markup += Math.max(0, -r0) / 120;
-      // A government that dislikes us won't be seen dealing with us, but its traders still sell, through
-      // middlemen: dearer, and always off the books
-      if (r0 < SHUN_BELOW) shunned = true;
-    }
-  }
-  if (qty <= 0.0001) return { qty: 0, why: 'Nothing to spare.' };
-  const banned = sanctioning(s, sellerId, buyerId) || sanctioning(s, buyerId, sellerId);
-  const price = unitValue(s, r) * (1 + markup) * (banned ? 1.35 : shunned ? 1 + MIDDLEMEN : 1);
-  return {
-    qty, price, covert: banned, shunned: shunned && !banned,
-    why: banned ? 'Under sanctions: only through intermediaries, at a premium and a risk.' : shunned ? 'Will not deal with you openly: only through middlemen, quietly and dearer.' : null,
-  };
+// What a computer-run nation can spare: exporters sell what they produce beyond their needs (four weeks of it at a
+// time); others only let go of unusually large stockpiles
+function spareOf(s, id, r) {
+  const c = s.countries[id];
+  const n = nation(s, id);
+  const prod = c ? (c.prod[r] ?? 0) : minorProd(s, id, r);
+  const dem = c ? (c.demand[r] ?? 0) : prod * 0.25;
+  return Math.max(0, prod - dem) * 4 + Math.max(0, (n.stock[r] ?? 0) - Math.max(dem, 0.001) * 14);
 }
 
+// Whether a seller and a buyer can trade, and on what terms. If not: { ok: false, why }. If so: { ok, markup (what
+// a computer-run seller adds for a buyer it dislikes), sur (what middlemen or intermediaries add on top), covert
+// (around sanctions), shunned (through middlemen: a computer-run government won't be seen dealing with the other) }
+export function pairTerms(s, sellerId, buyerId, r) {
+  if (sellerId === buyerId) return { ok: false, why: 'Your own order.' };
+  for (const id of [sellerId, buyerId]) {
+    if (!alive(s, id)) return { ok: false, why: 'No longer trading.' };
+    if (nation(s, id).capitulated) return { ok: false, why: 'Under occupation.' };
+  }
+  if (atWar(s, sellerId, buyerId)) return { ok: false, why: 'At war with you.' };
+  if (r === 'oil' && !human(s, sellerId) && s.cartel?.members?.includes(sellerId) && s.cartel.embargo?.includes(buyerId)) return { ok: false, why: 'Keeps the cartel\'s oil embargo.' };
+  let markup = 0;
+  let shunned = false;
+  for (const [id, other] of [[sellerId, buyerId], [buyerId, sellerId]]) {
+    if (!s.countries[id] || human(s, id)) continue;
+    const r0 = rel(s, id, other);
+    if (r0 < SHUN_BELOW_REFUSE) return { ok: false, why: 'Refuses to trade with you.' };
+    if (r0 < SHUN_BELOW) shunned = true;
+    if (id === sellerId) markup = Math.max(0, -r0) / 120;
+  }
+  const covert = sanctioning(s, sellerId, buyerId) || sanctioning(s, buyerId, sellerId);
+  return { ok: true, markup, covert, shunned: shunned && !covert, sur: covert ? 1 + INTERMEDIARIES : shunned ? 1 + MIDDLEMEN : 1 };
+}
+// What an ask costs a buyer per unit, on these terms
+const askPrice = (a, t) => a.price * (1 + t.markup) * t.sur;
+
+// What a seller will let a buyer have from its public asks on the exchange, and on what terms: { qty, price (per
+// unit, to this buyer), covert, shunned, why }. `asks`: the seller's public asks of it, if already known.
+export function sellerTerms(s, buyerId, sellerId, r, asks = null) {
+  if (!nation(s, sellerId) || sellerId === buyerId || !alive(s, sellerId)) return { qty: 0, why: 'Not a seller.' };
+  const t = pairTerms(s, sellerId, buyerId, r);
+  if (!t.ok) return { qty: 0, why: t.why };
+  asks = (asks ?? (s.exchange?.orders ?? []).filter((o) => o.side === 'ask' && o.res === r && o.by === sellerId && !o.private && o.qty > EPS)).sort((a, b) => a.price - b.price);
+  if (!asks.length) return { qty: 0, why: human(s, sellerId) ? 'Its leader has nothing on offer.' : 'Nothing to spare.' };
+  let qty = asks.reduce((n, o) => n + o.qty, 0);
+  if (human(s, sellerId)) qty = Math.min(qty, Math.max(0, s.countries[sellerId].stock[r] ?? 0));
+  if (qty <= 0.0001) return { qty: 0, why: 'Nothing to spare.' };
+  return {
+    qty, price: askPrice(asks[0], t), covert: t.covert, shunned: t.shunned,
+    why: t.covert ? 'Under sanctions: only through intermediaries, at a premium and a risk.' : t.shunned ? 'Will not deal with you openly: only through middlemen, quietly and dearer.' : null,
+  };
+}
 
 // Weeks at sea between two countries, before the cargo's real lane is known: their biggest coasts, as the crow
 // flies and a third again for the way round the land, at a freighter's 2,200 km a week
@@ -238,83 +256,455 @@ export function routeFor(s, from, to) {
   return out;
 }
 
-// For one leader's Market tab: the best few sellers of each resource, with their terms and route
+// For one leader's Market tab: the best few named sellers of each resource, with their terms and route
 export function marketView(s, cid) {
+  const asks = byResource(s, 'ask');
   const out = {};
-  for (const r of RESOURCES) out[r] = topSellers(s, cid, r);
+  for (const r of RESOURCES) out[r] = topSellers(s, cid, r, asks[r]);
+  return out;
+}
+
+// The orders on one side of the book, by resource
+function byResource(s, side) {
+  const out = Object.fromEntries(RESOURCES.map((r) => [r, []]));
+  for (const o of s.exchange?.orders ?? []) if (o.side === side && o.qty > EPS) out[o.res]?.push(o);
   return out;
 }
 
 // The cheapest open sellers of a resource to this buyer, plus a few who would only sell around sanctions
-export function topSellers(s, cid, r) {
-  {
-    const list = [];
-    for (const id of [...Object.keys(s.countries), ...Object.keys(s.minors)]) {
-      if (id === cid || !alive(s, id)) continue;
-      const t = sellerTerms(s, cid, id, r);
-      if (t.qty > 0) list.push({ id, qty: Math.round(t.qty * 100) / 100, price: t.price, covert: Boolean(t.covert), shunned: Boolean(t.shunned) });
+export function topSellers(s, cid, r, asks = byResource(s, 'ask')[r]) {
+  const bySeller = new Map();
+  for (const o of asks) {
+    if (o.private || o.by === cid) continue;
+    if (!bySeller.has(o.by)) bySeller.set(o.by, []);
+    bySeller.get(o.by).push(o);
+  }
+  const list = [];
+  for (const [id, mine] of bySeller) {
+    const t = sellerTerms(s, cid, id, r, mine);
+    if (t.qty > 0) list.push({ id, qty: Math.round(t.qty * 100) / 100, price: t.price, covert: Boolean(t.covert), shunned: Boolean(t.shunned) });
+  }
+  list.sort((a, b) => a.price - b.price);
+  const open = list.filter((x) => !x.covert).slice(0, 6);
+  // With no one selling openly, more of those who would go around sanctions
+  const shady = list.filter((x) => x.covert).slice(0, open.length ? 3 : 6);
+  return [...open, ...shady].map((x) => {
+    const route = routeFor(s, x.id, cid);
+    return { ...x, price: Number(x.price.toPrecision(6)), route: route ? { mode: route.mode, weeks: route.weeks, straits: route.straits, transit: route.transit } : null };
+  });
+}
+
+// A purchase or a sale made privately (anonymous, off the books, on unflagged ships): this much dearer for the buyer,
+// or this much less for the seller
+export const PRIVATE_PREMIUM = 0.08;
+
+/* ---------- The exchange ---------- */
+
+// Every resource has an order book of asks (offers to sell) and bids (offers to buy). An order is
+// { id, side: 'ask' or 'bid', res, by, qty, price, private, covert, week, seq, expires, escrow, ai }:
+//   price    per stock unit, before any middlemen (a unit at the world price is worth unitValue)
+//   private  anonymous in the book, and its cargoes sail unflagged and secret, for PRIVATE_PREMIUM
+//   covert   will deal around sanctions, through intermediaries (dearer, and the cargo can be exposed and seized)
+//   expires  the week it lapses, or null: good till cancelled
+//   escrow   a bid's money, held from when it is placed until it fills, lapses or is cancelled
+// Orders that cross trade at the older one's price, between countries not at war and with a way to ship it. Each
+// trade is a cargo from seller to buyer, its price held until delivery and refunded if it is stopped on the way.
+// Computer-run nations ask for what they can spare (renewed every week) and bid for what they run short of.
+export const ORDER_LIMIT = 24;
+// The world market buys anything at once, at this share of the price: the buyer of last resort
+export const WORLD_BID = 0.92;
+const MIN_FILL = 0.01; // $10M: a computer-run buyer doesn't send a ship for less, unless it finishes the order
+const MIN_ASK = 0.05; // $50M: smaller spares aren't worth putting on the exchange
+
+// The exchange, for a new game or an older save: the estimated world trade lanes go, and listings for other
+// leaders become asks
+export function ensureExchange(s) {
+  delete s.tradeFlows;
+  s.exchange ??= { orders: [], tape: [], seq: 0, week: -1 };
+  for (const c of Object.values(s.countries)) {
+    if (!c.offers) continue;
+    for (const [r, o] of Object.entries(c.offers)) {
+      if (c.human && RESOURCES.includes(r) && o?.qty > 0) s.exchange.orders.push(newOrder(s, { side: 'ask', res: r, by: c.id, qty: o.qty, price: unitValue(s, r) * (1 + (o.markup ?? 0) / 100) }));
     }
-    list.sort((a, b) => a.price - b.price);
-    const open = list.filter((x) => !x.covert).slice(0, 6);
-    // With no one selling openly, more of those who would go around sanctions
-    const shady = list.filter((x) => x.covert).slice(0, open.length ? 3 : 6);
-    return [...open, ...shady].map((x) => {
-      const route = routeFor(s, x.id, cid);
-      return { ...x, price: Math.round(x.price * 10000) / 10000, route: route ? { mode: route.mode, weeks: route.weeks, straits: route.straits, transit: route.transit } : null };
-    });
+    delete c.offers;
+  }
+  return s.exchange;
+}
+
+// As above, with this week's asks from the computer-run nations in the book
+export function initExchange(s) {
+  ensureExchange(s);
+  if (s.exchange.week !== s.week) aiAsks(s);
+}
+
+function newOrder(s, o) {
+  return {
+    id: o.id ?? nextId(s, 'o'), side: o.side, res: o.res, by: o.by, qty: o.qty, price: o.price, private: Boolean(o.private), covert: Boolean(o.covert),
+    week: s.week, seq: ++s.exchange.seq, expires: o.expires ?? null, escrow: o.escrow ?? null, ai: Boolean(o.ai),
+  };
+}
+
+// Each computer-run seller's own small margin over the world price, from 2% to 6%
+function aiMarkup(id) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  return 0.02 + (hash % 5) / 100;
+}
+
+// Computer-run nations put what they can spare on the exchange, afresh every week
+function aiAsks(s) {
+  const ex = s.exchange;
+  ex.orders = ex.orders.filter((o) => !(o.ai && o.side === 'ask'));
+  for (const id of [...Object.keys(s.countries), ...Object.keys(s.minors)]) {
+    if (human(s, id) || !alive(s, id) || nation(s, id).capitulated) continue;
+    for (const r of RESOURCES) {
+      const qty = spareOf(s, id, r);
+      const price = unitValue(s, r) * (1 + aiMarkup(id));
+      if (!(qty * price >= MIN_ASK)) continue;
+      ex.orders.push(newOrder(s, { id: `ai-${id}-${r}`, side: 'ask', res: r, by: id, qty, price, covert: true, ai: true }));
+    }
+  }
+  ex.week = s.week;
+}
+
+// Computer-run countries running short bid for what they need: the shorter they are, the more they offer, with at
+// most a fifth of their treasury, for two weeks. Democracies won't buy around sanctions.
+function aiBids(s) {
+  const ex = s.exchange;
+  const buyers = Object.values(s.countries).filter((c) => !c.human && alive(s, c.id));
+  for (let i = 0; i < 8; i++) {
+    const c = pick(s, buyers);
+    if (!c) return;
+    const want = (r) => (c.demand[r] ?? 0) * STOCK_WEEKS * (enemiesOf(s, c.id).size ? 1.6 : 1.05);
+    const needs = RESOURCES.filter((r) => (c.demand[r] ?? 0) > (c.prod[r] ?? 0) && (c.stock[r] ?? 0) < want(r));
+    if (!needs.length) continue;
+    const r = pick(s, needs);
+    if (ex.orders.some((o) => o.side === 'bid' && o.by === c.id && o.res === r)) continue;
+    const urgency = clamp(Math.max(c.short[r] ?? 0, 1 - (c.stock[r] ?? 0) / Math.max(want(r), EPS)), 0, 1);
+    const price = unitValue(s, r) * (1.08 + 0.42 * urgency);
+    const qty = Math.min((c.demand[r] ?? 0) * 2, (c.treasury * 0.2) / price);
+    if (!(qty * price >= MIN_FILL)) continue;
+    const bid = newOrder(s, { side: 'bid', res: r, by: c.id, qty, price, covert: c.gov !== 'democracy', ai: true, expires: s.week + 2, escrow: qty * price });
+    c.treasury -= bid.escrow;
+    ex.orders.push(bid);
+    execute(s, planBuy(s, bid, { cap: 3 }));
   }
 }
 
-// A purchase made privately (off the books, unflagged ships): this much dearer
-export const PRIVATE_PREMIUM = 0.08;
+// What taking an ask costs this buyer per unit, and on what terms; null if they can't trade (or one side won't go
+// around sanctions)
+function askQuote(s, a, buyerId, buyerCovert) {
+  const t = pairTerms(s, a.by, buyerId, a.res);
+  if (!t.ok || (t.covert && !(a.covert && buyerCovert))) return null;
+  return { t, to: askPrice(a, t) };
+}
 
-export function buy(s, c, { res, qty, from, covert, private: quiet = false }) {
+// How much an ask can deliver now: a leader's only what is in reserve
+function available(s, a) {
+  return human(s, a.by) ? Math.min(a.qty, Math.max(0, s.countries[a.by].stock[a.res] ?? 0)) : a.qty;
+}
+
+// The trades that would fill a bid, the cheapest to its buyer first. `only`: one country's public asks, or one
+// order. `cap`: at most this many cargoes.
+function planBuy(s, bid, { only = null, cap = Infinity } = {}) {
+  const quotes = [];
+  for (const a of s.exchange.orders) {
+    if (a.side !== 'ask' || a.res !== bid.res || a.qty <= EPS || a.by === bid.by) continue;
+    if (only && a.id !== only && !(a.by === only && !a.private)) continue;
+    const q = askQuote(s, a, bid.by, bid.covert);
+    if (q && q.to <= bid.price * (1 + 1e-9)) quotes.push({ a, ...q });
+  }
+  quotes.sort((x, y) => x.to - y.to || x.a.seq - y.a.seq);
+  const plan = [];
+  let left = bid.qty;
+  for (const { a, t, to } of quotes) {
+    if (left <= EPS || plan.length >= cap) break;
+    const qty = Math.min(left, available(s, a));
+    if (qty <= EPS) continue;
+    const unit = a.seq < bid.seq ? to : bid.price;
+    if (bid.ai && qty * unit < MIN_FILL && qty < left - EPS) continue;
+    const route = routeFor(s, a.by, bid.by);
+    if (!route) continue;
+    plan.push({ ask: a, bid, qty, unit, t, route });
+    left -= qty;
+  }
+  return plan;
+}
+
+// The trades that would fill an ask, the best for its seller first
+function planSell(s, ask, { only = null, cap = Infinity } = {}) {
+  const quotes = [];
+  for (const b of s.exchange.orders) {
+    if (b.side !== 'bid' || b.res !== ask.res || b.qty <= EPS || b.by === ask.by) continue;
+    if (only && b.id !== only && !(b.by === only && !b.private)) continue;
+    const q = askQuote(s, ask, b.by, b.covert);
+    if (!q || q.to > b.price * (1 + 1e-9)) continue;
+    const unit = b.seq < ask.seq ? b.price : q.to;
+    quotes.push({ b, t: q.t, unit, gets: unit / q.t.sur });
+  }
+  quotes.sort((x, y) => y.gets - x.gets || x.b.seq - y.b.seq);
+  const plan = [];
+  let left = available(s, ask);
+  for (const { b, t, unit } of quotes) {
+    if (left <= EPS || plan.length >= cap) break;
+    const route = routeFor(s, ask.by, b.by);
+    if (!route) continue;
+    const qty = Math.min(left, b.qty);
+    plan.push({ ask, bid: b, qty, unit, t, route });
+    left -= qty;
+  }
+  return plan;
+}
+
+// Through middlemen or around sanctions a trade is private anyway, and their premium is in the price
+const forced = (t) => t.covert || t.shunned;
+const buyerFee = (p) => (p.bid.private && !forced(p.t) ? PRIVATE_PREMIUM : 0);
+const sellerFee = (p) => (p.ask.private && !forced(p.t) ? PRIVATE_PREMIUM : 0);
+
+// Carries out a plan, checking each trade again (an earlier one may have used up a stockpile or a treasury)
+function execute(s, plan) {
+  let done = 0;
+  for (const p of plan) {
+    let qty = Math.min(p.qty, available(s, p.ask), p.bid.qty);
+    if (p.bid.escrow == null) qty = Math.min(qty, Math.max(0, s.countries[p.bid.by]?.treasury ?? 0) / (p.unit * (1 + buyerFee(p))));
+    if (!(qty > EPS)) continue;
+    trade(s, p, qty);
+    done++;
+  }
+  return done;
+}
+
+// One trade: the buyer pays (from its bid's escrow, or its treasury), the seller's stock goes, and a cargo sails.
+// `unit` is what the buyer pays a unit before its own price of anonymity.
+function trade(s, p, qty) {
+  const { ask, bid, unit, t, route } = p;
+  const r = ask.res;
+  const cost = qty * unit * (1 + buyerFee(p));
+  const buyer = s.countries[bid.by];
+  if (bid.escrow != null) {
+    const held = Math.min(bid.escrow, qty * bid.price * (1 + (bid.private ? PRIVATE_PREMIUM : 0)));
+    bid.escrow -= held;
+    if (buyer) buyer.treasury += held - cost; // what was held beyond the price comes back
+  } else if (buyer) buyer.treasury -= cost;
+  const seller = nation(s, ask.by);
+  seller.stock[r] = Math.max(0, (seller.stock[r] ?? 0) - qty);
+  ask.qty -= qty;
+  bid.qty -= qty;
+  // The seller is paid on delivery, less the middlemen's cut and its own price of anonymity
+  const gets = (qty * unit / t.sur) * (1 - sellerFee(p));
+  const secret = !t.covert && (t.shunned || ask.private || bid.private);
+  const sh = ship(s, { seller: ask.by, buyer: bid.by, res: r, qty, cost, covert: t.covert, secret, route });
+  sh.fee = cost - gets;
+  // The public record: a private side is anonymous, and trade around sanctions isn't on it at all
+  const ex = s.exchange;
+  if (!t.covert) {
+    ex.tape.push({ w: s.week, r, q: qty, p: unit, seller: ask.private || t.shunned ? null : ask.by, buyer: bid.private || t.shunned ? null : bid.by });
+    if (ex.tape.length > 120) ex.tape.splice(0, ex.tape.length - 120);
+  }
+  const what = RESOURCE_INFO[r].name.toLowerCase();
+  const how = t.covert ? ' through intermediaries' : t.shunned ? ' through middlemen' : '';
+  if (human(s, bid.by)) alert(s, bid.by, `Bought ${fmtQty(r, qty)} of ${what} from ${ask.private ? 'an anonymous seller' : nameOf(s, ask.by)}${how} for ${money(cost)}. It arrives in about ${route.weeks} week${route.weeks === 1 ? '' : 's'}; the money is held until then.`, 'good');
+  if (human(s, ask.by)) alert(s, ask.by, `Sold ${fmtQty(r, qty)} of ${what} to ${bid.private ? 'an anonymous buyer' : nameOf(s, bid.by)}${how} for ${money(gets)}, paid on delivery.`, 'good');
+}
+
+// Hands back what is left of a bid's money
+function refund(s, o) {
+  if (o.escrow > 0 && s.countries[o.by]) s.countries[o.by].treasury += o.escrow;
+  o.escrow = o.side === 'bid' ? 0 : null;
+}
+
+// Clears filled orders out of the book
+function sweep(s) {
+  s.exchange.orders = s.exchange.orders.filter((o) => {
+    if (o.qty > EPS) return true;
+    refund(s, o);
+    return false;
+  });
+}
+
+// Every bid against every ask it crosses, the highest bids first
+function matchAll(s) {
+  for (const r of RESOURCES) {
+    const bids = s.exchange.orders.filter((o) => o.side === 'bid' && o.res === r && o.qty > EPS).sort((a, b) => b.price - a.price || a.seq - b.seq);
+    for (const b of bids) execute(s, planBuy(s, b, { cap: b.ai ? 3 : Infinity }));
+  }
+  sweep(s);
+}
+
+// Orders that run out, and those of nations that are gone
+function expire(s) {
+  s.exchange.orders = s.exchange.orders.filter((o) => {
+    const gone = !alive(s, o.by);
+    if (!gone && (o.expires == null || o.expires > s.week)) return true;
+    const back = o.escrow ?? 0;
+    refund(s, o);
+    if (!o.ai && !gone && human(s, o.by)) {
+      alert(s, o.by, `Your ${o.side === 'bid' ? 'bid for' : 'offer of'} ${fmtQty(o.res, o.qty)} of ${RESOURCE_INFO[o.res].name.toLowerCase()} lapsed unfilled${back > 0 ? `: ${money(back)} held for it is back in the treasury` : ''}.`, 'info');
+    }
+    return false;
+  });
+}
+
+function exchangeTick(s) {
+  ensureExchange(s);
+  expire(s);
+  aiAsks(s);
+  aiBids(s);
+  matchAll(s);
+}
+
+/* ---------- A leader's orders ---------- */
+
+// An order on the exchange: it trades at once with whatever it crosses, and the rest stays in the book. A bid's
+// money is held until it fills; an ask is limited to what is in reserve when it fills.
+export function placeOrder(s, c, { side, res, qty, price, private: quiet = false, covert = false, weeks = 0 }) {
+  const ex = ensureExchange(s);
+  if (!RESOURCES.includes(res)) return 'Pick a resource.';
+  if (side !== 'ask' && side !== 'bid') return 'Buy or sell?';
+  qty = Number(qty);
+  price = Number(price);
+  if (!(qty > 0) || !Number.isFinite(qty)) return 'Pick an amount.';
+  const world = unitValue(s, res);
+  if (!(price >= world * 0.1 && price <= world * 5)) return 'Pick a price between a tenth of the world price and five times it.';
+  const mine = ex.orders.filter((o) => o.by === c.id);
+  if (mine.length >= ORDER_LIMIT) return `You already have ${ORDER_LIMIT} orders open. Cancel one first.`;
+  weeks = clamp(Math.round(Number(weeks) || 0), 0, 52);
+  let escrow = null;
+  if (side === 'ask') {
+    const listed = mine.filter((o) => o.side === 'ask' && o.res === res).reduce((n, o) => n + o.qty, 0);
+    const free = Math.max(0, (c.stock[res] ?? 0) - listed);
+    if (qty > free + EPS) return free > EPS ? `You have only ${fmtQty(res, free)} in reserve that is not already on offer.` : 'You have none of that in reserve to offer.';
+  } else {
+    escrow = qty * price * (1 + (quiet ? PRIVATE_PREMIUM : 0));
+    if (escrow > c.treasury) return `Holding that bid takes ${money(escrow)} until it fills; the treasury has ${money(c.treasury)}.`;
+    c.treasury -= escrow;
+  }
+  const o = newOrder(s, { side, res, by: c.id, qty, price, private: quiet, covert, expires: weeks ? s.week + weeks : null, escrow });
+  ex.orders.push(o);
+  execute(s, side === 'bid' ? planBuy(s, o) : planSell(s, o));
+  sweep(s);
+  return null;
+}
+
+export function cancelOrder(s, c, { id }) {
+  const ex = ensureExchange(s);
+  const o = ex.orders.find((x) => x.id === id && x.by === c.id);
+  if (!o) return 'That order has already been filled, has lapsed or was cancelled.';
+  refund(s, o);
+  ex.orders.splice(ex.orders.indexOf(o), 1);
+  return null;
+}
+
+// Buys at once from the best asks: from anyone, from one country's public asks (`from`), or from one order
+// (`order`), at no more than `limit` a unit. A buy around sanctions needs `covert`; a private one costs more.
+export function buy(s, c, { res, qty, from, order, covert = false, private: quiet = false, limit }) {
+  ensureExchange(s);
   if (!RESOURCES.includes(res)) return 'Pick a resource.';
   qty = Number(qty);
-  if (!(qty > 0)) return 'Pick an amount.';
-  let sellerId = from;
-  if (!from || from === 'world') {
-    const best = (marketView(s, c.id)[res] ?? []).find((x) => !x.covert && x.route && x.qty >= qty * 0.5);
-    if (!best) return 'No country will sell that much openly right now. Pick a seller, or buy less.';
-    sellerId = best.id;
+  if (!(qty > 0) || !Number.isFinite(qty)) return 'Pick an amount.';
+  const seller = from && from !== 'world' ? from : null;
+  if (seller && !order) {
+    const t = sellerTerms(s, c.id, seller, res);
+    if (!t.qty) return `${nameOf(s, seller)}: ${t.why}`;
+    if (t.covert && !covert) return `${nameOf(s, seller)} is under sanctions with you. Tick "through intermediaries" to buy around them.`;
+    if (!routeFor(s, seller, c.id)) return `There is no way to ship it: no open sea lane or land route from ${nameOf(s, seller)}.`;
   }
-  const t = sellerTerms(s, c.id, sellerId, res);
-  if (!t.qty) return `${nameOf(s, sellerId)}: ${t.why}`;
-  if (t.covert && !covert) return `${nameOf(s, sellerId)} is under sanctions with you. Tick "through intermediaries" to buy around them.`;
-  qty = Math.min(qty, t.qty);
-  const route = routeFor(s, sellerId, c.id);
-  if (!route) return `There is no way to ship it: no open sea lane or land route from ${nameOf(s, sellerId)}.`;
-  // Around sanctions it is private anyway; through middlemen it is private too (their premium is in the price);
-  // otherwise a buyer can choose to keep it quiet, at a premium
-  const secret = (Boolean(quiet) || Boolean(t.shunned)) && !t.covert;
-  const cost = qty * t.price * (secret && !t.shunned ? 1 + PRIVATE_PREMIUM : 1);
+  const bid = { id: 'now', side: 'bid', res, by: c.id, qty, price: Number(limit) > 0 ? Number(limit) : Infinity, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
+  const plan = planBuy(s, bid, { only: order ?? seller });
+  if (!plan.length) {
+    if (order) return 'That offer has been taken, or it can\'t be shipped to you.';
+    return Number(limit) > 0 ? 'Nobody will sell at that price right now. Pay more, or place a bid and wait.' : 'Nobody will sell that to you openly right now.';
+  }
+  const cost = plan.reduce((n, p) => n + p.qty * p.unit * (1 + buyerFee(p)), 0);
   if (cost > c.treasury) return `That costs ${money(cost)}; the treasury has ${money(c.treasury)}.`;
-  c.treasury -= cost; // held in escrow until delivery
-  const seller = nation(s, sellerId);
-  seller.stock[res] = Math.max(0, (seller.stock[res] ?? 0) - qty);
-  if (s.countries[sellerId]?.human && s.countries[sellerId].offers?.[res]) s.countries[sellerId].offers[res].qty = Math.max(0, s.countries[sellerId].offers[res].qty - qty);
-  ship(s, { seller: sellerId, buyer: c.id, res, qty, cost, covert: t.covert, secret, route });
-  if (s.countries[sellerId]?.human) alert(s, sellerId, `${c.name} bought ${fmtQty(res, qty)} of your ${RESOURCE_INFO[res].name.toLowerCase()} for ${money(cost)}. Payment on delivery.`, 'good');
+  execute(s, plan);
+  sweep(s);
   return null;
+}
+
+// Buy now or sell now. Selling, the best bids take it first (only those paying more than the world market), and
+// whatever they don't take goes to the world market, unless `world` is false.
+export function tradeNow(s, c, { side, res, qty, private: quiet = false, covert = false, limit, world = true }) {
+  if (side === 'buy') return buy(s, c, { res, qty, covert, private: quiet, limit });
+  ensureExchange(s);
+  if (!RESOURCES.includes(res)) return 'Pick a resource.';
+  qty = Math.min(Number(qty), c.stock[res] ?? 0);
+  if (!(qty > 0)) return 'You have none of that in reserve.';
+  const floor = Math.max(Number(limit) || 0, world ? unitValue(s, res) * WORLD_BID : 0);
+  const ask = { id: 'now', side: 'ask', res, by: c.id, qty, price: floor, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
+  const done = execute(s, planSell(s, ask));
+  sweep(s);
+  if (ask.qty > EPS && world) return sellToWorld(s, c, { res, qty: ask.qty });
+  return done ? null : 'Nobody is bidding that much right now.';
 }
 
 export function sellToWorld(s, c, { res, qty }) {
   if (!RESOURCES.includes(res)) return 'Pick a resource.';
   qty = Math.min(Number(qty), c.stock[res] ?? 0);
   if (!(qty > 0)) return 'You have none of that in reserve.';
-  const value = qty * unitValue(s, res) * 0.92;
+  const value = qty * unitValue(s, res) * WORLD_BID;
   c.stock[res] -= qty;
   c.treasury += value;
   return null;
 }
 
-export function setOffer(s, c, { res, qty, markup }) {
-  if (!RESOURCES.includes(res)) return 'Pick a resource.';
-  qty = Math.max(0, Number(qty) || 0);
-  markup = clamp(Math.round(Number(markup) || 0), -20, 200);
-  c.offers ??= {};
-  if (!qty) delete c.offers[res]; else c.offers[res] = { qty, markup };
-  return null;
+// One leader's view of the exchange: for each resource the best asks and bids as they stand for us (what we would
+// pay or get, named or anonymous, and whether we can trade with them at all), the depth of the book and the latest
+// public trades; and our own open orders
+export function exchangeView(s, cid) {
+  const ex = s.exchange;
+  if (!ex) return null;
+  const r4 = (v) => Number(v.toPrecision(6)); // a unit of some resources is worth well under $10M
+  const me = s.countries[cid];
+  const books = {};
+  const sides = { ask: byResource(s, 'ask'), bid: byResource(s, 'bid') };
+  for (const r of RESOURCES) {
+    const rows = { ask: [], bid: [] };
+    const depth = { ask: 0, bid: 0 };
+    for (const o of [...sides.ask[r], ...sides.bid[r]]) {
+      const qty = o.side === 'ask' ? available(s, o) : o.qty;
+      if (qty <= EPS) continue;
+      depth[o.side] += qty;
+      const mine = o.by === cid;
+      const row = { id: o.id, by: o.private && !mine ? null : o.by, qty: r4(qty), price: r4(o.price), private: o.private, mine };
+      if (mine || !me) { rows[o.side].push(row); continue; }
+      const t = o.side === 'ask' ? pairTerms(s, o.by, cid, r) : pairTerms(s, cid, o.by, r);
+      if (!t.ok) { row.why = t.why; rows[o.side].push(row); continue; }
+      // To us: what an ask costs us, or what a bid pays us
+      row.to = r4(o.side === 'ask' ? askPrice(o, t) : o.price / t.sur);
+      row.covert = t.covert;
+      row.shunned = t.shunned;
+      if (t.covert && !o.covert) row.why = o.side === 'ask' ? 'Won\'t sell around sanctions.' : 'Won\'t buy around sanctions.';
+      rows[o.side].push(row);
+    }
+    // The best for us first, with our own orders among them (by their own price), then the best few of those we
+    // can't trade with. Routes for those shown only.
+    const out = {};
+    for (const side of ['ask', 'bid']) {
+      const sign = side === 'ask' ? 1 : -1;
+      const val = (x) => x.to ?? x.price;
+      const sorted = rows[side].sort((a, b) => sign * (val(a) - val(b)));
+      const open = [];
+      const shut = [];
+      for (const x of sorted) {
+        if (x.mine) { open.push(x); continue; }
+        if (!x.why && open.filter((y) => !y.mine).length < 12) {
+          const o = sides[side][r].find((y) => y.id === x.id);
+          const route = side === 'ask' ? routeFor(s, o.by, cid) : routeFor(s, cid, o.by);
+          if (route) { x.route = { mode: route.mode, weeks: route.weeks }; open.push(x); continue; }
+          x.why = 'No open sea lane or land route.';
+        }
+        if (x.why && shut.length < 4) shut.push(x);
+      }
+      out[side] = [...open, ...shut];
+    }
+    const tape = ex.tape.filter((x) => x.r === r).slice(-8).reverse().map((x) => ({ w: x.w, q: r4(x.q), p: r4(x.p), seller: x.seller, buyer: x.buyer }));
+    books[r] = { asks: out.ask, bids: out.bid, depth: [r4(depth.ask), r4(depth.bid)], tape };
+  }
+  const orders = ex.orders.filter((o) => o.by === cid && o.qty > EPS).map((o) => ({
+    id: o.id, side: o.side, res: o.res, qty: r4(o.qty), price: r4(o.price), private: o.private, covert: o.covert, week: o.week, expires: o.expires, escrow: o.escrow == null ? null : r4(o.escrow),
+  }));
+  return { books, orders, limit: ORDER_LIMIT, fee: PRIVATE_PREMIUM, worldBid: WORLD_BID };
 }
 
 export function fmtQty(r, qty) {
@@ -487,10 +877,9 @@ export function patrolBlocks(s, key, nationId) {
 /* ---------- The weekly tick ---------- */
 
 export function tradeTick(s) {
-  s.tradeFlows = worldFlows(s);
   s.shipments ??= [];
   for (const st of Object.values(s.chokepoints)) st.patrols ??= {};
-  aiShipments(s);
+  exchangeTick(s);
   for (const sh of s.shipments) {
     if (sh.done) continue;
     sh.left -= 1;
@@ -545,7 +934,8 @@ export function tradeTick(s) {
 function deliver(s, sh) {
   const buyer = nation(s, sh.buyer);
   if (buyer) buyer.stock[sh.res] = (buyer.stock[sh.res] ?? 0) + sh.qty;
-  let paid = sh.cost;
+  // Less the middlemen's cut and the seller's price of anonymity on an exchange trade (a deal's is set below)
+  let paid = sh.cost - (sh.fee ?? 0);
   // Tolls along the way
   for (const cp of sh.straits) {
     const toll = s.chokepoints[cp].toll;
@@ -601,31 +991,11 @@ function straitsTick(s) {
   }
 }
 
-// Computer-run countries running short top up their stocks by buying from abroad
-function aiShipments(s) {
-  const buyers = Object.values(s.countries).filter((c) => !c.human && alive(s, c.id));
-  for (let i = 0; i < 8; i++) {
-    const c = pick(s, buyers);
-    if (!c) return;
-    const needs = RESOURCES.filter((r) => (c.demand[r] ?? 0) > (c.prod[r] ?? 0) && (c.stock[r] ?? 0) < (c.demand[r] ?? 0) * STOCK_WEEKS * (enemiesOf(s, c.id).size ? 1.6 : 1.05));
-    if (!needs.length) continue;
-    const r = pick(s, needs);
-    const offer = topSellers(s, c.id, r).filter((x) => x.route && !s.countries[x.id]?.human && (!x.covert || c.gov !== 'democracy'))[0];
-    if (!offer) continue;
-    const qty = Math.min(offer.qty, (c.demand[r] ?? 0) * 2);
-    if (qty <= 0 || qty * offer.price > c.treasury * 0.2) continue;
-    c.treasury -= qty * offer.price;
-    const seller = nation(s, offer.id);
-    seller.stock[r] = Math.max(0, (seller.stock[r] ?? 0) - qty);
-    ship(s, { seller: offer.id, buyer: c.id, res: r, qty, cost: qty * offer.price, covert: offer.covert, route: routeFor(s, offer.id, c.id) });
-  }
-}
-
 export { CHOKEPOINTS };
 
-/* ---------- The world's main trade flows (for the map) ---------- */
+/* ---------- The world's main trade flows (what spies trace) ---------- */
 
-// The world market is one pool, so who ships to whom is estimated: each exporter's sales go to the importers in
+// The world market is one pool, so who ships to whom is estimated (they are not drawn on the map: only real cargoes are): each exporter's sales go to the importers in
 // proportion to what they buy, more to nearer ones, never to an enemy, a country it sanctions or one under an oil
 // embargo, and not by sea to a neighbour (that trade goes overland). Returns the biggest flows by value:
 // [from, to, resource, $ billions a year]. With `into`, every flow into that one country instead (what a spy
