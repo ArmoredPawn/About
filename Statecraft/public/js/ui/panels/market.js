@@ -1,27 +1,30 @@
-// The market: world prices, buying from a chosen country (or around sanctions), selling, the cargoes at sea and
-// on the road, and the straits they pass through.
+// The market: the resource exchange (an order book per resource: buy or sell now, or post an order at our price,
+// openly or anonymously), the cargoes at sea and on the road, the straits they pass through, oil and pipelines, and
+// world prices.
 
 import { h, flag, money, nationName, regionName, spark, RES_COLORS, RES_LETTERS, num } from '../dom.js';
 import { RESOURCES, RESOURCE_INFO } from '../../engine/data/regions.js';
 import { CHOKEPOINTS } from '../../engine/data/world.js';
-import { fmtQty, TOLLS, STRAIT_POLICIES, PATROL_MODES, PRIVATE_PREMIUM, SHUN_BELOW, SHUN_BELOW_REFUSE, MIDDLEMEN } from '../../engine/trade.js';
-import { modal, numberField, confirmBox, selectField } from '../dialogs.js';
+import { fmtQty, TOLLS, STRAIT_POLICIES, PATROL_MODES, SHUN_BELOW_REFUSE } from '../../engine/trade.js';
+import { modal, numberField, confirmBox } from '../dialogs.js';
 import { myFleets, patrolDialog, fleetMix } from './navy.js';
 import { energy } from './energy.js';
 
 export function market(ctx) {
-  const tab = ctx.sub('market', 'buy');
+  // The Buy and Sell tabs of old are the exchange now
+  let tab = ctx.sub('market', 'exchange');
+  if (tab === 'buy' || tab === 'sell') tab = 'exchange';
   const s = ctx.state;
   const mine = (s.shipments ?? []).filter((x) => x.buyer === s.me || x.seller === s.me).length;
-  const tabs = [['buy', 'Buy'], ['sell', 'Sell'], ['ships', `Shipping${mine ? ` (${mine})` : ''}`], ['straits', 'Straits'], ['energy', 'Oil & pipelines'], ['prices', 'Prices']];
+  const open = s.market.exchange?.orders.length ?? 0;
+  const tabs = [['exchange', `Exchange${open ? ` (${open})` : ''}`], ['ships', `Shipping${mine ? ` (${mine})` : ''}`], ['straits', 'Straits'], ['energy', 'Oil & pipelines'], ['prices', 'Prices']];
   return h('div',
     h('div.panel-title', h('h2', 'Market'), h('span.muted.small', `${money(s.you.treasury)} in reserves`)),
     h('div.tabs', { role: 'tablist' }, tabs.map(([id, label]) => h('button', { role: 'tab', 'aria-selected': String(tab === id), onclick: () => ctx.setSub('market', id) }, label))),
-    { buy, sell, ships, straits, energy, prices }[tab](ctx));
+    ({ exchange, ships, straits, energy, prices }[tab] ?? exchange)(ctx));
 }
 
 const resDot = (r) => h('span.res-dot', { style: { background: RES_COLORS[r], display: 'inline-grid', width: '16px', height: '16px', marginRight: '6px', verticalAlign: 'middle' } }, RES_LETTERS[r]);
-const weeksOf = (me, r, qty) => ((me.demand[r] ?? 0) > 0 ? qty / me.demand[r] : null);
 
 function routeText(s, route) {
   if (!route) return 'no route open';
@@ -29,24 +32,355 @@ function routeText(s, route) {
   return `by sea${route.straits?.length ? ` via ${route.straits.map((k) => CHOKEPOINTS[k]?.name.replace(/^(Strait of |The )/, '')).join(', ')}` : ''} · ${route.weeks} wk`;
 }
 
-/* ---------- Buy ---------- */
+/* ---------- Exchange ---------- */
 
-function buy(ctx) {
+// Prices on the exchange are shown as an index, like world prices: 100 = a unit at 2025's price
+const unitBase = (r) => RESOURCE_INFO[r].value / 52;
+const idxOf = (r, price) => (price / unitBase(r)) * 100;
+const priceOf = (r, idx) => (idx / 100) * unitBase(r);
+const idxText = (r, price) => Math.round(idxOf(r, price)).toLocaleString('en-US');
+const EXPIRY = [[0, 'Until cancelled'], [1, '1 week'], [4, '4 weeks'], [13, '13 weeks'], [52, 'A year']];
+
+function exchange(ctx) {
   const s = ctx.state;
   const me = s.you;
-  const r = ctx.ui.marketRes ?? RESOURCES.find((x) => (me.short[x] ?? 0) > 0.02) ?? 'oil';
+  const ex = s.market.exchange;
+  if (!me || !ex) return h('div.empty', 'The exchange is open to leaders of a country.');
+  const r = RESOURCES.includes(ctx.ui.marketRes) ? ctx.ui.marketRes : RESOURCES.find((x) => (me.short[x] ?? 0) > 0.02) ?? 'oil';
+  const book = ex.books[r];
+  return h('div.exchange',
+    h('div.row.wrap.gap.ex-res', RESOURCES.map((x) => h('button.btn.small', {
+      class: x === r ? 'primary' : (me.short[x] ?? 0) > 0.02 ? 'danger' : '',
+      'aria-pressed': String(x === r),
+      onclick: () => { ctx.ui.marketRes = x; ctx.rerender(); },
+    }, RES_LETTERS[x], ' ', RESOURCE_INFO[x].name))),
+    exSummary(ctx, r, book),
+    tradeCard(ctx, r, book),
+    bookCard(ctx, r, book),
+    ordersCard(ctx, ex),
+    tapeCard(ctx, r, book));
+}
+
+// Where we stand in this resource, and its price over time
+function exSummary(ctx, r, book) {
+  const s = ctx.state;
+  const me = s.you;
   const info = RESOURCE_INFO[r];
   const dem = me.demand[r] ?? 0;
   const weeks = dem > 0 ? (me.stock[r] ?? 0) / dem : null;
-  const list = s.market.sellers?.[r] ?? [];
-  return h('div',
-    h('div.row.wrap.gap', RESOURCES.map((x) => h('button.btn.small', { class: x === r ? 'primary' : (me.short[x] ?? 0) > 0.02 ? 'danger' : '', onclick: () => { ctx.ui.marketRes = x; ctx.rerender(); } }, RES_LETTERS[x], ' ', RESOURCE_INFO[x].name))),
-    h('div.kpis', { style: { marginTop: '12px' } },
-      h('div.kpi', h('span', 'We produce'), h('b', fmt(me.prod[r])), h('small', `${info.unit} a year`)),
-      h('div.kpi', h('span', 'We need'), h('b', fmt(dem)), h('small', `${info.unit} a year`)),
-      h('div.kpi', h('span', 'Reserves'), h('b', { class: (me.short[r] ?? 0) > 0.02 ? 'bad' : weeks != null && weeks < 4 ? 'warn' : '' }, (me.short[r] ?? 0) > 0.02 ? `short ${Math.round(me.short[r] * 100)}%` : weeks == null ? '—' : `${weeks.toFixed(0)} wk`), h('small', `price ${Math.round(s.market.price[r] * 100)}`))),
-    h('p.muted.small', { style: { marginTop: '10px' } }, 'Pick who to buy from. You pay now; the money is held until the cargo arrives and refunded if someone stops it on the way. Sanctions close the front door, but intermediaries will sell at a premium, with a risk the deal is exposed.'),
-    h('div.list', { style: { marginTop: '10px' } }, list.length ? list.map((x) => sellerCard(ctx, r, x)) : [h('div.empty', noSellers(s))]));
+  const short = (me.short[r] ?? 0) > 0.02;
+  const bestAsk = book.asks.find((x) => !x.mine && !x.why);
+  const bestBid = book.bids.find((x) => !x.mine && !x.why);
+  const last = book.tape[0];
+  return h('div.section',
+    h('div.kpis.ex-kpis',
+      h('div.kpi', h('span', 'World price'), h('b', { class: s.market.price[r] > 1.3 ? 'bad' : s.market.price[r] < 0.8 ? 'good' : '' }, Math.round(s.market.price[r] * 100)), h('small', last ? `last trade ${idxText(r, last.p)}` : 'no trades yet')),
+      h('div.kpi', h('span', 'Best offer · bid'), h('b', `${bestAsk ? idxText(r, bestAsk.to) : '—'} · ${bestBid ? idxText(r, bestBid.to) : '—'}`), h('small', 'to us, as an index')),
+      h('div.kpi', h('span', 'Our reserves'), h('b', { class: short ? 'bad' : weeks != null && weeks < 4 ? 'warn' : '' }, short ? `short ${Math.round(me.short[r] * 100)}%` : weeks == null ? fmtQty(r, me.stock[r] ?? 0) : `${weeks.toFixed(0)} wk`),
+        h('small', `we make ${fmt(me.prod[r])}, need ${fmt(dem)} ${info.unit}`))),
+    h('div.ex-chart', { title: `${info.name}: world price over time` }, spark(s.market.history[r], RES_COLORS[r])));
+}
+
+// What a trade at once would come to, from the best orders in the book that we can take. Buying, `limit` is the most
+// we pay a unit; selling, the least we take.
+function quote(ctx, r, book, side, qty, { quiet, covert, limit = null }) {
+  const ex = ctx.state.market.exchange;
+  const rows = (side === 'buy' ? book.asks : book.bids).filter((x) => !x.mine && !x.why && x.route && (!x.covert || covert)
+    && (limit == null || (side === 'buy' ? x.to <= limit * 1.000001 : x.to >= limit * 0.999999)));
+  let left = qty;
+  const fills = [];
+  for (const x of rows) {
+    if (left <= 1e-6) break;
+    const q = Math.min(left, x.qty);
+    fills.push({ x, q });
+    left -= q;
+  }
+  const fee = (x) => (quiet && !x.covert && !x.shunned ? ex.fee : 0);
+  const value = fills.reduce((n, f) => n + f.q * f.x.to * (side === 'buy' ? 1 + fee(f.x) : 1 - fee(f.x)), 0);
+  const filled = qty - Math.max(0, left);
+  // The average price before any fee for anonymity
+  const avg = filled > 0 ? fills.reduce((n, f) => n + f.q * f.x.to, 0) / filled : null;
+  return { fills, filled, left: Math.max(0, left), value, avg, worst: fills.at(-1)?.x.to ?? null };
+}
+
+const whoList = (s, fills) => {
+  const names = [...new Set(fills.map((f) => (f.x.by ? nationName(s, f.x.by) : 'anonymous')))];
+  return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+};
+
+// The trading form: buy or sell, now or at our price
+function tradeCard(ctx, r, book) {
+  const s = ctx.state;
+  const me = s.you;
+  const ex = s.market.exchange;
+  const info = RESOURCE_INFO[r];
+  const dem = me.demand[r] ?? 0;
+  const worldIdx = Math.round(s.market.price[r] * 100);
+  const d = ctx.draft('exchange', () => ({ side: 'buy', how: 'now', amount: 4, idx: worldIdx, res: r, quiet: false, covert: false, weeks: 0 }));
+  if (d.res !== r) Object.assign(d, { res: r, idx: worldIdx, amount: dem > 0 ? 4 : 1 });
+  const byWeeks = dem > 0;
+  const qtyOf = () => Math.max(0, Number(d.amount) || 0) * (byWeeks ? dem : 1);
+  const listed = ex.orders.filter((o) => o.side === 'ask' && o.res === r).reduce((n, o) => n + o.qty, 0);
+  const free = Math.max(0, (me.stock[r] ?? 0) - listed);
+  const note = h('div.ex-note');
+  const amountHint = h('div.small.muted');
+  const amount = h('input', { type: 'number', min: 0, step: byWeeks ? 0.5 : 0.1, value: d.amount, inputmode: 'decimal', 'aria-label': 'Amount' });
+  const idx = h('input', { type: 'number', min: Math.ceil(worldIdx * 0.1), max: Math.floor(worldIdx * 5), step: 1, value: d.idx, inputmode: 'decimal', 'aria-label': 'Price index' });
+  const idxHint = h('span.small.muted');
+  const go = h('button.btn.primary');
+  const alt = h('button.btn');
+
+  const update = () => {
+    d.amount = Number(amount.value) || 0;
+    d.idx = Math.round(Number(idx.value) || worldIdx);
+    const qty = qtyOf();
+    amountHint.textContent = qty > 0
+      ? `${fmtQty(r, qty)}. ${d.side === 'sell' ? `In reserve: ${fmtQty(r, me.stock[r] ?? 0)}${listed > 0 ? `, ${fmtQty(r, listed)} of it already on offer` : ''}.` : `Treasury ${money(me.treasury)}.`}`
+      : 'Pick an amount.';
+    const diff = d.idx - worldIdx;
+    idxHint.textContent = diff === 0 ? 'the world price' : `${diff > 0 ? '+' : '−'}${Math.round(Math.abs(diff) / worldIdx * 100)}% on the world price`;
+    note.className = 'ex-note';
+    go.disabled = !(qty > 0);
+    if (!(qty > 0)) { note.textContent = ''; return; }
+    if (d.how === 'now') {
+      if (d.side === 'buy') {
+        const q = quote(ctx, r, book, 'buy', qty, d);
+        go.textContent = 'Buy now…';
+        if (!q.filled) { note.classList.add('bad'); note.textContent = 'Nobody in the book will sell to us right now. Place a bid at your price and wait for sellers.'; go.disabled = true; return; }
+        note.textContent = `${q.left > 1e-6 ? `Only ${fmtQty(r, q.filled)} on offer to us now. ` : ''}${fmtQty(r, q.filled)} for about ${money(q.value)} (average price ${idxText(r, q.avg)}), from ${whoList(s, q.fills)}.`;
+        if (q.value > me.treasury) { note.classList.add('bad'); note.textContent += ` The treasury has ${money(me.treasury)}.`; }
+      } else {
+        const q = quote(ctx, r, book, 'sell', Math.min(qty, me.stock[r] ?? 0), { ...d, limit: priceOf(r, s.market.price[r] * 100 * ex.worldBid) });
+        const rest = Math.max(0, Math.min(qty, me.stock[r] ?? 0) - q.filled);
+        const worldGets = rest * priceOf(r, s.market.price[r] * 100) * ex.worldBid;
+        go.textContent = 'Sell now…';
+        if (!((me.stock[r] ?? 0) > 0)) { note.classList.add('bad'); note.textContent = 'We have none in reserve to sell.'; go.disabled = true; return; }
+        note.textContent = `${q.filled > 0 ? `${fmtQty(r, q.filled)} to bidders (${whoList(s, q.fills)}) for about ${money(q.value)}, paid on delivery` : 'No bid beats the world market'}${rest > 1e-6 ? `${q.filled > 0 ? '; ' : ': '}${fmtQty(r, rest)} to the world market for ${money(worldGets)} at once (${Math.round(ex.worldBid * 100)}% of the price)` : ''}.`;
+        if (qty > (me.stock[r] ?? 0) + 1e-6) note.textContent += ` We only have ${fmtQty(r, me.stock[r] ?? 0)}.`;
+      }
+      return;
+    }
+    // At our price: what trades at once, and what waits in the book
+    const price = priceOf(r, d.idx);
+    const q = quote(ctx, r, book, d.side, qty, { ...d, limit: price });
+    go.textContent = d.side === 'buy' ? 'Place bid' : 'Offer to sell';
+    const now = q.filled > 1e-6 ? `${fmtQty(r, q.filled)} trades at once with ${whoList(s, q.fills)}; ` : '';
+    const rest = q.filled > 1e-6 ? (q.left > 1e-6 ? `the other ${fmtQty(r, q.left)} waits in the book.` : 'none waits.') : 'Nothing in the book crosses it now: it waits until someone takes it.';
+    if (d.side === 'buy') {
+      const held = qty * price * (1 + (d.quiet ? ex.fee : 0));
+      note.textContent = `${now}${rest} Holds ${money(held)} from the treasury until it fills; cancel it to get back what is left.`;
+      if (held > me.treasury) { note.classList.add('bad'); note.textContent = `Holding that bid takes ${money(held)}; the treasury has ${money(me.treasury)}.`; go.disabled = true; }
+    } else {
+      note.textContent = `${now}${rest} Paid on delivery${d.quiet ? `, less ${Math.round(ex.fee * 100)}% for selling anonymously` : ''}.`;
+      if (qty > free + 1e-6) { note.classList.add('bad'); note.textContent = free > 1e-6 ? `We have only ${fmtQty(r, free)} in reserve that is not already on offer.` : 'Nothing in reserve to offer.'; go.disabled = true; }
+    }
+  };
+  amount.addEventListener('input', update);
+  idx.addEventListener('input', update);
+
+  const seg = (key, options) => h('div.seg', options.map(([v, label, title]) => h('button', {
+    type: 'button', title, 'aria-pressed': String(d[key] === v), onclick: () => { d[key] = v; ctx.rerender(); },
+  }, label)));
+  const step = (n) => h('button.btn.small.ghost', { type: 'button', onclick: () => { idx.value = Math.max(1, Math.round(Number(idx.value) || worldIdx) + n); update(); } }, n > 0 ? `+${n}` : `−${-n}`);
+  const presets = d.side === 'buy'
+    ? (byWeeks ? [1, 4, 8, 13].map((w) => [w, `${w} wk`]) : [])
+    : [[0.25, 'A quarter'], [0.5, 'Half'], [1, 'All spare']].map(([f, label]) => [Math.max(0, (byWeeks ? (free - dem * 6) / dem : free - dem * 6)) * f, label]).filter(([v]) => v > 0);
+
+  go.addEventListener('click', () => submit(ctx, r, book, d, qtyOf()));
+  const covertBox = h('input', { type: 'checkbox', checked: d.covert, onchange: (e) => { d.covert = e.target.checked; update(); } });
+  const sanctioned = (book.asks.concat(book.bids)).some((x) => x.covert);
+  const card = h('div.section.ex-trade',
+    h('div.row.gap.wrap', seg('side', [['buy', 'Buy'], ['sell', 'Sell']]), seg('how', [['now', 'Now', 'At once, from the best orders in the book'], ['order', 'At my price', 'Post an order: it trades with whatever it crosses, and waits in the book for the rest']])),
+    h('div.ex-form',
+      h('label.field', h('span', byWeeks ? 'Weeks of our need' : `Amount (units of ${info.unit}·week)`), h('div.row.gap', amount, presets.map(([v, label]) => h('button.btn.small.ghost', { type: 'button', onclick: () => { amount.value = Math.round(v * 10) / 10; update(); } }, label)))),
+      amountHint,
+      d.how === 'order' ? h('label.field', h('span', 'Price (world price = ', String(worldIdx), ')'),
+        h('div.row.gap', step(-5), step(-1), idx, step(1), step(5), h('button.btn.small.ghost', { type: 'button', onclick: () => { idx.value = worldIdx; update(); } }, 'World'), idxHint)) : null,
+      h('div.row.gap.wrap', { style: { marginTop: '8px' } },
+        h('div.seg.ex-privacy', [[false, 'Public', 'Our name is in the book and on the record; our cargoes fly our flag'], [true, `Private (+${Math.round(ex.fee * 100)}%)`, 'Anonymous in the book and on the record; cargoes sail unflagged and secret']].map(([v, label, title]) => h('button', {
+          type: 'button', title, 'aria-pressed': String(d.quiet === v), onclick: () => { d.quiet = v; ctx.rerender(); },
+        }, label))),
+        d.how === 'order' ? h('label.row.gap.small', h('span.muted', 'Lasts'), h('select', { onchange: (e) => { d.weeks = Number(e.target.value); } }, EXPIRY.map(([v, label]) => h('option', { value: v, selected: d.weeks === v }, label)))) : null),
+      h('p.small.muted', d.quiet
+        ? `Private: we show as "anonymous" in the book and on the record, and the cargo sails unflagged, seen only by the two countries, spies inside either, spy satellites and warships that come very close. It costs ${Math.round(ex.fee * 100)}% (on top when buying, off the price when selling).`
+        : 'Public: our name shows in the book and on the record, and the cargo flies our flag.'),
+      sanctioned || d.covert ? h('label.row.gap.small', { style: { cursor: 'pointer' } }, covertBox, h('span', h('b', 'Also deal around sanctions'), h('span.muted', ' through intermediaries: about 35% dearer, always secret, and the cargo can be exposed and seized.'))) : null,
+      note,
+      h('div.actions', go, d.side === 'sell' && d.how === 'order' ? null : alt)));
+  // The world market: the buyer of last resort
+  if (d.side === 'sell') {
+    alt.textContent = `Sell to the world market (${Math.round(ex.worldBid * 100)}%)`;
+    alt.title = 'At once, for cash, at 8% under the world price';
+    alt.addEventListener('click', () => sellDialog(ctx, r, Math.min(qtyOf(), me.stock[r] ?? 0)));
+  } else {
+    alt.textContent = 'Who sells it?';
+    alt.className = 'btn ghost';
+    alt.addEventListener('click', () => ctx.mapMode('resources', r));
+  }
+  update();
+  return card;
+}
+
+async function submit(ctx, r, book, d, qty) {
+  const s = ctx.state;
+  const ex = s.market.exchange;
+  const info = RESOURCE_INFO[r];
+  const what = info.name.toLowerCase();
+  if (d.how === 'order') {
+    const err = await ctx.send({ type: 'marketOrder', side: d.side === 'buy' ? 'bid' : 'ask', res: r, qty, price: priceOf(r, d.idx), private: d.quiet, covert: d.covert, weeks: d.weeks });
+    if (!err) ctx.toast(`${d.side === 'buy' ? 'Bid' : 'Offer'} placed: ${fmtQty(r, qty)} of ${what} at ${d.idx}${d.quiet ? ', anonymously' : ''}. Anything that crossed has traded; the rest waits under Our orders.`, 'good');
+    return;
+  }
+  if (d.side === 'buy') {
+    const q = quote(ctx, r, book, 'buy', qty, d);
+    if (!q.filled) return;
+    const ok = await confirmBox(`Buy ${what} now?`, h('div.stack',
+      h('p', `${fmtQty(r, q.filled)} of ${what} for about ${money(q.value)}, an average price of ${idxText(r, q.avg)} (world ${Math.round(s.market.price[r] * 100)}).`),
+      h('ul.small.ex-fills', q.fills.map((f) => h('li', f.x.by ? [flag(f.x.by), ' ', nationName(s, f.x.by)] : 'Anonymous seller', ` · ${fmtQty(r, f.q)} at ${idxText(r, f.x.to)} · ${routeText(s, f.x.route)}${f.x.covert ? ' · through intermediaries' : f.x.shunned ? ' · through middlemen' : ''}`))),
+      h('p.small.muted', `Paid now and held until each cargo arrives; refunded if one is stopped on the way.${d.quiet ? ' Bought privately: the cargoes sail unflagged.' : ''}`)), { ok: 'Buy' });
+    if (!ok) return;
+    const err = await ctx.send({ type: 'marketNow', side: 'buy', res: r, qty: q.filled, private: d.quiet, covert: d.covert, limit: q.worst * 1.0001 });
+    if (!err) ctx.toast(`Bought ${fmtQty(r, q.filled)} of ${what}. Track it under Shipping.`, 'good');
+    return;
+  }
+  const have = Math.min(qty, s.you.stock[r] ?? 0);
+  const q = quote(ctx, r, book, 'sell', have, { ...d, limit: priceOf(r, s.market.price[r] * 100 * ex.worldBid) });
+  const rest = Math.max(0, have - q.filled);
+  const ok = await confirmBox(`Sell ${what} now?`, h('div.stack',
+    q.filled > 0 ? h('ul.small.ex-fills', q.fills.map((f) => h('li', f.x.by ? [flag(f.x.by), ' ', nationName(s, f.x.by)] : 'Anonymous buyer', ` · ${fmtQty(r, f.q)} at ${idxText(r, f.x.to)} · paid on delivery`))) : null,
+    rest > 1e-6 ? h('p', `${fmtQty(r, rest)} to the world market for ${money(rest * priceOf(r, s.market.price[r] * 100) * ex.worldBid)} at once.`) : null), { ok: 'Sell' });
+  if (!ok) return;
+  const err = await ctx.send({ type: 'marketNow', side: 'sell', res: r, qty: have, private: d.quiet, covert: d.covert });
+  if (!err) ctx.toast(`Sold ${fmtQty(r, have)} of ${what}.`, 'good');
+}
+
+// The order book as it stands for us: who sells, who buys, at what price to us
+function bookCard(ctx, r, book) {
+  const s = ctx.state;
+  const [askDepth, bidDepth] = book.depth;
+  const row = (x, side) => {
+    const who = x.by ? h('span.ex-who', flag(x.by), h('span.name', nationName(s, x.by))) : h('span.ex-who', h('span.ex-anon', { 'aria-hidden': 'true' }, '?'), h('span.name', 'Anonymous'));
+    const chips = [
+      x.mine ? h('span.chip.accent', 'ours') : null,
+      x.private ? h('span.chip', { title: 'A private order: anonymous, and its cargoes sail unflagged' }, 'private') : null,
+      x.covert ? h('span.chip.warn', { title: 'Around sanctions, through intermediaries: dearer, secret, and it can be exposed' }, 'intermediaries') : x.shunned ? h('span.chip.warn', { title: 'Its government won\'t be seen dealing with us: through middlemen, dearer and off the books' }, 'middlemen') : null,
+    ];
+    const price = x.to ?? x.price;
+    return h('div.ex-row', { class: x.why ? 'off' : x.mine ? 'mine' : '' },
+      h('div.ex-main', h('div.ex-line', who, chips), h('div.meta', fmtQty(r, x.qty), x.why ? ` · ${x.why}` : x.route ? ` · ${routeText(s, x.route)}` : '')),
+      h('div.ex-price', { title: x.to != null && x.to !== x.price ? `${side === 'ask' ? 'Costs us' : 'Pays us'} ${idxText(r, x.to)}; its own price is ${idxText(r, x.price)}` : null }, idxText(r, price)),
+      x.mine ? h('button.btn.small.ghost', { onclick: () => cancel(ctx, x.id) }, 'Cancel')
+        : x.why ? h('span')
+          : h('button.btn.small', { class: side === 'ask' ? 'primary' : '', onclick: () => takeDialog(ctx, r, x, side) }, side === 'ask' ? 'Buy…' : 'Sell…'));
+  };
+  const col = (title, side, rows, depth, empty) => h('div.ex-col',
+    h('div.ex-col-head', h('b', title), h('span.small.muted', depth > 0 ? `${fmtQty(r, depth)} in all` : '')),
+    rows.length ? rows.map((x) => row(x, side)) : h('div.empty.small', empty));
+  return h('div.section',
+    h('h3', 'Order book'),
+    h('p.small.muted', 'Prices as an index (world price = ', String(Math.round(s.market.price[r] * 100)), '), as they stand for us: sanctions, middlemen and a seller\'s dislike of us all add to them. Crossing orders trade at once, at the older order\'s price; every trade ships as a cargo, paid on delivery.'),
+    h('div.ex-book',
+      col('Selling to us', 'ask', book.asks, askDepth, noSellers(s)),
+      col('Buying from us', 'bid', book.bids, bidDepth, 'Nobody is bidding.')));
+}
+
+// Take one order: buy from an ask, or sell into a bid
+function takeDialog(ctx, r, x, side) {
+  const s = ctx.state;
+  const me = s.you;
+  const ex = s.market.exchange;
+  const info = RESOURCE_INFO[r];
+  const dem = me.demand[r] ?? 0;
+  const max = side === 'ask' ? x.qty : Math.min(x.qty, me.stock[r] ?? 0);
+  if (!(max > 0)) return ctx.hint('We have none in reserve to sell.', 'bad');
+  const f = dem > 0
+    ? numberField('Weeks of our need', { value: Math.min(4, Math.floor((max / dem) * 10) / 10), min: 0.1, max: Math.floor((max / dem) * 10) / 10, step: 0.5 })
+    : numberField(`Amount (units of ${info.unit}·week)`, { value: Math.min(max, 1), min: 0.01, max, step: 0.1 });
+  const qtyOf = () => Math.min(max, Math.max(0, Number(f.input.value) || 0) * (dem > 0 ? dem : 1));
+  const forced = x.covert || x.shunned;
+  const quiet = h('input', { type: 'checkbox' });
+  const note = h('p.small');
+  const update = () => {
+    const q = qtyOf();
+    const fee = quiet.checked && !forced ? ex.fee : 0;
+    const value = q * x.to * (side === 'ask' ? 1 + fee : 1 - fee);
+    note.className = side === 'ask' && value > me.treasury ? 'small bad' : 'small muted';
+    note.textContent = side === 'ask'
+      ? `${fmtQty(r, q)} for ${money(value)} (treasury ${money(me.treasury)}), held until it arrives ${routeText(s, x.route)}.`
+      : `${fmtQty(r, q)} for ${money(value)}, paid on delivery (${routeText(s, x.route)}).`;
+  };
+  f.input.addEventListener('input', update);
+  quiet.addEventListener('change', update);
+  update();
+  const who = x.by ? nationName(s, x.by) : `an anonymous ${side === 'ask' ? 'seller' : 'buyer'}`;
+  modal({
+    title: `${side === 'ask' ? 'Buy' : 'Sell'} ${info.name.toLowerCase()} ${side === 'ask' ? 'from' : 'to'} ${who}`,
+    body: h('div.stack', f.el, note,
+      forced ? h('div.warning', x.covert ? 'This goes around sanctions, through intermediaries: it is secret, dearer, and if it is exposed the cargo is seized and the world will know.' : 'Through middlemen: dearer, and off the books.')
+        : h('label.row.gap', { style: { alignItems: 'flex-start', cursor: 'pointer' } }, quiet,
+          h('span', h('b', `Privately (${side === 'ask' ? `${Math.round(ex.fee * 100)}% dearer` : `${Math.round(ex.fee * 100)}% less`})`), h('span.muted.small', { style: { display: 'block' } }, 'Off the books, on unflagged ships: hidden from everyone but the other side, spies inside either country, spy satellites, and warships that come very close.')))),
+    actions: [{ label: 'Cancel', kind: 'ghost' }, {
+      label: side === 'ask' ? (x.covert ? 'Buy quietly' : 'Buy') : 'Sell', kind: 'primary', onClick: async () => {
+        const cmd = side === 'ask'
+          ? { type: 'marketBuy', res: r, qty: qtyOf(), order: x.id, covert: x.covert, private: quiet.checked }
+          : { type: 'marketNow', side: 'sell', res: r, qty: qtyOf(), order: x.id, covert: x.covert, private: quiet.checked };
+        const err = await ctx.send(cmd);
+        if (err) return false;
+        ctx.toast(`${side === 'ask' ? 'Bought' : 'Sold'} ${fmtQty(r, qtyOf())} of ${info.name.toLowerCase()}. Track it under Shipping.`, 'good');
+        return true;
+      },
+    }],
+  });
+}
+
+async function cancel(ctx, id) {
+  const err = await ctx.send({ type: 'marketCancel', id });
+  if (!err) ctx.toast('Order cancelled. Any money it held is back in the treasury.', 'info');
+}
+
+// Our open orders, in every resource
+function ordersCard(ctx, ex) {
+  const s = ctx.state;
+  const list = [...ex.orders].sort((a, b) => RESOURCES.indexOf(a.res) - RESOURCES.indexOf(b.res) || a.week - b.week);
+  return h('div.section',
+    h('h3', `Our orders${list.length ? ` (${list.length} of ${ex.limit})` : ''}`),
+    list.length ? h('div.list', list.map((o) => h('div.item',
+      h('div.item-head', resDot(o.res), h('span.name', `${o.side === 'bid' ? 'Buying' : 'Selling'} ${RESOURCE_INFO[o.res].name.toLowerCase()}`),
+        o.private ? h('span.chip', 'private') : h('span.chip.good', 'public'), o.covert ? h('span.chip.warn', 'around sanctions') : null,
+        h('span.mono', { title: 'Price as an index (world price = 100 in 2025)' }, idxText(o.res, o.price))),
+      h('div.meta', `${fmtQty(o.res, o.qty)} left · ${o.expires == null ? 'until cancelled' : o.expires - s.week <= 1 ? 'lapses this week' : `lapses in ${o.expires - s.week} weeks`}${o.escrow != null ? ` · holds ${money(o.escrow)}` : ''}${o.side === 'ask' && (s.you.stock[o.res] ?? 0) < o.qty ? ' · more than we have in reserve: only what we have can sell' : ''}`),
+      h('div.actions', h('button.btn.small.ghost', { onclick: () => cancel(ctx, o.id) }, 'Cancel')))))
+      : h('div.empty', 'No open orders. Buy or sell "At my price" to post one.'));
+}
+
+// The latest public trades in this resource
+function tapeCard(ctx, r, book) {
+  const s = ctx.state;
+  if (!book.tape.length) return null;
+  const who = (id, kind) => (id ? nationName(s, id) : `anonymous ${kind}`);
+  return h('div.section',
+    h('h3', 'Latest trades'),
+    h('div.ex-tape', book.tape.map((x) => h('div.ex-tape-row',
+      h('span.muted', `wk ${x.w}`), h('span', `${who(x.seller, 'seller')} → ${who(x.buyer, 'buyer')}`), h('span.muted', fmtQty(r, x.q)), h('span.mono', idxText(r, x.p))))),
+    h('p.small.faint', 'Only public sides are named. Trade around sanctions is on no record.'));
+}
+
+function sellDialog(ctx, r, qty) {
+  const s = ctx.state;
+  const me = s.you;
+  const info = RESOURCE_INFO[r];
+  const have = me.stock[r] ?? 0;
+  if (!(have > 0)) return ctx.hint('We have none in reserve to sell.', 'bad');
+  const f = numberField('Amount to sell (units)', { value: Math.round(Math.min(have, qty > 0 ? qty : have / 2) * 100) / 100, min: 0.01, max: have, step: 0.1 });
+  const note = h('p.small.muted');
+  const update = () => { note.textContent = `${fmtQty(r, Number(f.input.value))} for about ${money(Number(f.input.value) * unitBase(r) * s.market.price[r] * s.market.exchange.worldBid)}, paid at once.`; };
+  f.input.addEventListener('input', update);
+  update();
+  modal({
+    title: `Sell ${info.name.toLowerCase()} to the world market`,
+    body: h('div.stack', f.el, note, h('p.small.muted', 'The world market buys anything at once, for cash, at 8% under the price. A bid in the book may pay more: try Sell now.')),
+    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Sell', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'marketSell', res: r, qty: Number(f.input.value) })) || false }],
+  });
 }
 
 // Why the list is empty: most often, the world has turned against us
@@ -55,107 +389,6 @@ function noSellers(s) {
   const refuse = others.filter((c) => (s.rel?.[c.id] ?? 0) < SHUN_BELOW_REFUSE).length;
   if (others.length && refuse >= others.length / 2) return `Nobody will sell to us: ${refuse} countries think so badly of us (relations below ${SHUN_BELOW_REFUSE}) that they refuse to trade at all. Make peace, send aid or sign treaties to win some back.`;
   return 'Nobody has any to spare right now.';
-}
-
-function sellerCard(ctx, r, x) {
-  const s = ctx.state;
-  const me = s.you;
-  const human = s.countries[x.id]?.human;
-  const perWeek = (me.demand[r] ?? 0) * x.price;
-  return h('div.item',
-    h('div.item-head', flag(x.id), h('span.name', nationName(s, x.id)), human ? h('span.chip.accent', human) : null, x.covert ? h('span.chip.warn', 'Under sanctions') : x.shunned ? h('span.chip.warn', 'Through middlemen') : null,
-      h('span.mono.small', { style: { marginLeft: 'auto' } }, perWeek > 0 ? `${money(perWeek)}/wk of need` : `${money(x.price)}/unit`)),
-    h('div.meta', `Can sell ${fmtQty(r, x.qty)}${weeksOf(me, r, x.qty) != null ? ` (${weeksOf(me, r, x.qty).toFixed(1)} weeks of our need)` : ''} · ${routeText(s, x.route)}`),
-    x.covert ? h('div.meta.faint', 'Through shell companies and front firms: about 35% dearer, and the cargo can be exposed and seized.') : null,
-    x.shunned ? h('div.meta.faint', `Its government thinks too badly of us (relations below ${SHUN_BELOW}) to deal openly, but its traders sell through middlemen: about ${Math.round(MIDDLEMEN * 100)}% dearer, and off the books.`) : null,
-    h('div.actions', h('button.btn.small.primary', { disabled: !x.route, onclick: () => buyDialog(ctx, r, x) }, x.covert ? 'Buy through intermediaries…' : 'Buy…')));
-}
-
-function buyDialog(ctx, r, x) {
-  const s = ctx.state;
-  const me = s.you;
-  const info = RESOURCE_INFO[r];
-  const dem = me.demand[r] ?? 0;
-  const maxWeeks = dem > 0 ? Math.max(0.5, Math.floor((x.qty / dem) * 10) / 10) : null;
-  const f = dem > 0
-    ? numberField('Weeks of our need to buy', { value: Math.min(4, maxWeeks), min: 0.1, max: maxWeeks, step: 0.5 })
-    : numberField(`Amount (stock units of ${info.unit}·week)`, { value: Math.min(x.qty, 1), min: 0.01, max: x.qty, step: 0.1 });
-  const note = h('p.small');
-  // An ordinary purchase can be kept private, at a premium; one around sanctions is private anyway
-  const quiet = h('input', { type: 'checkbox' });
-  const quietRow = x.covert || x.shunned ? null : h('label.row.gap', { style: { alignItems: 'flex-start', cursor: 'pointer' } }, quiet,
-    h('span', h('b', `Buy privately (${Math.round(PRIVATE_PREMIUM * 100)}% dearer)`), h('span.muted.small', { style: { display: 'block' } }, 'Off the books, on unflagged ships: the cargo and its route are hidden from everyone but the seller, spies inside either country, spy satellites, and warships that come very close. A neutral country whose spies find out may broadcast it.')));
-  quiet.addEventListener('change', () => update());
-  const qtyOf = () => Math.min(x.qty, dem > 0 ? Number(f.input.value) * dem : Number(f.input.value));
-  const update = () => {
-    const q = qtyOf();
-    const cost = q * x.price * (quiet.checked && !x.shunned ? 1 + PRIVATE_PREMIUM : 1);
-    note.className = cost > me.treasury ? 'small bad' : 'small muted';
-    note.textContent = `${fmtQty(r, q)} for ${money(cost)} (treasury ${money(me.treasury)}). Arrives ${routeText(s, x.route)}.`;
-  };
-  f.input.addEventListener('input', update);
-  update();
-  modal({
-    title: `Buy ${info.name.toLowerCase()} from ${nationName(s, x.id)}`,
-    body: h('div.stack', f.el, note, quietRow, x.shunned ? h('p.muted.small', 'Bought through middlemen, so it is private: hidden from everyone but the seller, spies inside either country, spy satellites, and warships that come very close.') : null, x.covert ? h('div.warning', 'This goes around sanctions, so it is private: if it is exposed, the cargo is seized and the world will know.') : null),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, {
-      label: x.covert ? 'Buy quietly' : 'Buy', kind: 'primary', onClick: async () => {
-        const err = await ctx.send({ type: 'marketBuy', res: r, qty: qtyOf(), from: x.id, covert: x.covert, private: quiet.checked });
-        if (err) return false;
-        ctx.toast(`Ordered ${fmtQty(r, qtyOf())} of ${info.name.toLowerCase()} from ${nationName(s, x.id)}. Track it under Shipping.`, 'good');
-        return true;
-      },
-    }],
-  });
-}
-
-/* ---------- Sell ---------- */
-
-function sell(ctx) {
-  const s = ctx.state;
-  const me = s.you;
-  const rows = RESOURCES.filter((r) => (me.stock[r] ?? 0) > 0.001).map((r) => {
-    const dem = me.demand[r] ?? 0;
-    const spare = Math.max(0, (me.stock[r] ?? 0) - dem * 6);
-    const offer = me.offers?.[r];
-    return h('div.item',
-      h('div.item-head', resDot(r), h('span.name', RESOURCE_INFO[r].name), h('span.mono.small', `price ${Math.round(s.market.price[r] * 100)}`)),
-      h('div.meta', `In reserve: ${fmtQty(r, me.stock[r])}${dem > 0 ? ` (${((me.stock[r] ?? 0) / dem).toFixed(0)} weeks of our need)` : ''}. Spare beyond six weeks: ${fmtQty(r, spare)}.`),
-      offer ? h('div.meta', { style: { color: 'var(--ink)' } }, `Listed for other leaders: ${fmtQty(r, offer.qty)} at ${offer.markup >= 0 ? '+' : ''}${offer.markup}% on the world price.`) : null,
-      h('div.actions',
-        h('button.btn.small.primary', { disabled: spare <= 0, onclick: () => sellDialog(ctx, r, spare) }, 'Sell on the world market…'),
-        h('button.btn.small', { onclick: () => offerDialog(ctx, r, spare, offer) }, offer ? 'Change listing…' : 'List for other leaders…'),
-        offer ? h('button.btn.small.ghost', { onclick: () => ctx.send({ type: 'marketOffer', res: r, qty: 0 }) }, 'Withdraw') : null));
-  });
-  return h('div',
-    h('p.muted.small', 'The world market buys at once, at 8% under the price. Listings let other leaders buy from you at your price; the cargo then ships to them and you are paid on delivery.'),
-    h('div.list', { style: { marginTop: '10px' } }, rows.length ? rows : [h('div.empty', 'Nothing in reserve to sell.')]));
-}
-
-function sellDialog(ctx, r, spare) {
-  const s = ctx.state;
-  const info = RESOURCE_INFO[r];
-  const f = numberField('Amount to sell (stock units)', { value: Math.round(spare * 50) / 100, min: 0.01, max: spare, step: 0.1 });
-  const note = h('p.small.muted');
-  const update = () => { note.textContent = `${fmtQty(r, Number(f.input.value))} for about ${money(Number(f.input.value) * (info.value / 52) * s.market.price[r] * 0.92)}.`; };
-  f.input.addEventListener('input', update);
-  update();
-  modal({
-    title: `Sell ${info.name.toLowerCase()}`,
-    body: h('div.stack', f.el, note),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Sell', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'marketSell', res: r, qty: Number(f.input.value) })) || false }],
-  });
-}
-
-function offerDialog(ctx, r, spare, offer) {
-  const info = RESOURCE_INFO[r];
-  const f = numberField('Amount on offer (stock units)', { value: offer?.qty ?? Math.round(spare * 100) / 100, min: 0, step: 0.1 });
-  const m = numberField('Your price, over (+) or under (−) the world price', { value: offer?.markup ?? 5, min: -20, max: 200, step: 1, suffix: '%' });
-  modal({
-    title: `List ${info.name.toLowerCase()} for other leaders`,
-    body: h('div.stack', f.el, m.el, h('p.muted.small', 'Other leaders see your listing in their Buy tab. Computer-run countries buy on the world market instead.')),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'List it', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'marketOffer', res: r, qty: Number(f.input.value), markup: Number(m.input.value) })) || false }],
-  });
 }
 
 /* ---------- Shipping ---------- */
@@ -193,7 +426,7 @@ function ships(ctx) {
   const picked = ctx.ui.cargo && others.find((x) => x.id === ctx.ui.cargo);
   if (picked) others.splice(others.indexOf(picked), 1), others.unshift(picked);
   return h('div',
-    h('div.section', h('h3', 'Our cargoes'), mine.length ? h('div.list', mine.map((x) => card(x, false))) : h('div.empty', 'Nothing in transit. Buy something under Buy.')),
+    h('div.section', h('h3', 'Our cargoes'), mine.length ? h('div.list', mine.map((x) => card(x, false))) : h('div.empty', 'Nothing in transit. Buy something on the Exchange.')),
     h('div.section', h('h3', 'Shipping lanes'),
       h('div.how-it-works',
         h('div', h('b', 'How stopping a cargo works')),

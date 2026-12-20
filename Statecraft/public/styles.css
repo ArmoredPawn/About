@@ -949,3 +949,36 @@ body:has(.design-studio) .toasts { left: auto; right: 16px; bottom: 16px; width:
 .deal-mark.bad { background: var(--bad-soft); color: var(--bad); }
 .deal-section .row > .field + .field { margin-top: 0; }
 .deal-section .row > .field.grow { flex: 1; min-width: 0; }
+
+/* Exchange */
+.exchange .ex-res { margin-bottom: 12px; }
+.exchange .ex-kpis .kpi b { font-family: var(--mono); }
+.ex-chart { margin-top: 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 8px; }
+.ex-chart .spark { height: 56px; }
+.ex-trade .seg { flex: 1; min-width: 150px; }
+.ex-form { margin-top: 10px; display: grid; gap: 6px; }
+.ex-form .field + .field { margin-top: 4px; }
+.ex-form input[type="number"] { width: 92px; flex: none; }
+.ex-form .row { align-items: center; flex-wrap: wrap; }
+.ex-privacy { flex: 1; min-width: 200px; }
+.ex-note { font-size: 12.5px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; min-height: 1em; }
+.ex-note:empty { display: none; }
+.ex-note.bad { color: var(--bad); border-color: rgb(242 112 106 / 0.45); background: var(--bad-soft); }
+.ex-book { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 8px; }
+.ex-col { display: grid; gap: 4px; align-content: start; }
+.ex-col-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 0 2px 2px; border-bottom: 1px solid var(--line); }
+.ex-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 8px; padding: 6px 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.ex-row.mine { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ex-row.off { opacity: 0.55; }
+.ex-main { min-width: 0; }
+.ex-main .meta { margin-top: 2px; }
+.ex-line { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.ex-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.ex-who .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex-anon { width: 18px; height: 13px; border-radius: 2px; display: inline-grid; place-items: center; font-size: 10px; font-weight: 800; background: var(--surface-3); color: var(--ink-faint); border: 1px dashed var(--line-strong); }
+.ex-price { font-family: var(--mono); font-weight: 650; font-size: 14px; text-align: right; min-width: 3ch; }
+.ex-tape { display: grid; gap: 2px; font-size: 12px; }
+.ex-tape-row { display: grid; grid-template-columns: 44px 1fr auto 44px; gap: 8px; padding: 3px 2px; border-bottom: 1px solid var(--line); }
+.ex-tape-row .mono { text-align: right; }
+.ex-fills { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.ex-fills .flag { vertical-align: middle; }

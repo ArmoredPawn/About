@@ -14,10 +14,15 @@ every few seconds, armies glide across the map and front lines creep through con
   iron, grain, rare earths, uranium, critical metals and Taiwan's chip fabs. Capture a province and its output, and
   its people, are yours. Empty deserts (Iran's Kavir and Lut, Arabia's Empty Quarter, the Outback, the Thar) are
   provinces of their own with little worth taking.
-- **Market:** buy from the country you choose, or around sanctions through intermediaries; a country that thinks
-  badly of you sells only through middlemen (dearer, off the books), and one that hates you not at all. Sell surplus
-  or list it for other leaders. Every cargo sails through the real straits or goes overland, and can be seized or sunk on the
-  way, with both sides told who did it. Hold a strait's shores to close it, charge a toll or attack enemy cargoes. Send any fleet that can reach a cargo (best first) or a new one from the nearest port; fleets can hunt shipping across a whole sea, seizing or sinking as each is set to.
+- **Market:** a resource exchange, with an order book for each resource. Buy or sell now from the best orders, or post
+  a bid or an offer at your own price (until cancelled, or for a set time) and let it trade when someone crosses it;
+  a bid holds its money until it fills. Each order is public (your name in the book, your flag on the cargo) or
+  private (anonymous, its cargo secret, for 8%). Computer-run countries offer what they can spare and bid for what
+  they lack, so you can sell to them too; the world market buys anything at once at 92% of the price. Countries at
+  war never trade; around sanctions only through intermediaries (dearer, secret, and it can be exposed), and a
+  country that thinks badly of you deals only through middlemen, one that hates you not at all. Every trade is a
+  cargo that sails through the real straits or goes overland, paid on delivery, and can be seized or sunk on the
+  way, with both sides told who did it. The map shows real cargoes, not estimated trade lanes. Hold a strait's shores to close it, charge a toll or attack enemy cargoes. Send any fleet that can reach a cargo (best first) or a new one from the nearest port; fleets can hunt shipping across a whole sea, seizing or sinking as each is set to.
 - **Navies:** every fleet sits at its exact spot on the water. Form one at any of your ports, click it, then click
   anywhere on the sea: it sails the shortest way round the land (through the straits and canals) to hold position,
   blockade an enemy's coast or patrol a strait to escort friends or stop everyone else. Warships do every job;
@@ -125,7 +130,7 @@ every few seconds, armies glide across the map and front lines creep through con
 - **Diplomacy:** public or secret alliances and trade blocs, free trade, non-aggression pacts, military access, resource
   deals, loans, money aid that arrives at once, sanctions, tariffs, UN resolutions with P5 vetoes. An alliance with
   one other country is one proposal. Free trade, non-aggression pacts, military access, loans, alliances, resource
-  deals and market purchases can all be public or secret: a secret one is known only to the two sides and spies
+  deals and exchange orders can all be public or secret: a secret one is known only to the two sides and spies
   inside either, and neutral spies who find it may broadcast it (secret military access comes out when the troops do).
 - **Spies:** plant agents abroad; once settled in they relay armies on the move, weapons being built, secret pacts and
   war plans, and show the target's armies on your map, until counter-intelligence catches (or turns) them.

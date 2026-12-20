@@ -45,7 +45,9 @@ test('real resources are where they should be', () => {
 });
 
 test('a quiet year keeps the economy and prices believable', () => {
-  const g = game(3);
+  // A seed whose year stays quiet: in others a war on a big producer (Russia on Kazakhstan's uranium, Thailand on
+  // Myanmar's rare earths) sends a price past the limits below, which is what a war should do
+  const g = game(8);
   for (let i = 0; i < 52; i++) g.tick();
   const { s } = g;
   for (const id of ['usa', 'chn', 'deu', 'ind', 'jpn']) {
@@ -773,20 +775,27 @@ test('every other nation is a country the computer runs: blocs, protectors and w
   assert.ok(!s.news.some((n) => /goes to the polls|Election upset/.test(n.text) && n.about.every((id) => s.countries[id]?.minor)), 'their routine elections stay out of the news');
 });
 
-test('the world\'s main sea trade is estimated from who exports and imports what, and wars cut it', () => {
+test('no estimated trade lanes in the world or on the map: only real cargoes; spies still trace who supplies whom', async () => {
+  const { worldFlows } = await import('../public/js/engine/trade.js');
   const g = game(15, 'usa');
-  for (let i = 0; i < 4; i++) g.tick();
-  const flows = g.s.tradeFlows;
+  g.s.tradeFlows = [['sau', 'jpn', 'oil', 40]]; // a save from before the exchange
+  g.tick();
+  for (let i = 0; i < 3; i++) g.tick();
+  assert.ok(!('tradeFlows' in g.s), 'none kept in the state');
+  const v = g.view('usa');
+  assert.ok(!('trade' in v), 'none sent to the map');
+  assert.ok(Array.isArray(v.shipments) && v.market.exchange, 'the cargoes and the exchange are');
+  // The estimate a spy network works out of a country's supplies, and wars cut it
+  const flows = worldFlows(g.s);
   assert.ok(flows.length >= 20, 'dozens of flows');
   assert.ok(flows.some(([a, , r]) => r === 'oil' && ['sau', 'rus', 'irq', 'are', 'irn'].includes(a)), 'oil from the big exporters');
-  for (const [a, b, , v] of flows) assert.ok(a !== b && v > 0 && g.s.countries[a] && g.s.countries[b]);
+  for (const [a, b, , val] of flows) assert.ok(a !== b && val > 0 && g.s.countries[a] && g.s.countries[b]);
   const [a, b] = flows[0];
   g.setLeader(a, 'X');
   justify(g, a, b);
   assert.equal(g.command(a, { type: 'war', target: b }), null);
   g.tick();
-  assert.ok(!g.s.tradeFlows.some(([x, y]) => (x === a && y === b) || (x === b && y === a)), 'no trade between countries at war');
-  assert.equal(g.view('usa').trade.length, g.s.tradeFlows.length);
+  assert.ok(!worldFlows(g.s).some(([x, y]) => (x === a && y === b) || (x === b && y === a)), 'no trade between countries at war');
 });
 
 test('the browser finds a route through home ground from what the server sends it', () => {
