@@ -12,12 +12,10 @@ import { routeFor, ship } from './trade.js';
 import { dealEnds, planDealRoute, routeBlocked, shippingCost, secretTradeFound } from './cargo.js';
 import { RESOURCE_INFO } from './data/regions.js';
 import { news, alert, nameOf, nation, addRel, nextId, money } from './core.js';
-import { dealTerms, periodOf, goodsText, volumeText, newLog, upgradeDeal, ONCE_TRIES, dealSentence } from './deals.js';
+import { dealTerms, periodOf, goodsText, volumeText, newLog, upgradeDeal, ONCE_TRIES, dealSentence, freeToCancel } from './deals.js';
 
 const resName = (r) => RESOURCE_INFO[r]?.name.toLowerCase() ?? r;
 const both = (s, t, text, kind = 'info', extra = {}) => { alert(s, t.a, text, kind, extra); alert(s, t.b, text, kind, extra); };
-// How long a failure by one side lets the other walk away without paying for it
-const graceWeeks = (t) => Math.max(8, 2 * periodOf(t.every));
 const HISTORY = 12;
 
 export const dealText = (s, t) => dealSentence(t, { seller: t.a, buyer: t.b, name: (id) => nameOf(s, id), money });
@@ -127,8 +125,10 @@ function note(t, w, what, qty, back = false) {
   if (t.history.length > HISTORY) t.history.splice(0, t.history.length - HISTORY);
 }
 
+// One side let the agreement down: the other may walk away from it without penalty for a while
 function fault(s, t, by, why) {
   t.faults[by] = s.week;
+  (t.faultWhy ??= {})[by] = why;
   t.lastFault = { by, week: s.week, why };
 }
 
@@ -249,13 +249,6 @@ function finish(s, t) {
 
 /* ---------- Cancelling ---------- */
 
-// Whether a side can walk away without paying for it: the other side let it down lately
-export const freeToCancel = (s, t, cid) => {
-  const other = cid === t.a ? t.b : t.a;
-  const at = t.faults?.[other];
-  return at != null && s.week - at <= graceWeeks(t);
-};
-
 export function cancelDeal(s, c, id) {
   const t = s.treaties.find((x) => x.id === id && x.kind === 'deal');
   if (!t || (t.a !== c.id && t.b !== c.id)) return 'That agreement has ended.';
@@ -270,7 +263,7 @@ export function cancelDeal(s, c, id) {
   }
   s.treaties = s.treaties.filter((x) => x !== t);
   const what = resName(t.res);
-  const why = free ? ` after ${nameOf(s, other)} ${t.faults[other] != null && t.lastFault?.why === 'unpaid' ? 'failed to pay' : 'failed to deliver'}` : '';
+  const why = free ? ` after ${nameOf(s, other)} ${t.faultWhy?.[other] === 'unpaid' ? 'failed to pay' : 'failed to deliver'}` : '';
   if (open) news(s, `${c.name} cancels its ${what} agreement with ${nameOf(s, other)}${why}.`, 'trade', [c.id, other]);
   alert(s, other, `${c.name} has cancelled our ${what} agreement${why}.${t.sailing?.length ? ' Convoys already on their way still arrive.' : ''}`, free ? 'warn' : 'bad');
   alert(s, c.id, `We cancelled our ${what} agreement with ${nameOf(s, other)}${free ? ', without penalty: they had let it down' : `. ${nameOf(s, other)} resents it${open ? ', and our standing suffers' : ''}`}.`, free ? 'info' : 'warn');

@@ -38,7 +38,7 @@ export const toVolume = (r, qty) => (r === 'oil' ? qty * 7 : qty / 52);
 export const fromVolume = (r, v) => (r === 'oil' ? v / 7 : v * 52);
 export function volumeUnit(r) {
   if (r === 'oil') return 'million barrels';
-  if (r === 'chip') return '% of a year\'s world chips';
+  if (r === 'chip') return '% of the world\'s yearly chips';
   return RESOURCE_INFO[r]?.unit ?? '';
 }
 export function volumeNumber(v) {
@@ -52,10 +52,11 @@ export function volumeNumber(v) {
 }
 export function volumeText(r, qty) {
   const n = volumeNumber(toVolume(r, qty));
-  return r === 'chip' ? `${n}% of a year's world chips` : `${n} ${volumeUnit(r)}`;
+  return r === 'chip' ? `${n}% of the world's yearly chips` : `${n} ${volumeUnit(r)}`;
 }
 const resName = (r) => RESOURCE_INFO[r]?.name.toLowerCase() ?? r;
-export const goodsText = (r, qty) => `${volumeText(r, qty)} of ${resName(r)}`;
+// "7 million barrels of oil"; chips are already named
+export const goodsText = (r, qty) => (r === 'chip' ? volumeText(r, qty) : `${volumeText(r, qty)} of ${resName(r)}`);
 
 /* ---------- Value ---------- */
 
@@ -122,6 +123,18 @@ export function yearlyPrice(s, t) {
   if (t.every == null) return Number(t.price) || 0; // the old shape: a yearly price
   const each = t.pay === 'goods' ? marketValue(s, t.payRes, t.payQty) : Number(t.price) || 0;
   return each * deliveriesAYear(t.every);
+}
+
+/* ---------- Letting each other down ---------- */
+
+// How long a failure by one side (nothing or too little sent, no payment) lets the other walk away without paying
+// for it
+export const graceWeeks = (t) => Math.max(8, 2 * periodOf(t.every));
+// Whether this side can cancel without penalty: the other side let the agreement down lately
+export function freeToCancel(s, t, cid) {
+  const other = cid === t.a ? t.b : t.a;
+  const at = t.faults?.[other];
+  return at != null && s.week - at <= graceWeeks(t);
 }
 
 /* ---------- Old saves ---------- */

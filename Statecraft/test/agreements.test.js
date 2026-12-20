@@ -225,3 +225,18 @@ test('a computer-run country with a shortfall now and then offers a leader with 
   assert.ok(offers <= 5, `not spammy (${offers} offers in a year)`);
   void h;
 });
+
+test('what a seller has promised under a recurring deal is kept back from the market, so its convoys sail full', () => {
+  const g = game(61, 'usa', 'jpn');
+  const s = g.s;
+  g.tick();
+  const spare = s.countries.usa.prod.food - s.countries.usa.demand.food;
+  assert.ok(spare > 0);
+  // Nothing in store at first: the first delivery has nothing to carry
+  s.countries.usa.stock.food = 0;
+  const t = agree(g, 'usa', 'jpn', { every: 'month', qty: spare * 2, price: 1 });
+  for (let i = 0; i < 14; i++) g.tick();
+  assert.equal(t.history[0].what, 'missed');
+  assert.ok(t.log.sent >= 3, 'later deliveries sail');
+  assert.ok(t.history.slice(1).every((x) => x.what === 'delivered' && Math.abs(x.qty - spare * 2) < 1e-3), 'full each time, from output kept back for them');
+});

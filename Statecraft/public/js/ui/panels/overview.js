@@ -2,6 +2,7 @@
 
 import { h, flag, money, pct, tone, spark, nationName, regionName, troops } from '../dom.js';
 import { RESOURCE_INFO } from '../../engine/data/regions.js';
+import { marketValue, goodsText, scheduleText, deliveriesAYear } from '../../engine/deals.js';
 import { describeProposal } from '../describe.js';
 import { decisionCards } from '../decisions.js';
 import { modal, numberField } from '../dialogs.js';
@@ -142,20 +143,30 @@ export function proposalCard(ctx, p) {
       s.countries[p.from]?.human ? h('button.btn.small.ghost', { onclick: () => ctx.chat.directTo(p.from) }, 'Reply') : null));
 }
 
-const asksPrice = (p) => p.kind === 'deal' && (p.terms.price == null || p.terms.price === '');
+const asksPrice = (p) => p.kind === 'deal' && p.terms.pay !== 'goods' && (p.terms.price == null || p.terms.price === '');
 
-// In a private deal the seller names the price: our answer goes back to the buyer to accept
+// In a private deal the seller can be asked to name the price: our answer goes back to the buyer to accept
 function namePrice(ctx, p) {
   const s = ctx.state;
   const t = p.terms;
-  const value = Number(t.qty) * RESOURCE_INFO[t.res].value * s.market.price[t.res];
-  const price = numberField('Our price a year', { value: Math.round(value * 1.15 * 10) / 10, min: 0, step: 'any', suffix: '$ billions' });
+  const value = marketValue(s, t.res, t.qty);
+  const once = t.every === 'once';
+  const price = numberField(once ? 'Our price' : 'Our price each delivery', { value: Math.round(value * 1.15 * 1000) / 1000, min: 0, step: 'any', suffix: '$ billions' });
+  const year = deliveriesAYear(t.every);
+  const note = h('p.small.muted');
+  const sync = () => {
+    const v = Number(price.input.value) || 0;
+    note.textContent = `${value > 0 ? `${Math.round(v / value * 100)}% of the world price` : ''}${once ? '' : ` · ${money(v * year)} a year`}.`;
+  };
+  price.input.addEventListener('input', sync);
+  sync();
   modal({
     title: `Our price for ${nationName(s, p.from)}`,
     body: h('div.stack',
-      h('p', `${nationName(s, p.from)} wants ${t.qty} ${RESOURCE_INFO[t.res].unit} of ${RESOURCE_INFO[t.res].name.toLowerCase()} a year for ${t.weeks} weeks, in secret. It is worth about ${money(value)} a year on the world market.`),
+      h('p', `${nationName(s, p.from)} wants ${goodsText(t.res, t.qty)} ${scheduleText(t)}, in private. ${once ? 'It is' : 'Each delivery is'} worth about ${money(value)} at world prices.`),
       price.el,
-      h('p.muted.small', 'They see our price and accept or decline it. Once agreed, we plan the convoys\' route and pay for the shipping.')),
+      note,
+      h('p.muted.small', 'They see our price and accept or decline it. Once agreed, our convoys sail from our stock along the shortest way (we can change it in Economy, Trade), and we pay for the shipping.')),
     actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Send our price', kind: 'primary', onClick: async () => !(await ctx.send({ type: 'respond', id: p.id, accept: true, price: Number(price.input.value) })) || false }],
   });
 }
