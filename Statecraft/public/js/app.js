@@ -546,7 +546,7 @@ function renderRail() {
     if (badges[id]) b.append(h('span.badge', String(badges[id])));
     return b;
   }), mobile ? h('button.rail-more', { 'aria-expanded': String(Boolean(app.ui.moreOpen)), onclick: () => { app.ui.moreOpen = !app.ui.moreOpen; renderRail(); } }, 'More⌄') : h('div.spacer'),
-  mobile && app.ui.moreOpen ? h('div.rail-menu', TABS.filter(([id]) => !visible.some((x) => x[0] === id)).map(([id, label]) => h('button', { onclick: () => { app.ui.moreOpen = false; app.tab = id; openPanel(); renderPanel(true); renderRail(); } }, label))) : null);
+  ...(mobile && app.ui.moreOpen ? [h('div.rail-menu', TABS.filter(([id]) => !visible.some((x) => x[0] === id)).map(([id, label]) => h('button', { onclick: () => { app.ui.moreOpen = false; app.tab = id; openPanel(); renderPanel(true); renderRail(); } }, label)))] : []));
 }
 
 function tabHint(id) { return ({ overview: 'Briefing and national priorities', government: 'Public policy, elections and internal affairs', economy: 'Budget, resources and trade', market: 'Resource exchange', military: 'Forces, deployments and wars', diplomacy: 'Countries, treaties and negotiations', spies: 'Intelligence and covert operations', research: 'Technology and national programmes', news: 'Recent events and reports', world: 'Global systems and crises' })[id] ?? id; }

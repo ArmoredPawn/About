@@ -46,7 +46,7 @@ export function renderHud(ctx) {
   const alerts = hudAlerts(ctx);
   let strip = document.querySelector('.hud-alerts');
   if (!strip) { strip = document.createElement('div'); strip.className = 'hud-alerts'; $('game').insertBefore(strip, $('rail')); }
-  strip.replaceChildren(...alerts.slice(0, 4).map((a) => h('button.hud-alert', { class: a.level, onclick: a.go, title: a.text }, h('span.alert-level', a.level === 'bad' ? 'Urgent' : a.level === 'warn' ? 'Watch' : 'Action'), a.text)), alerts.length > 4 ? h('button.hud-alert.more-alerts', { onclick: () => ctx.go('overview') }, `+${alerts.length - 4} more`) : null);
+  strip.replaceChildren(...alerts.slice(0, 4).map((a) => h('button.hud-alert', { class: a.level, onclick: a.go, title: a.text }, h('span.alert-level', a.level === 'bad' ? 'Urgent' : a.level === 'warn' ? 'Watch' : 'Action'), a.text)), ...(alerts.length > 4 ? [h('button.hud-alert.more-alerts', { onclick: () => ctx.go('overview') }, `+${alerts.length - 4} more`)] : []));
   strip.hidden = !alerts.length;
 }
 
