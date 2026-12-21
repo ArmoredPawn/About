@@ -152,13 +152,19 @@ export function stopChance(attack, escort, how) {
   return how === 'sink' ? base : Math.max(0.4, base - 0.15);
 }
 
-// Fleets meet a cargo: the escorts fight them off, or they stop it
-function encounter(s, sh, attackers, how, x, y) {
+// Fleets meet a cargo: the escorts fight them off, or they stop it. An explicit intercept order always stops it.
+function encounter(s, sh, attackers, how, x, y, forced = false) {
   const by = attackers[0].owner;
   const attack = attackers.reduce((t, f) => t + fleetStrength(s, f), 0);
   const escort = escortAt(s, sh, x, y);
   const where = `in the ${nodeName(seaAt(x, y))}`;
   const what = RESOURCE_INFO[sh.res].name.toLowerCase();
+  const ordered = forced || attackers.some((f) => f.mission === 'intercept');
+  if (ordered) {
+    stopShipment(s, sh, by, how, where, [x, y]);
+    endHunt(s, sh, attackers, true);
+    return;
+  }
   if (escort >= attack) {
     for (const f of attackers) f.org = Math.max(0, (f.org ?? 70) - 12);
     // A failed attempt is ours to know about: the cargo's owners only see it arrive
@@ -191,13 +197,13 @@ function endHunt(s, sh, fleets, got) {
   }
 }
 
-// A fleet still close to a cargo (it has just reported it) acts at once: no chase, the escorts and the odds decide
+// A fleet still close to a cargo (it has just reported it) acts at once and stops the shipment
 export function strikeNow(s, c, sh, f, how) {
   if (!f || f.owner !== c.id || sh.done || sh.x == null) return null;
   if (mapDistance(f.x, f.y, sh.x, sh.y) > ENGAGE * 1.5) return null;
   sh.met ??= {};
   sh.met[f.id] = true;
-  encounter(s, sh, [f], how, sh.x, sh.y);
+  encounter(s, sh, [f], how, sh.x, sh.y, true);
   return 'done';
 }
 
@@ -266,6 +272,13 @@ export function spawnOption(s, cid, sh) {
   if (!best) return null;
   const attack = fleetStrength(s, { owner: cid, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, org });
   return { port: best.port, weeks: Math.round(best.weeks * 10) / 10, ships: pool.ships, destroyers: pool.destroyers, carriers: pool.carriers, ...oddsAt(s, sh, cid, attack, best.p) };
+}
+
+// The closest fleet that can reach a cargo in time, or 'new' if a port can put one out before it docks
+export function nearestHunter(s, cid, sh) {
+  const reachable = huntOptions(s, cid, sh).filter((o) => o.weeks != null).sort((a, b) => a.weeks - b.weeks);
+  if (reachable.length) return s.fleets[reachable[0].fleet];
+  return spawnOption(s, cid, sh) ? 'new' : null;
 }
 
 // The fleet of ours already hunting a cargo, and how soon it meets it

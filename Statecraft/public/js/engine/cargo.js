@@ -23,7 +23,7 @@ import { PORTS, KM_PER_PX, isWater, seaAt, isStrait, nodeName, seaRoute as water
 import { cellAt, cellXY, isLand, holderAt, provinceCell } from './land.js';
 import { news, alert, nameOf, atWar, allied, addRel, hasNetwork, spySats, sanctioning, chance, rel } from './core.js';
 import { ask, register } from './decisions.js';
-import { huntCargo, huntOptions, interceptPoint, laneFor, strikeNow } from './shipping.js';
+import { huntCargo, laneFor, nearestHunter, strikeNow } from './shipping.js';
 import { REGION_NAMES } from './names.js';
 import { cargoHooks } from './trade.js';
 
@@ -259,16 +259,16 @@ export function sighted(s, sh, f, x, y) {
   if (!c) return;
   const what = RESOURCE_INFO[sh.res].name.toLowerCase();
   const where = seaAt(x, y) ? `in the ${nodeName(seaAt(x, y))}` : 'at sea';
-  const canStillMeet = Boolean(interceptPoint(s, sh, f));
+  const canStillMeet = Boolean(nearestHunter(s, f.owner, sh));
   const options = [{ id: 'pass', label: 'Let it pass', note: 'Say nothing. We still see it until it docks.' }];
   if (canStillMeet) options.push(
-    { id: 'seize', label: 'Seize it', note: `${f.name} will sail to its route and try to board it.`, tone: 'warn' },
-    { id: 'sink', label: 'Sink it', note: `${f.name} will sail to its route and try to sink it.`, tone: 'bad' },
+    { id: 'seize', label: 'Seize it', note: 'The closest fleet that can reach it will sail to intercept it.', tone: 'warn' },
+    { id: 'sink', label: 'Sink it', note: 'The closest fleet that can reach it will sail to intercept it.', tone: 'bad' },
   );
   options.push({ id: 'broadcast', label: 'Tell the world', note: 'Every country sees the cargo, and its route, from now on.' });
   ask(s, c, 'cargoSighted', {
     title: `${f.name} has come upon a secret cargo`,
-    text: `${f.name} is shadowing a freighter ${where} carrying ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${sh.covert ? ', around sanctions' : ', under a secret deal'}. No one else can see it. We can seize it (the cargo becomes ours), sink it, tell the world about it, or let it pass. Seizing or sinking it in peacetime will outrage both countries.`,
+    text: `${f.name} is shadowing a freighter ${where} carrying ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${sh.covert ? ', around sanctions' : ', under a secret deal'}. No one else can see it. ${canStillMeet ? 'We can seize it (the cargo becomes ours), sink it, tell the world about it, or let it pass. Seizing or sinking it in peacetime will outrage both countries.' : 'None of our fleets can intercept it before it docks, so we can tell the world about it or let it pass.'}`,
     options,
     weeks: 2, data: { sh: sh.id, fleet: f.id, x, y }, once: `sight:${sh.id}`,
   });
@@ -284,9 +284,7 @@ register('cargoSighted', {
     const how = pick === 'sink' ? 'sink' : 'seize';
     // Still alongside it: our ships act at once; otherwise they (or a new fleet) go after it
     if (strikeNow(s, c, sh, f, how)) return null;
-    const options = huntOptions(s, c.id, sh);
-    const choices = options.filter((o) => o.weeks != null).sort((a, b) => a.weeks - b.weeks);
-    const able = choices.length ? s.fleets[choices[0].fleet] : null;
+    const able = nearestHunter(s, c.id, sh);
     if (!able) return 'No fleet can reach this cargo before it docks.';
     return huntCargo(s, c, sh, able, how);
   },

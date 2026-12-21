@@ -478,6 +478,8 @@ export function view(s, cid, { gar, ranks }) {
         // Our fleets' chances against it, the one of ours already after it, and a new fleet from our nearest port
         ...(me && x.mode === 'sea' && x.buyer !== cid && x.seller !== cid && !allied(s, cid, x.buyer) && !allied(s, cid, x.seller)
           ? { hunter: hunterOf(s, cid, x), hunt: huntOptions(s, cid, x), spawn: spawnOption(s, cid, x) } : {}),
+        ...(me && x.mode === 'land' && x.hunted?.some((h) => h.by === cid)
+          ? { hunter: { fleet: null, name: 'Our border forces', how: x.hunted.find((h) => h.by === cid).how, weeks: x.left, waiting: true, land: true } } : {}),
       })),
     rel: me ? Object.fromEntries(Object.keys(s.countries).map((id) => [id, r0(s.rel[id < cid ? `${id}|${cid}` : `${cid}|${id}`] ?? (id === cid ? 100 : 0))])) : {},
     news: s.news.slice(-150),

@@ -9,16 +9,30 @@ const toneOf = (o) => (o.tone === 'danger' ? 'bad' : o.tone === 'warn' ? 'warn' 
 
 export function decisionDialog(ctx, d) {
   let dlg = null;
+  let busy = false;
+  let buttons = [];
   const choose = async (o) => {
+    if (busy) return;
+    busy = true;
+    for (const b of buttons) b.disabled = true;
     const err = await ctx.send({ type: 'decide', id: d.id, option: o.id });
-    if (!err) dlg?.close();
+    if (err) {
+      busy = false;
+      for (const b of buttons) b.disabled = false;
+      ctx.toast?.(err, 'bad');
+      return;
+    }
+    if (ctx.state?.you?.decisions) ctx.state.you.decisions = ctx.state.you.decisions.filter((x) => x.id !== d.id);
+    dlg?.close();
+    ctx.rerender?.();
   };
+  buttons = d.options.map((o) => h('button.pick-card', { type: 'button', class: toneOf(o), onclick: () => choose(o) },
+    h('span.pick-text', h('b', o.label), h('span', o.note))));
   dlg = modal({
     title: `${ICONS[d.key] ?? '⚖'} ${d.title}`,
     body: h('div.stack',
       h('p', d.text),
-      h('div.pick-list', d.options.map((o) => h('button.pick-card', { type: 'button', class: toneOf(o), onclick: () => choose(o) },
-        h('span.pick-text', h('b', o.label), h('span', o.note))))),
+      h('div.pick-list', buttons),
       h('p.muted.small', `If we don't decide by week ${d.until}, the cabinet chooses "${d.options[0].label}".`)),
     actions: [{ label: 'Later', kind: 'ghost' }],
   });

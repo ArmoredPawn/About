@@ -1291,7 +1291,7 @@ export function tradeTick(s) {
       if (interceptProblem(s, c, sh)) continue;
       const mine = sh.mode === 'land' ? 10 : navalStrength(c) * 0.3;
       const p = sh.mode === 'land' ? 0.95 : clamp(mine / (mine + escortPower(s, sh) + 0.5), 0.15, 0.95);
-      if (chance(s, p)) stop(s, sh, h.by, h.how, sh.mode === 'land' ? 'at the border' : sh.straits[0] ? where(sh.straits[0]) : 'at sea');
+      if (sh.mode === 'land' || chance(s, p)) stop(s, sh, h.by, h.how, sh.mode === 'land' ? 'at the border' : sh.straits[0] ? where(sh.straits[0]) : 'at sea');
       else {
         alert(s, h.by, `Failed to ${h.how} a ${RESOURCE_INFO[sh.res].name.toLowerCase()} cargo bound for ${nameOf(s, sh.buyer)}: its escorts drove us off.`, 'bad');
       }
@@ -1325,6 +1325,22 @@ export function tradeTick(s) {
       }
     }
     if (sh.done || sh.left > 0) continue;
+    // An active fleet intercept order stops the cargo before it can be delivered
+    if (sh.mode === 'sea') {
+      const hunter = Object.values(s.fleets ?? {}).find((f) => f.mission === 'intercept' && f.target === sh.id);
+      if (hunter) {
+        stop(s, sh, hunter.owner, hunter.how ?? 'seize', 'at sea', sh.x != null && sh.y != null ? [sh.x, sh.y] : null);
+        for (const f of Object.values(s.fleets ?? {})) {
+          if (f.mission !== 'intercept' || f.target !== sh.id) continue;
+          f.mission = 'hold';
+          f.target = null;
+          f.route = [];
+          f.huntLabel = null;
+          f.status = 'Holding position after the interception';
+        }
+        continue;
+      }
+    }
     deliver(s, sh);
   }
   s.shipments = s.shipments.filter((x) => !x.done);

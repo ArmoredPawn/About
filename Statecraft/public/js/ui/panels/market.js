@@ -598,9 +598,11 @@ function ships(ctx) {
       enemies.has(x.buyer) || enemies.has(x.seller) ? h('span.chip.bad', 'enemy trade') : null, h('span.muted.small', { style: { marginLeft: 'auto' } }, `${x.left} wk left`)),
     h('div.meta', `${fmtQty(x.res, x.qty)} of ${RESOURCE_INFO[x.res].name.toLowerCase()} worth ${money(x.cost)} · ${x.mode === 'land' ? `overland${x.transit?.length ? ` through ${x.transit.map((t) => nationName(s, t)).join(', ')}` : ''}` : `by sea${x.straits?.length ? ` through the ${x.straits.map((k) => CHOKEPOINTS[k].name).join(', ')}` : ''}`}`),
     x.hunter ? h('div.hunt-status',
-      h('span', h('b', `${x.hunter.name} is ${x.hunter.waiting ? 'lying in wait' : 'on its way'} to ${x.hunter.how} it`),
-        x.hunter.weeks != null ? `: they meet in about ${daysText(x.hunter.weeks)}.` : ': it can no longer catch it.'),
-      h('button.btn.small.ghost', { style: { marginLeft: 'auto' }, onclick: () => ctx.send({ type: 'huntCancel', fleet: x.hunter.fleet }) }, 'Call off'))
+      h('span', h('b', x.hunter.land
+        ? `${x.hunter.name} are waiting to ${x.hunter.how === 'sink' ? 'destroy' : 'seize'} it`
+        : `${x.hunter.name} is ${x.hunter.waiting ? 'lying in wait' : 'on its way'} to ${x.hunter.how} it`),
+        x.hunter.land ? ' at the border.' : (x.hunter.weeks != null ? `: they meet in about ${daysText(x.hunter.weeks)}.` : ': it can no longer catch it.')),
+      !x.hunter.land && x.hunter.fleet ? h('button.btn.small.ghost', { style: { marginLeft: 'auto' }, onclick: () => ctx.send({ type: 'huntCancel', fleet: x.hunter.fleet }) }, 'Call off') : null)
       : canStop && x.mode === 'sea' ? huntSummary(s, x) : null,
     (canStop && !x.hunter && (x.mode !== 'sea' || (x.hunt ?? []).some((o) => o.weeks != null) || x.spawn)) || (x.private && x.seen) ? h('div.actions',
       canStop && !x.hunter && (x.mode !== 'sea' || (x.hunt ?? []).some((o) => o.weeks != null) || x.spawn) ? [
@@ -622,9 +624,9 @@ function ships(ctx) {
       h('div.how-it-works',
         h('div', h('b', 'How stopping a cargo works')),
         h('ol',
-          h('li', 'Pick a ship below (or click one on the map) and choose Seize or Sink. You are offered every fleet that can reach it in time, best first, or a new fleet put to sea from our port nearest its route.'),
+          h('li', 'Pick a ship below (or click one on the map) and choose Seize or Sink. The closest fleet that can reach it in time (or a new fleet from our port nearest its route) sails straight out to intercept it.'),
           h('li', 'The fleet sails to a point on the ship\'s route ahead of it and waits there. A fleet too far away can\'t get there before the ship docks. To catch every enemy cargo crossing a sea, send a fleet to hunt shipping there (click it, then click the sea).'),
-          h('li', 'When the ship reaches it, the two sides\' warships count: if the buyer\'s, seller\'s or their allies\' warships near it are stronger, it gets through. Otherwise you have the odds shown.')),
+          h('li', 'An explicit Seize or Sink order stops the shipment once intercepted. Fleets hunting on their own fight nearby escorts under the odds shown.')),
         h('div', h('b', 'Seize'), ': board it and bring the cargo home. It goes into our stockpile, but a prize can slip away, so the odds are lower.'),
         h('div', h('b', 'Sink'), ': surer, but the cargo is lost to everyone. Their trade is starved all the same.'),
         h('div.faint', 'In peacetime either one is piracy: both countries turn hostile (sinking more so). Fleets at war with the buyer or seller, blockades and strait patrols stop cargoes on their own, seizing or sinking as each fleet is set to (its card). Overland, a cargo can be stopped where it crosses our territory.')),
@@ -634,14 +636,53 @@ function ships(ctx) {
 
 async function stop(ctx, x, how) {
   const s = ctx.state;
-  const atWar = s.wars.some((w) => [w.a, w.b].includes(s.me) && [w.a, w.b].some((n) => n === x.buyer || n === x.seller));
-  if (!atWar && !(await confirmBox('Stop a cargo in peacetime?', `We are not at war with ${nationName(s, x.seller)} or ${nationName(s, x.buyer)}. Both will be told it was us, and the world will call it piracy.`, { ok: how === 'sink' ? 'Sink it' : 'Seize it', danger: true }))) return;
+  const verb = how === 'sink' ? 'sink' : 'seize';
   if (x.mode !== 'sea') {
+    const prev = x.hunter ?? null;
+    x.hunter = { fleet: null, name: 'Our border forces', how, weeks: x.left, waiting: true, land: true };
+    ctx.rerender();
     const err = await ctx.send({ type: 'intercept', id: x.id, how });
-    if (!err) ctx.toast('Orders sent: it will be stopped where it crosses our territory.', 'info');
+    if (err) {
+      x.hunter = prev;
+      ctx.rerender();
+      ctx.toast(err, 'bad');
+      return;
+    }
+    ctx.toast(`Orders sent: it will be ${how === 'sink' ? 'destroyed' : 'seized'} where it crosses our territory.`, 'info');
     return;
   }
-  huntDialog(ctx, x, how);
+  const pick = closestChoice(s, x, how);
+  if (!pick) return ctx.hint(myFleets(s).length ? 'None of our fleets can reach it before it docks, and no warships are waiting in port. A fleet nearer its route might catch the next one.' : 'We have no warships to send. Build some in Military → Weapons.', 'bad', 7000);
+  const prev = x.hunter ?? null;
+  x.hunter = {
+    fleet: pick.kind === 'new' ? null : pick.id,
+    name: pick.kind === 'new' ? `A new fleet from ${regionName(pick.o.port)}` : pick.f.name,
+    how,
+    weeks: pick.o.weeks,
+    waiting: false,
+  };
+  ctx.rerender();
+  const err = await ctx.send({ type: 'intercept', id: x.id, fleet: pick.id, how });
+  if (err) {
+    x.hunter = prev;
+    ctx.rerender();
+    ctx.toast(err, 'bad');
+    return;
+  }
+  ctx.toast(pick.kind === 'new' ? `A new fleet is putting to sea from ${regionName(pick.o.port)} to ${verb} it.` : `${pick.f.name} is on its way to ${verb} it.`, 'info');
+}
+
+function closestChoice(s, x, how) {
+  const fleets = new Map(myFleets(s).map((f) => [f.id, f]));
+  const reachable = (x.hunt ?? [])
+    .filter((o) => o.weeks != null && fleets.has(o.fleet))
+    .sort((a, b) => a.weeks - b.weeks);
+  if (reachable.length) {
+    const o = reachable[0];
+    return { kind: 'fleet', id: o.fleet, f: fleets.get(o.fleet), o, chance: o[how] };
+  }
+  if (x.spawn) return { kind: 'new', id: 'new', o: x.spawn, chance: x.spawn[how] };
+  return null;
 }
 
 // Every way we could go after a cargo at sea, the best first: our fleets that can reach it in time, a new fleet
@@ -658,47 +699,6 @@ export function huntChoices(s, x, how) {
   if (x.spawn) out.push({ kind: 'new', id: 'new', o: x.spawn, chance: x.spawn[how] });
   const score = (c) => (c.chance < 0 ? -1e9 : c.chance * 10 - (c.o?.weeks ?? 0) * 4 - (c.busy ? 60 : 0) - (c.kind === 'new' ? 8 : 0));
   return out.sort((a, b) => score(b) - score(a));
-}
-
-function huntDialog(ctx, x, how) {
-  const s = ctx.state;
-  const choices = huntChoices(s, x, how);
-  const usable = choices.filter((c) => c.chance >= 0);
-  if (!usable.length) return ctx.hint(myFleets(s).length ? 'None of our fleets can reach it before it docks, and no warships are waiting in port. A fleet nearer its route might catch the next one.' : 'We have no warships to send. Build some in Military → Weapons.', 'bad', 7000);
-  let pick = usable[0];
-  const verb = how === 'sink' ? 'sink' : 'seize';
-  const card = (c, i) => {
-    const disabled = c.chance < 0;
-    let title;
-    let detail;
-    if (c.kind === 'fleet') {
-      title = `${c.f.name} · ${fleetMix(c.f)}`;
-      detail = disabled ? 'Too far: it cannot get there before the ship docks.'
-        : `Meets it in ${daysText(c.o.weeks)} · ${c.o.escort > 0 ? `escorts ${c.o.escort} against our ${c.o.attack}` : 'no escorts near'}${c.busy ? ` · pulls it off its ${c.busy === 'raid' ? 'hunt' : c.busy}` : ''}`;
-    } else if (c.kind === 'new') {
-      title = `Form a new fleet at ${regionName(c.o.port)} · ${fleetMix(c.o)} from port`;
-      detail = `Our port nearest the cargo's route. Puts to sea at once and meets it in ${daysText(c.o.weeks)} · ${c.o.escort > 0 ? `escorts ${c.o.escort} against ${c.o.attack}` : 'no escorts near'}`;
-    }
-    const el = h('button.pick-card', { type: 'button', disabled, 'aria-pressed': String(c === pick), class: disabled ? 'off' : '' },
-      h('span.pick-icon', { 'aria-hidden': 'true' }, c.kind === 'new' ? '＋' : '⚓'),
-      h('span.pick-text', h('b', title, i === 0 && !disabled ? h('span.chip.good', { style: { marginLeft: '6px' } }, 'Best') : null), h('span', detail)),
-      disabled ? null : h('span.pick-odds', { class: c.chance >= 70 ? 'good' : c.chance >= 40 ? 'warn' : 'bad' }, `${c.chance}%`));
-    if (!disabled) el.addEventListener('click', () => { pick = c; for (const n of list.children) n.setAttribute('aria-pressed', String(n === el)); });
-    return el;
-  };
-  const list = h('div.pick-list', choices.map(card));
-  modal({
-    title: `${how === 'sink' ? 'Sink' : 'Seize'} the ${RESOURCE_INFO[x.res].name.toLowerCase()} cargo bound for ${nationName(s, x.buyer)}`,
-    body: h('div.stack',
-      h('p.muted.small', `Who to send, best first: the surest to ${verb} it, then the soonest. The fleet sails ahead of the ship (${x.left} week${x.left === 1 ? '' : 's'} from port) and waits on its route.`),
-      list,
-      h('p.muted.small', how === 'seize' ? 'If we take it, the cargo goes into our stockpile.' : 'If we sink it, the cargo is lost to everyone.')),
-    actions: [{ label: 'Cancel', kind: 'ghost' }, { label: 'Send', kind: how === 'sink' ? 'danger' : 'primary', onClick: async () => {
-      const err = await ctx.send({ type: 'intercept', id: x.id, fleet: pick.id, how });
-      if (!err) ctx.toast(pick.kind === 'new' ? `A new fleet is putting to sea from ${regionName(pick.o.port)} to ${verb} it.` : `${pick.f.name} is on its way to ${verb} it.`, 'info');
-      return !err || false;
-    } }],
-  });
 }
 
 // Days, for anything under a couple of weeks

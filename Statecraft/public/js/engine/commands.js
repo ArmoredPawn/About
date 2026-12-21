@@ -28,7 +28,7 @@ import { covertOp } from './events.js';
 import { startRail } from './rail.js';
 import { setConscription, setSecurity, setPress, handleProtest, handleUprising, makeWarCase } from './government.js';
 import { buy, sellToWorld, placeOrder, cancelOrder, tradeNow, orderIntercept, setToll, setStraitPolicy, interceptProblem, worldPurchase } from './trade.js';
-import { huntCargo, callOffHunt } from './shipping.js';
+import { huntCargo, callOffHunt, nearestHunter } from './shipping.js';
 import { setDealRoute, exposeCargo, exposeSpiedDeal, exposeSpiedPact } from './cargo.js';
 import { cancelDeal } from './agreements.js';
 import { saveDesign, deleteDesign, designStats } from './designs.js';
@@ -486,14 +486,16 @@ const HANDLERS = {
   marketCancel(s, c, { id }) { return cancelOrder(s, c, { id: String(id) }); },
   marketNow(s, c, { side, res, qty, order, private: quiet, covert, limit, world }) { return tradeNow(s, c, { side: side === 'sell' ? 'sell' : 'buy', res, qty, order: order == null ? null : String(order), private: Boolean(quiet), covert: Boolean(covert), limit, world: world !== false }); },
   // At sea a fleet has to sail out and meet the cargo; overland, a country it crosses seizes it at the border
-  // fleet: one of ours at sea, or 'new' (warships in port put to sea from the best port)
+  // fleet: one of ours at sea, 'new' (warships in port put to sea from the best port), or 'auto' (closest able fleet)
   intercept(s, c, { id, how, fleet, ships, destroyers, carriers }) {
     const sh = (s.shipments ?? []).find((x) => x.id === id);
     if (sh?.mode !== 'sea') return orderIntercept(s, c, { id, how });
     const why = interceptProblem(s, c, sh);
     if (why) return why;
     how = how === 'sink' ? 'sink' : 'seize';
-    return huntCargo(s, c, sh, fleet === 'new' ? 'new' : s.fleets?.[fleet], how, { ships, destroyers, carriers });
+    const pick = fleet === 'auto' ? nearestHunter(s, c.id, sh) : (fleet === 'new' ? 'new' : s.fleets?.[fleet]);
+    if (!pick) return 'No fleet can reach this cargo before it docks.';
+    return huntCargo(s, c, sh, pick, how, { ships, destroyers, carriers });
   },
   huntCancel(s, c, { fleet }) { return callOffHunt(s, c, { fleet }); },
   // The seller of a resource deal plans its convoys' route: checkpoints [[x, y], ...], or auto for the shortest way

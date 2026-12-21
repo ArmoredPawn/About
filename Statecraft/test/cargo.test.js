@@ -427,3 +427,56 @@ test('trade log records deliveries once, stops once without delivered, and inclu
   assert.equal(attackerEntries[0].status, 'seized');
   assert.equal(attackerEntries[0].by, 'deu');
 });
+
+test('auto intercept sends the closest fleet, prevents delivery, and hides options after ordering', () => {
+  const g = game(48, 'gbr', 'bra', 'zaf', 'fra');
+  const s = g.s;
+  const sh = ship(s, { seller: 'bra', buyer: 'zaf', res: 'iron', qty: 2, cost: 1, route: { mode: 'sea', weeks: 5, straits: [], transit: [] } });
+  g.step(0.125);
+  const gbrFleets = Object.values(s.fleets).filter((f) => f.owner === 'gbr');
+  assert.ok(gbrFleets.length >= 1, 'Britain has a fleet');
+  const near = gbrFleets[0];
+  const far = gbrFleets[1];
+  const ahead = shipAt(s, sh, voyage(s, sh) + 0.12);
+  Object.assign(near, { x: ahead[0], y: ahead[1], route: [], ships: 1, carriers: 0, org: 90, mission: 'hold' });
+  if (far) Object.assign(far, { x: 10, y: 10, route: [], ships: 50, carriers: 5, org: 100, mission: 'hold' });
+  // Strong escort near the cargo should still not let an explicit intercept order slip through
+  const escort = Object.values(s.fleets).find((f) => f.owner === 'bra' || f.owner === 'zaf');
+  if (escort) Object.assign(escort, { x: ahead[0], y: ahead[1], route: [], ships: 80, carriers: 10, org: 100, mission: 'hold' });
+
+  assert.equal(g.command('gbr', { type: 'intercept', id: sh.id, fleet: 'auto', how: 'seize' }), null);
+  assert.equal(near.mission, 'intercept');
+  assert.equal(near.target, sh.id);
+  const view = g.view('gbr').shipments.find((x) => x.id === sh.id);
+  assert.equal(view.hunter.fleet, near.id, 'closest fleet is assigned and shown as hunter');
+
+  // Even if tradeTick reaches sh.left <= 0 before meeting, the shipment is stopped and never delivered
+  sh.left = 1;
+  const buyerStockBefore = s.countries.zaf.stock.iron ?? 0;
+  tradeTick(s);
+  assert.ok(sh.done, 'shipment is stopped');
+  assert.equal(s.countries.zaf.stock.iron ?? 0, buyerStockBefore, 'buyer did not receive the cargo');
+  assert.ok((s.countries.gbr.ledger?.tradeLog ?? []).some((e) => e.from === 'bra' && e.to === 'zaf' && e.status === 'seized' && e.by === 'gbr'), 'seizure is logged');
+  assert.ok(!(s.countries.gbr.ledger?.tradeLog ?? []).some((e) => e.from === 'bra' && e.to === 'zaf' && e.res === 'iron' && e.status === 'delivered'), 'not logged as delivered');
+
+  // Overland cargo: hunter is exposed in view and order always stops the shipment
+  const land = ship(s, { seller: 'bra', buyer: 'zaf', res: 'food', qty: 1, cost: 1, route: { mode: 'land', weeks: 1, straits: [], transit: ['fra'] } });
+  assert.equal(g.command('fra', { type: 'intercept', id: land.id, how: 'sink' }), null);
+  const landView = g.view('fra').shipments.find((x) => x.id === land.id);
+  assert.ok(landView.hunter?.land, 'land cargo shows hunter so UI hides seize/destroy buttons');
+  const zafFoodBefore = s.countries.zaf.stock.food ?? 0;
+  tradeTick(s);
+  assert.ok(land.done, 'land shipment is stopped');
+  assert.equal(s.countries.zaf.stock.food ?? 0, zafFoodBefore, 'buyer did not receive the land cargo');
+
+  // Sea encounter path: an ordered intercept stops the shipment even against stronger escorts
+  const sh2 = ship(s, { seller: 'bra', buyer: 'zaf', res: 'oil', qty: 2, cost: 1, route: { mode: 'sea', weeks: 5, straits: [], transit: [] } });
+  g.step(0.125);
+  const nowPos = shipAt(s, sh2, voyage(s, sh2));
+  Object.assign(near, { x: nowPos[0], y: nowPos[1], route: [], ships: 1, carriers: 0, org: 90, mission: 'hold' });
+  if (escort) Object.assign(escort, { x: nowPos[0], y: nowPos[1], route: [], ships: 80, carriers: 10, org: 100, mission: 'hold' });
+  assert.equal(g.command('gbr', { type: 'intercept', id: sh2.id, fleet: 'auto', how: 'sink' }), null);
+  g.step(0.125);
+  assert.ok(sh2.done, 'ordered sea intercept stopped the cargo in encounter');
+  assert.ok((s.countries.gbr.ledger?.tradeLog ?? []).some((e) => e.from === 'bra' && e.to === 'zaf' && e.res === 'oil' && e.status === 'sunk' && e.by === 'gbr'), 'sinking is logged');
+});
