@@ -26,6 +26,7 @@ import { NATIONS as COUNTRIES } from './data/nations.js';
 import { surpriseFeature } from './terrain.js';
 import { rangeProblem } from './science.js';
 import { edgeOf } from './designs.js';
+import { weatherAt, climateBase } from './climate.js';
 
 // How well a country's vehicles cover its army: 0 to 1, full at ten vehicles for every thousand troops
 export const trucksFor = (c) => Math.min(1, (c?.vehicles ?? 0) / Math.max(1, (c?.troops ?? 0) * 10));
@@ -341,6 +342,100 @@ export const MIN_ARMY = 5;
 // Training and kit for reservists called straight into an army, per thousand troops, before the country's cost level
 export const DRAFT_COST = 0.006;
 export const draftCost = (c, k) => k * DRAFT_COST * (0.45 + 0.55 * Math.min(1.2, (c.gdp / Math.max(0.01, c.pop)) / 60));
+
+/* ---------- Climate: winter and heat ---------- */
+
+// Cold-weather gear (winter clothing, tents and stoves, antifreeze, white camouflage, skis) and hot-weather gear
+// (water bowsers, light uniforms, dust filters, shade), per thousand men, in billions
+export const KITS = {
+  winter: { name: 'Winter gear', icon: '❄', per: 0.0025, note: 'Winter clothing, heated tents, antifreeze for the engines and white camouflage.' },
+  heat: { name: 'Desert gear', icon: '☀', per: 0.0015, note: 'Water bowsers, light uniforms, dust filters for the engines and shade for the men.' },
+};
+const kitFactor = (c) => 0.45 + 0.55 * Math.min(1, (c.gdp / Math.max(0.01, c.pop)) / 60);
+// What it costs to equip the men in an army who don't have the gear yet
+export function kitCost(s, a, kind) {
+  const c = s.countries[a.owner];
+  if (!c || !KITS[kind]) return 0;
+  return Math.max(0, a.troops - (a.kit?.[kind] ?? 0)) * KITS[kind].per * kitFactor(c);
+}
+
+// How a country's own land prepares its soldiers for a kind of weather: the average harshness of its own provinces
+const nativeCache = new Map();
+function nativeClimate(s, cid, kind) {
+  const key = `${cid}:${kind}`;
+  const hit = nativeCache.get(key);
+  if (hit && hit.w === s.week && hit.s === s) return hit.v;
+  let sum = 0;
+  let n = 0;
+  for (const [id, reg] of Object.entries(s.regions)) if (reg.owner === cid) { sum += climateBase(id, kind); n++; }
+  const v = n ? sum / n : 0;
+  nativeCache.set(key, { w: s.week, s, v });
+  return v;
+}
+
+// How ready an army is for the weather where it stands, 0 to 1: at home its men know the climate, and the country
+// keeps them clothed for it; abroad they are as ready as their own country's weather has made them (Russians in a
+// Russian winter, not Germans: an army from a land with milder weather is far less ready than the gap suggests) and
+// as the gear they were issued covers them
+export function preparedness(s, a, kind, regionId = a.region) {
+  if (!kind) return 1;
+  const gear = Math.min(1, (a.kit?.[kind] ?? 0) / Math.max(1, a.troops));
+  if (s.regions[regionId]?.owner === a.owner) return 1;
+  const here = climateBase(regionId, kind);
+  const native = here > 0 ? Math.min(1, nativeClimate(s, a.owner, kind) / here) ** 2 : 1;
+  return Math.max(gear, native);
+}
+
+// The weather where an army stands and how hard it hits it: exposure 0 (ready, or mild weather) to 1 (unready in
+// the bitterest cold or the worst heat)
+export function climateExposure(s, a, regionId = a.region) {
+  const w = weatherAt(s, regionId);
+  if (!w.kind) return { kind: null, sev: 0, prep: 1, exposure: 0 };
+  const prep = preparedness(s, a, w.kind, regionId);
+  return { kind: w.kind, sev: w.sev, prep, exposure: w.sev * (1 - prep) };
+}
+// Freezing or heat-struck men fight up to 40% worse
+export const climateCombat = (s, a, regionId) => 1 - 0.4 * climateExposure(s, a, regionId).exposure;
+
+// Buys the gear for every man in the army who lacks it. It reaches them at once: it is carried with the army.
+export function equipArmy(s, c, a, kind) {
+  if (!a || a.owner !== c.id) return 'That army is not yours.';
+  if (!KITS[kind]) return 'Pick winter or desert gear.';
+  const cost = kitCost(s, a, kind);
+  if (cost <= 0) return `${a.name} already has ${KITS[kind].name.toLowerCase()} for every man.`;
+  if (cost > c.milFunds + c.treasury) return `${KITS[kind].name} for ${a.name} costs ${money(cost)}; you have ${money(c.milFunds + c.treasury)}.`;
+  const fromFunds = Math.min(c.milFunds, cost);
+  c.milFunds -= fromFunds;
+  c.treasury -= cost - fromFunds;
+  a.kit = { ...(a.kit ?? {}), [kind]: a.troops };
+  a.climateWarned = null;
+  if (c.human) briefing(s, c.id, `${a.name} is issued ${KITS[kind].name.toLowerCase()} (${money(cost)}).`, 'good');
+  return null;
+}
+
+// Once a week: men freeze or collapse in the heat, up to 2% a week, and engines fail; computer-run countries buy
+// the gear when their armies need it
+function weatherTick(s, a, c) {
+  if (a.sea) return;
+  let e = climateExposure(s, a);
+  if (!c.human && e.exposure > 0.1) {
+    const cost = kitCost(s, a, e.kind);
+    if (cost > 0 && cost < 0.25 * (c.milFunds + c.treasury) && !equipArmy(s, c, a, e.kind)) e = climateExposure(s, a);
+  }
+  if (e.exposure < 0.02) { if (e.exposure <= 0) a.climateWarned = null; return; }
+  const lost = a.troops * 0.02 * e.exposure;
+  a.troops -= lost;
+  c.troops = Math.max(0, c.troops - lost);
+  a.tanks *= 1 - 0.01 * e.exposure;
+  a.climateLost = (a.climateLost ?? 0) + lost;
+  bury(s, a.owner, lost * 0.5);
+  if (e.exposure >= 0.15 && a.climateWarned !== e.kind) {
+    a.climateWarned = e.kind;
+    briefing(s, a.owner, e.kind === 'winter'
+      ? `${a.name} is freezing in ${regionName(a.region)}: it has no winter gear. Men are lost to frostbite, engines won't start, and it fights worse. Issue winter gear (Military → Armies).`
+      : `${a.name} is wilting in the heat of ${regionName(a.region)}: it has no desert gear. Men collapse from heatstroke, engines clog with dust, and it fights worse. Issue desert gear (Military → Armies).`, 'bad', { region: a.region });
+  }
+}
 
 // Forms an army group in a province. Troops beyond those free at home are drafted from the reserves on the spot.
 export function createArmy(s, c, { region, troops, tanks = 0, name }) {
@@ -804,6 +899,10 @@ export function mergeArmies(s, c, ids) {
   for (const a of rest) {
     keep.full = (keep.full ?? keep.troops) + (a.full ?? a.troops);
     keep.wounded = (keep.wounded ?? 0) + (a.wounded ?? 0);
+    for (const k of Object.keys(KITS)) {
+      const n = Math.min(keep.troops, keep.kit?.[k] ?? 0) + Math.min(a.troops, a.kit?.[k] ?? 0);
+      if (n > 0) keep.kit = { ...(keep.kit ?? {}), [k]: n };
+    }
     keep.troops += a.troops;
     keep.tanks += a.tanks;
     delete s.armies[a.id];
@@ -1032,7 +1131,9 @@ export function marchSpeed(s, a) {
   // costs them men: an army is not worn down just for being big)
   const factories = 0.7 + 0.3 * Math.min(1, c.logistics?.ratio ?? 1);
   const doctrine = Math.max(0.6, 1 + (dfx(s, a.owner).speed ?? 0));
-  return base * mech * fuel * factories * (a.gen.trait === 'maneuver' ? 1.3 : 1) * doctrine;
+  // Snow and heat slow an army that isn't ready for them
+  const weather = a.sea ? 1 : 1 - 0.3 * climateExposure(s, a).exposure;
+  return base * mech * fuel * factories * (a.gen.trait === 'maneuver' ? 1.3 : 1) * doctrine * weather;
 }
 
 // The cost of marching from one province into the next, in km of open road (for plans and estimates)
@@ -1161,6 +1262,8 @@ export function militaryTick(s) {
     // Out of fuel, tanks are abandoned where they stand
     const fuel = fuelCut(c);
     if (fuel > 0) a.tanks *= 1 - 0.12 * fuel;
+    // Winter and heat
+    weatherTick(s, a, c);
     // Radiation sickness in a contaminated province
     if (inFallout(s, s.regions[a.region])) {
       a.troops *= 0.96;
@@ -1744,7 +1847,7 @@ function fight(s, b, gar, dt) {
   let attack = 0;
   let attackTroops = 0;
   for (const a of attackers) {
-    let p = armyAttackEstimate(s, a, regionId) * (1 + 0.05 * gpsCoverage(s, a.owner)) * (knowsPlans(s, a.owner, holder) ? 1.08 : 1);
+    let p = armyAttackEstimate(s, a, regionId) * (1 + 0.05 * gpsCoverage(s, a.owner)) * (knowsPlans(s, a.owner, holder) ? 1.08 : 1) * climateCombat(s, a, regionId);
     if (a.assault?.prepared) p *= 1 + (dfx(s, a.owner).setPiece ?? 0);
     if ((a.breakout ?? -1) > s.week) p *= 1.25;
     attack += p;
@@ -1775,7 +1878,7 @@ function fight(s, b, gar, dt) {
   let defendTroops = garTroops + militia;
   for (const x of defenders) {
     const hold = x.op.kind === 'hold' ? 1.1 + 0.05 * Math.min(4, s.week - (x.stillSince ?? s.week)) : 1;
-    defence += power(x.troops, runningTanks(s, x) * (1 + (dfx(s, x.owner).armorDefend ?? 0)), quality(s, x.owner), terrain) * genBonus(x.gen, 'defend') * hold;
+    defence += power(x.troops, runningTanks(s, x) * (1 + (dfx(s, x.owner).armorDefend ?? 0)), quality(s, x.owner), terrain) * genBonus(x.gen, 'defend') * hold * climateCombat(s, x, regionId);
     defendTroops += x.troops;
   }
   defence *= defendMul(s, holder, terrain, fort) * (1 - 0.2 * airEdge) * (knowsPlans(s, holder, lead) ? 1.08 : 1);

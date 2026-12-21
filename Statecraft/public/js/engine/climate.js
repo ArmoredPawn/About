@@ -262,3 +262,44 @@ export function climateView(s) {
   if (!cl) return null;
   return { temp: Math.round(cl.temp * 1000) / 1000, co2: Math.round(cl.co2 * 10) / 10, world: Math.round(cl.world * 10) / 10, history: cl.history, nextSummit: cl.nextSummit, extreme: Math.round(extremeFactor(s) * 100) / 100 };
 }
+
+/* ---------- Weather where armies fight ---------- */
+
+// The month (0 = January) of a game week
+const monthOf = (week) => new Date(Date.UTC(2027, 0, 4) + Math.floor(week) * 7 * 86400000).getUTCMonth();
+// How deep into winter or summer a province is this month, 0 to 1 (the seasons are flipped south of the equator)
+function seasonOf(lat, month, kind) {
+  const m = lat < 0 ? (month + 6) % 12 : month;
+  if (kind === 'winter') return [1, 1, 0.5, 0, 0, 0, 0, 0, 0, 0, 0.5, 1][m];
+  // The tropics are hot all year round
+  if (Math.abs(lat) < 15) return 0.7;
+  return [0, 0, 0, 0, 0, 0.5, 1, 1, 1, 0.5, 0, 0][m];
+}
+
+// How harsh a province's winter or summer is at its worst, 0 to 1, before the season: the cold grows with latitude,
+// deep inside Eurasia and in the mountains, and the sea softens it; the heat is worst in the deserts and dry
+// lands around 26° north or south
+export function climateBase(id, kind) {
+  const g = GEO[id];
+  if (!g) return 0;
+  const lat = Math.abs(g.lat);
+  const terrain = TERRAIN_OF[id] ?? MINOR_TERRAIN[id] ?? 'plains';
+  if (kind === 'winter') {
+    const inland = g.lat > 40 && g.lon > 15 && g.lon < 140 ? 0.2 * clamp((g.lon - 15) / 40, 0, 1) : 0;
+    return clamp((lat - 38) / 27 + inland - (g.coast ? 0.1 : 0) + (terrain === 'mountains' && lat > 28 ? 0.25 : 0), 0, 1);
+  }
+  return clamp((1 - Math.abs(lat - 26) / 16) * (terrain === 'desert' ? 1.1 : g.coast ? 0.65 : 0.85), 0, 1);
+}
+
+// The weather an army in this province faces this week: bitter winter, scorching heat, or nothing much
+// ({ kind, sev } with sev 0 to 1). Warming makes the heat worse and takes a little off the cold.
+export function weatherAt(s, id, week = s.week) {
+  const g = GEO[id];
+  if (!g) return { kind: null, sev: 0 };
+  const month = monthOf(week);
+  const warm = Math.max(0, (s.climate?.temp ?? START_TEMP) - START_TEMP);
+  const cold = climateBase(id, 'winter') * seasonOf(g.lat, month, 'winter') * Math.max(0.6, 1 - 0.1 * warm);
+  const heat = climateBase(id, 'heat') * seasonOf(g.lat, month, 'heat') * (1 + 0.25 * warm);
+  if (cold < 0.05 && heat < 0.05) return { kind: null, sev: 0 };
+  return cold >= heat ? { kind: 'winter', sev: Math.min(1, cold) } : { kind: 'heat', sev: Math.min(1, heat) };
+}

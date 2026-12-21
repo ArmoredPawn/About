@@ -10,7 +10,7 @@ import { nearestLand, holderAt } from './land.js';
 import { BUILD, PROJECT_WEEKS, maxOrders, maxProjects, costFactor, lineProblem, hasLine, LINE_SETUP } from './economy.js';
 import {
   createArmy, orderArmy, disbandArmy, reinforceArmy, mergeArmies, missileStrike, nuclearStrike, setAuto,
-  setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, cutSupplyLine,
+  setAirCampaign, settleMinor, checkOrder, setAssist, breakOut, setAirlift, surrenderArmy, equipArmy, cutSupplyLine,
   freeForces, attackBase, MIN_ARMY, MAX_ARMIES,
 } from './military.js';
 import { formFleet, fleetOrder, reinforceFleet, mergeFleets, disbandFleet, renameFleet, recallFleets, setFleetRaid } from './navy.js';
@@ -372,6 +372,8 @@ const HANDLERS = {
   armyBreakout(s, c, { id }) { return breakOut(s, c, s.armies[id]); },
   armyAirlift(s, c, { id, aircraft }) { return setAirlift(s, c, s.armies[id], aircraft); },
   armySurrender(s, c, { id }) { return surrenderArmy(s, c, s.armies[id]); },
+  // Winter or desert gear for an army, paid now
+  armyEquip(s, c, { id, kind }) { return equipArmy(s, c, s.armies[id], kind); },
   doctrine(s, c, { picks, name }) { return planDoctrine(s, c, { picks, name }); },
   doctrineCancel(s, c) { return cancelDoctrine(s, c); },
   // Supply lines: cut an enemy army's (our own run themselves: paid and rebuilt in the weekly logistics)

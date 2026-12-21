@@ -5,7 +5,7 @@ import { RESOURCES } from './data/regions.js';
 import { createState, promoteMinors, calibrateUpkeep } from './setup.js';
 import { allied, nation, isMinor, dateLabel, news, enemiesOf } from './core.js';
 import { marketTick, economyTick, debtRatio, debtLimit, upkeep, blockadeEffect } from './economy.js';
-import { militaryTick, militaryStep, garrisons, marchSpeed, armyFuel, breakthroughOf, airliftCover, pocketsView, zocOf, syncProvinces, armyNeeds, abroad, lineRepairCost, GRACE_WEEKS } from './military.js';
+import { militaryTick, militaryStep, garrisons, marchSpeed, armyFuel, breakthroughOf, airliftCover, pocketsView, zocOf, syncProvinces, armyNeeds, abroad, lineRepairCost, GRACE_WEEKS, climateExposure, kitCost, KITS } from './military.js';
 import { hasNetwork, satCovers, spySats, warCaseOf } from './core.js';
 import { occRuns } from './land.js';
 import { initDoctrine, doctrineTick, doctrineView } from './doctrine.js';
@@ -284,9 +284,20 @@ function armiesFor(s, cid) {
       ? { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, troops: r1(a.troops), tanks: r0(a.tanks), full: r1(a.full ?? a.troops), wounded: r1(a.wounded ?? 0), supply: r1(a.supply), gen: a.gen, op: a.op, path: (a.path ?? []).map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]), zoc: r1(zocOf(a)), speed: Math.round(marchSpeed(s, a) / 10) * 10, sea: a.sea ? { ...a.sea, left: Math.max(0, Math.ceil(a.sea.left * 10) / 10) } : null, status: a.status, attacking: a.attacking, exact: true,
         auto: Boolean(a.auto), assist: Boolean(a.assist), fuel: { now: armyFuel(a), hold: armyFuel(a, 'hold'), march: armyFuel(a, 'march'), fight: armyFuel(a, 'fight') },
         pocket: a.pocket ?? null, pocketSea: Boolean(a.pocketSea), pocketWeeks: a.pocketWeeks ?? 0, breakthrough: r1(breakthroughOf(s, a)), airlift: a.pocket ? r1(airliftCover(s, a)) : 0,
-        lift: (s.countries[a.owner]?.airlifts ?? []).find((x) => x.army === a.id)?.aircraft ?? 0, breakout: (a.breakout ?? -1) > s.week, prepared: Boolean(a.assault?.prepared), ...supplies }
+        lift: (s.countries[a.owner]?.airlifts ?? []).find((x) => x.army === a.id)?.aircraft ?? 0, breakout: (a.breakout ?? -1) > s.week, prepared: Boolean(a.assault?.prepared), ...supplies,
+        ...(a.owner === cid ? { weather: armyWeather(s, a) } : {}) }
       : { id: a.id, owner: a.owner, name: a.name, region: a.region, x: a.x, y: a.y, battle: a.battle ?? null, thrust: a.thrust ?? null, zoc: r1(zocOf(a)), troops: seen ? r0(a.troops) : approx(a.troops, 5), tanks: seen ? r0(a.tanks) : approx(a.tanks, 50), gen: { name: a.gen.name }, sea: a.sea ? { to: a.sea.to } : null, attacking: a.attacking, exact: false, seen, pocket: a.pocket ?? null };
   });
+}
+
+// The weather where our army stands, how ready it is for it, and what the gear it lacks would cost
+function armyWeather(s, a) {
+  const e = a.sea ? { kind: null, sev: 0, prep: 1, exposure: 0 } : climateExposure(s, a);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  return {
+    kind: e.kind, sev: r2(e.sev), prep: r2(e.prep), exposure: r2(e.exposure), lost: r1(a.climateLost ?? 0),
+    kit: Object.fromEntries(Object.keys(KITS).map((k) => [k, { share: r2(Math.min(1, (a.kit?.[k] ?? 0) / Math.max(1, a.troops))), cost: Math.round(kitCost(s, a, k) * 10000) / 10000 }])),
+  };
 }
 
 // What our satellites and spies tell us about a foreign fleet: its exact size if a satellite is over it or our spies

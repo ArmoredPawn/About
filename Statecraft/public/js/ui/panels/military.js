@@ -3,7 +3,7 @@
 
 import { h, flag, money, nationName, regionName, troops, bar, num } from '../dom.js';
 import { BUILD, lineProblem, hasLine, LINE_SETUP } from '../../engine/economy.js';
-import { TRAITS, AGGRESSION, MIN_ARMY, draftCost } from '../../engine/military.js';
+import { TRAITS, AGGRESSION, MIN_ARMY, draftCost, KITS } from '../../engine/military.js';
 import { BARRELS } from '../../engine/core.js';
 import { CAPITALS } from '../map.js';
 import { GEO, ORDER } from '../../engine/data/geo.js';
@@ -168,6 +168,7 @@ export function armyCard(ctx, a, compact = false) {
       a.breakthrough != null ? h('span.faint', { title: 'How well it breaks through a line and runs on behind it: tanks per thousand men, land-warfare research and our doctrine. A high-breakthrough army attacking at good odds tears through faster, bypasses garrisons and keeps its momentum.' }, ` · breakthrough ${Math.round(a.breakthrough * 100)}`) : null) : null,
     a.pocket && !a.sea ? pocketBlock(ctx, a) : null,
     strengthRow(a),
+    weatherBlock(ctx, a),
     h('div.meta', { style: { color: 'var(--ink)' } }, a.status),
     a.fuel ? h('div.meta', { title: 'Oil burned each week. Fighting burns the most (tanks, trucks, generators); holding a province very little. Without the oil, tanks stall and the army slows to a crawl.' },
       `⛽ ${barrels(a.fuel.now)} of oil a week now`, h('span.faint', ` · holding ${barrels(a.fuel.hold)}, marching ${barrels(a.fuel.march)}, fighting ${barrels(a.fuel.fight)}`)) : null,
@@ -222,6 +223,28 @@ export function suppliesBlock(ctx, a, mine) {
     l.abroad ? h('div.meta', { class: l.cut ? 'bad' : '' },
       l.cut ? `✂ Supply line cut by ${nationName(s, l.cut.by)}${mine ? (l.broke ? `: we can't afford to rebuild it (${money(l.repair)}); engineers try again each week` : `: being rebuilt (${money(l.repair)} from the military budget)`) : ''}.`
         : `🚚 Supply line back home: ${money(l.cost)} a week${mine ? ' from the military budget' : ''}.`) : null);
+}
+
+// The weather where it stands, how ready it is, and the winter or desert gear we can buy it before (or after) we
+// send it somewhere cold or hot
+function weatherBlock(ctx, a) {
+  const w = a.weather;
+  if (!w) return null;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const here = w.kind ? `${KITS[w.kind].icon} ${w.kind === 'winter' ? 'Winter' : 'Scorching heat'} here (${w.sev >= 0.66 ? 'severe' : w.sev >= 0.33 ? 'harsh' : 'mild'})` : 'No harsh weather here now';
+  const hurt = w.exposure >= 0.02;
+  return h('div', { onclick: (e) => e.stopPropagation() },
+    h('div.meta', { class: hurt ? 'bad' : '', title: 'Armies on their own soil are used to its weather. Abroad, they are as ready as their own country\'s climate has made them, unless they are issued the gear. Unready armies in harsh cold or heat fight up to 40% worse, march up to 30% slower and lose up to 2% of their men a week.' },
+      here, w.kind ? ` · ready ${pct(w.prep)}` : '',
+      hurt ? `: fights ${pct(0.4 * w.exposure)} worse, marches ${pct(0.3 * w.exposure)} slower, loses about ${(2 * w.exposure).toFixed(1)}% of its men a week` : '',
+      w.lost >= 0.5 ? h('span.faint', ` · ${troops(w.lost)} lost to the weather so far`) : null),
+    h('div.row.gap.small', { style: { marginTop: '4px', flexWrap: 'wrap' } },
+      Object.entries(KITS).map(([k, kit]) => {
+        const g = w.kit?.[k] ?? { share: 0, cost: 0 };
+        if (g.share >= 0.999 || g.cost <= 0) return h('span.faint', { title: kit.note }, `${kit.icon} ${kit.name}: every man equipped`);
+        return h('button.btn.small.ghost', { title: `${kit.note} Every man in the army gets it now${g.share > 0 ? ` (${pct(g.share)} already have it; new men don't)` : ''}.`, onclick: () => ctx.send({ type: 'armyEquip', id: a.id, kind: k }) },
+          `${kit.icon} Buy ${kit.name.toLowerCase()} (${money(g.cost)})`);
+      })));
 }
 
 // What the fighting has cost it: an army fights as the men it has, nothing else. Its losses since it was formed
