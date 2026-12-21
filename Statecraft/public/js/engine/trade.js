@@ -10,7 +10,7 @@ import { CHOKEPOINTS } from './data/world.js';
 
 // Who hears of a secret trade or a sinking (cargo.js fills these in: importing it here would load the navy before
 // this module, which the navy needs)
-export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null, gasBySea: null };
+export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null, gasBySea: null, canSeeCargo: null };
 // Can gas go by sea between these two (LNG terminals at both ends)? energy.js answers; without it, yes
 export const lngOk = (s, from, to) => cargoHooks.gasBySea?.(s, from, to) ?? true;
 import { STOCK_WEEKS } from './setup.js';
@@ -941,7 +941,11 @@ function logCargo(s, id, x) {
 function logTrade(s, sh, status, by = null, where = null) {
   for (const [id, c] of Object.entries(s.countries)) {
     if (!c.human) continue;
-    const known = id === sh.seller || id === sh.buyer || sh.exposed || !(sh.covert || sh.secret) || sh.discovered?.[id];
+    const known = id === by
+      || Boolean(sh.discovered?.[id])
+      || (cargoHooks.canSeeCargo
+        ? cargoHooks.canSeeCargo(s, id, sh)
+        : (id === sh.seller || id === sh.buyer || sh.exposed || !(sh.covert || sh.secret)));
     if (!known) continue;
     const L = (c.ledger ??= { weeks: [], lost: [] });
     L.tradeLog ??= [];
@@ -1197,7 +1201,7 @@ function stop(s, sh, by, how, where, at = null) {
   const taker = nation(s, by);
   if (seized && taker) taker.stock[sh.res] = (taker.stock[sh.res] ?? 0) + sh.qty;
   const verb = seized ? 'seized' : 'sank';
-  logTrade(s, sh, verb, by, where);
+  logTrade(s, sh, seized ? 'seized' : 'sunk', by, where);
   news(s, `${nameOf(s, by)} ${verb} a cargo of ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}.`, 'trade', [by, sh.seller, sh.buyer]);
   alert(s, sh.seller, `${nameOf(s, by)} ${verb} your shipment of ${what} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}. The cargo is lost.`, 'bad', sea);
   alert(s, sh.buyer, `${nameOf(s, by)} ${verb} the shipment of ${what} from ${nameOf(s, sh.seller)} to us${where ? ` ${where}` : ''}.${sh.deal ? '' : ' Our payment was refunded.'}`, 'bad', sea);
@@ -1216,7 +1220,6 @@ function stop(s, sh, by, how, where, at = null) {
   if (!seized) cargoHooks.sinkWitnesses?.(s, sh, by, where, at);
   for (const id of [sh.buyer, sh.seller]) logCargo(s, id, { res: sh.res, qty: sh.qty, by, how: seized ? 'seized' : 'sunk', from: sh.seller, to: sh.buyer, deal: Boolean(sh.deal), value: sh.cost || sh.payment || 0, where: where ?? null });
   sh.done = true;
-  logTrade(s, sh, 'delivered');
 }
 
 /* ---------- Straits: closing, tolls, policies and patrols ---------- */
@@ -1355,6 +1358,7 @@ function deliver(s, sh) {
   } else book(s, sh.seller, 'exSell', paid, sh.res, -sh.qty);
   if (seller) seller.treasury += paid;
   sh.done = true;
+  logTrade(s, sh, 'delivered');
   if (s.countries[sh.buyer]?.human) alert(s, sh.buyer, `Delivered: ${fmtQty(sh.res, sh.qty)} of ${RESOURCE_INFO[sh.res].name.toLowerCase()} from ${nameOf(s, sh.seller)}.`, 'good');
 }
 

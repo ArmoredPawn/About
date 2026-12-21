@@ -395,6 +395,7 @@ function told(s, c, seller, buyer, res, covert, deal) {
 }
 
 cargoHooks.secretTradeFound = (...a) => secretTradeFound(...a);
+cargoHooks.canSeeCargo = (...a) => canSeeCargo(...a);
 
 // Every week: neutral spies who have newly settled in inside a country trading in secret find out about it
 export function cargoTick(s) {

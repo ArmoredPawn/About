@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
 import { startWar, propose } from '../public/js/engine/diplomacy.js';
-import { ship } from '../public/js/engine/trade.js';
+import { ship, stopShipment, tradeTick } from '../public/js/engine/trade.js';
 import { createArmy, abroad, capture, lineRepairCost, militaryTick } from '../public/js/engine/military.js';
 import { provinceCell, cellXY, clearProvince } from '../public/js/engine/land.js';
 import { planDealRoute, canSeeCargo, MAX_CHECKPOINTS } from '../public/js/engine/cargo.js';
@@ -376,4 +376,54 @@ test('an alliance with one other country in one step: founded only when they acc
   assert.deepEqual(al.members, ['usa', 'can']);
   assert.ok(al.secret && al.kind === 'military');
   assert.match(g.command('usa', { type: 'propose', to: 'can', kind: 'pact', terms: { kind: 'military' } }), /already in a military alliance/);
+});
+
+test('trade log records deliveries once, stops once without delivered, and includes private trades discovered by spies, satellites, or sightings', () => {
+  const g = game(47, 'usa', 'jpn', 'fra', 'ind', 'bra', 'deu');
+  const s = g.s;
+  for (const id of ['fra', 'ind', 'bra', 'deu']) s.countries[id].space.sats.spy = 0;
+
+  // 1. Public cargo delivered: logged once as delivered for every human leader
+  const pub = ship(s, { seller: 'usa', buyer: 'jpn', res: 'food', qty: 2, cost: 1, route: { mode: 'sea', weeks: 1, straits: [], transit: [] } });
+  tradeTick(s);
+  for (const id of ['usa', 'jpn', 'deu']) {
+    const entries = (s.countries[id].ledger?.tradeLog ?? []).filter((x) => x.from === 'usa' && x.to === 'jpn' && x.res === 'food' && x.qty === 2);
+    assert.equal(entries.length, 1, `${id} sees the public delivery once`);
+    assert.equal(entries[0].status, 'delivered');
+    assert.equal(entries[0].private, false);
+  }
+  assert.ok(pub.done);
+
+  // 2. Stopped cargo: logged once as sunk (by attacker), NOT also as delivered
+  const hit = ship(s, { seller: 'usa', buyer: 'jpn', res: 'iron', qty: 3, cost: 1, route: { mode: 'sea', weeks: 2, straits: [], transit: [] } });
+  stopShipment(s, hit, 'bra', 'sink', 'in the Atlantic');
+  for (const id of ['usa', 'jpn', 'bra', 'deu']) {
+    const entries = (s.countries[id].ledger?.tradeLog ?? []).filter((x) => x.from === 'usa' && x.to === 'jpn' && x.res === 'iron' && x.qty === 3);
+    assert.equal(entries.length, 1, `${id} sees the sunk cargo only once`);
+    assert.equal(entries[0].status, 'sunk');
+    assert.equal(entries[0].by, 'bra');
+  }
+
+  // 3. Private cargo discovered via spies, satellite, and sighting (hidden from outsider)
+  plant(s, 'fra', 'usa');
+  s.countries.ind.space.sats.spy = 1;
+  const priv = ship(s, { seller: 'usa', buyer: 'jpn', res: 'oil', qty: 4, cost: 1, secret: true, route: { mode: 'sea', weeks: 1, straits: [], transit: [] } });
+  priv.sighted = { bra: s.week };
+  tradeTick(s);
+  for (const id of ['usa', 'jpn', 'fra', 'ind', 'bra']) {
+    const entries = (s.countries[id].ledger?.tradeLog ?? []).filter((x) => x.from === 'usa' && x.to === 'jpn' && x.res === 'oil' && x.qty === 4);
+    assert.equal(entries.length, 1, `${id} logs the private delivery it knows about`);
+    assert.equal(entries[0].status, 'delivered');
+    assert.equal(entries[0].private, true);
+  }
+  const outsiderEntries = (s.countries.deu.ledger?.tradeLog ?? []).filter((x) => x.from === 'usa' && x.to === 'jpn' && x.res === 'oil' && x.qty === 4);
+  assert.equal(outsiderEntries.length, 0, 'outsider without intel does not log the private delivery');
+
+  // 4. Private cargo seized by a third party is logged for the attacker too
+  const privStop = ship(s, { seller: 'usa', buyer: 'jpn', res: 'gas', qty: 5, cost: 1, covert: true, route: { mode: 'sea', weeks: 2, straits: [], transit: [] } });
+  stopShipment(s, privStop, 'deu', 'seize', 'on the high seas');
+  const attackerEntries = (s.countries.deu.ledger?.tradeLog ?? []).filter((x) => x.from === 'usa' && x.to === 'jpn' && x.res === 'gas' && x.qty === 5);
+  assert.equal(attackerEntries.length, 1, 'attacker logs the covert cargo it seized');
+  assert.equal(attackerEntries[0].status, 'seized');
+  assert.equal(attackerEntries[0].by, 'deu');
 });
