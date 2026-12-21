@@ -97,6 +97,7 @@ const ctx = {
   rerender: () => renderPanel(true),
   go(tab, sub) { app.tab = tab; if (sub) app.subs[tab] = sub; if (tab !== 'diplomacy') app.ui.dossier = null; openPanel(); renderRail(); renderPanel(true); },
   openCountry(id) { app.ui.dossier = id; ctx.go('diplomacy'); },
+  openDecision(id) { openDecision(ctx, id); },
   openRegion(id, focus) { selectRegion(id); if (focus) map.focus([id]); },
   closeUp(id) { if (app.ui.view === 'strategic') { app.ui.view = 'auto'; map.setView('auto'); } map.closeUp(id); renderMapTools(); },
   focusCountry(id) {
@@ -204,7 +205,7 @@ const ctx = {
   target(opts) {
     if (!opts.keep) closeInspector();
     map.startTargeting(opts);
-    $('target-bar').replaceChildren(h('span', opts.text), opts.extra ?? '', h('button.btn.small', { onclick: () => { opts.onCancel?.(); ctx.endTarget(); } }, 'Cancel'));
+    $('target-bar').replaceChildren(h('span.command-mark', 'TARGET'), h('span.command-copy', opts.text), opts.extra ?? '', h('button.btn.small', { onclick: () => { opts.onCancel?.(); ctx.endTarget(); } }, 'Cancel'));
     $('target-bar').hidden = false;
     if (window.matchMedia('(max-width: 900px)').matches) closePanel();
   },
@@ -531,8 +532,11 @@ function renderRail() {
     spies: s?.you ? (s.you.reports ?? []).filter((r) => (r.act === 'plan' && !r.used && r.w >= s.week - 8) || r.w >= s.week - 1).length : 0,
   };
   const panelOpen = !$('game').classList.contains('panel-closed');
-  $('rail').replaceChildren(...TABS.map(([id, label, icon]) => {
-    const b = h('button', { 'aria-current': String(panelOpen && app.tab === id), title: label, onclick: () => {
+  const mobile = window.matchMedia('(max-width: 900px)').matches;
+  const mobileTabs = mobile ? [...TABS.slice(0, 4), ...(TABS.slice(4).some(([id]) => id === app.tab) ? [TABS.find(([id]) => id === app.tab)] : [])] : TABS;
+  const visible = [...new Map(mobileTabs.filter(Boolean).map((x) => [x[0], x])).values()];
+  $('rail').replaceChildren(...visible.map(([id, label, icon]) => {
+    const b = h('button', { 'aria-current': String(panelOpen && app.tab === id), title: `${label}: ${tabHint(id)}`, 'aria-label': `${label}: ${tabHint(id)}`, onclick: () => {
       if (app.tab === id && panelOpen) closePanel();
       else { app.tab = id; if (id === 'diplomacy') app.ui.dossier = app.ui.dossier ?? null; openPanel(); renderPanel(true); }
       renderRail();
@@ -541,8 +545,11 @@ function renderRail() {
     b.append(label);
     if (badges[id]) b.append(h('span.badge', String(badges[id])));
     return b;
-  }), h('div.spacer'));
+  }), mobile ? h('button.rail-more', { 'aria-expanded': String(Boolean(app.ui.moreOpen)), onclick: () => { app.ui.moreOpen = !app.ui.moreOpen; renderRail(); } }, 'More⌄') : h('div.spacer'),
+  mobile && app.ui.moreOpen ? h('div.rail-menu', TABS.filter(([id]) => !visible.some((x) => x[0] === id)).map(([id, label]) => h('button', { onclick: () => { app.ui.moreOpen = false; app.tab = id; openPanel(); renderPanel(true); renderRail(); } }, label))) : null);
 }
+
+function tabHint(id) { return ({ overview: 'Briefing and national priorities', government: 'Public policy, elections and internal affairs', economy: 'Budget, resources and trade', market: 'Resource exchange', military: 'Forces, deployments and wars', diplomacy: 'Countries, treaties and negotiations', spies: 'Intelligence and covert operations', research: 'Technology and national programmes', news: 'Recent events and reports', world: 'Global systems and crises' })[id] ?? id; }
 
 function openPanel() { $('game').classList.remove('panel-closed'); }
 function closePanel() { $('game').classList.add('panel-closed'); renderRail(); }
@@ -552,6 +559,9 @@ function renderPanel(force = false) {
   if (app.panelBusy && !force) { app.panelDirty = true; return; }
   const body = $('panel-body');
   const scroll = body.scrollTop;
+  const active = document.activeElement;
+  const focusKey = active && body.contains(active) ? active.getAttribute('aria-label') ?? active.name ?? active.id : null;
+  const selection = active && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd] : null;
   const tab = TABS.find(([id]) => id === app.tab) ?? TABS[0];
   let content;
   try {
@@ -560,7 +570,9 @@ function renderPanel(force = false) {
     console.error(err);
     content = h('div.warning.bad', `Something went wrong drawing this panel: ${err.message}`);
   }
+  if (app.tab !== 'overview') content.prepend?.(h('p.panel-guidance', tabHint(app.tab) + '. Use this section to review the current situation and make related decisions.'));
   body.replaceChildren(content);
+  if (focusKey) { const replacement = [...body.querySelectorAll('input,select,textarea,button')].find((el) => (el.getAttribute('aria-label') ?? el.name ?? el.id) === focusKey); if (replacement) { replacement.focus({ preventScroll: true }); if (selection && replacement.setSelectionRange) replacement.setSelectionRange(...selection); } }
   body.scrollTop = force ? 0 : scroll;
   if (force && app.lastTab === app.tab && app.lastSub === app.subs[app.tab]) body.scrollTop = scroll;
   app.lastTab = app.tab;
@@ -609,7 +621,8 @@ function renderMapTools() {
     'aria-pressed': String(app.ui.view === k),
     onclick: () => { app.ui.view = k; map.setView(k); renderMapTools(); },
   }, label)));
-  $('map-tools').replaceChildren(views, seg, sel ?? '', layers);
+  const compact = h('button.map-options-toggle', { 'aria-expanded': String(Boolean(app.ui.mapOptions)), onclick: () => { app.ui.mapOptions = !app.ui.mapOptions; renderMapTools(); } }, app.ui.mapOptions ? 'Map options −' : 'Map options +');
+  $('map-tools').replaceChildren(compact, ...(app.ui.mapOptions ? [views, seg, sel ?? '', layers] : [views, seg, sel ?? '']));
   placeLegend();
   const legend = [];
   const item = (color, text, hatch) => h('div.row', h('span.swatch', { style: { background: hatch ? `repeating-linear-gradient(45deg, ${color} 0 2px, transparent 2px 4px)` : color } }), text);
@@ -622,7 +635,10 @@ function renderMapTools() {
   if (mode === 'relations') legend.push(item('#4cc38a', 'Friendly toward you'), item('#e5484d', 'Hostile toward you'));
   if (mode === 'climate') legend.push(item('#e0662f', 'Most exposed to heat, drought, floods and wildfires'), item('#2b3a4a', 'Least exposed'), h('div.faint', 'Damage grows as the world warms (World → Climate)'));
   if (mode === 'loyalty') legend.push(item('#3fae6e', 'Loyal to whoever rules it'), item('#c9a227', 'Restless'), item('#c23b3b', 'Hostile: uprisings and partisans likely'), item('#5a3b3b', 'Darker: a conquered people under foreign rule'));
-  $('legend').replaceChildren(...legend);
+  const legendEl = $('legend');
+  legendEl.hidden = false;
+  const collapsed = Boolean(app.ui.legendCollapsed);
+  legendEl.replaceChildren(h('button.legend-toggle', { 'aria-expanded': String(!collapsed), onclick: () => { app.ui.legendCollapsed = !app.ui.legendCollapsed; renderMapTools(); } }, collapsed ? 'Map key +' : 'Map key −'), ...(collapsed ? [] : legend));
 }
 
 function selectRegion(id) {

@@ -283,6 +283,11 @@ async function submit(ctx, r, book, d, qty) {
   const info = RESOURCE_INFO[r];
   const what = info.name.toLowerCase();
   if (d.how === 'order') {
+    const locked = d.side === 'buy' ? qty * priceOf(r, d.idx) : 0;
+    if (!(await confirmBox(`${d.side === 'buy' ? 'Place bid' : 'Place offer'} for ${what}?`, h('div.stack',
+      h('p', `${fmtQty(r, qty)} ${what} at index ${d.idx}.`),
+      d.side === 'buy' ? h('p', `Up to ${money(locked)} will be held from reserves until the bid fills or is cancelled.`) : h('p', `Up to ${fmtQty(r, qty)} will be committed from current reserves.`),
+      h('p.small.muted', 'The order enters the public book unless you chose private. Any crossing quantity trades immediately; the remainder waits under Our orders.')), { ok: d.side === 'buy' ? 'Place bid' : 'Place offer' }))) return;
     const err = await ctx.send({ type: 'marketOrder', side: d.side === 'buy' ? 'bid' : 'ask', res: r, qty, price: priceOf(r, d.idx), private: d.quiet, covert: d.covert, weeks: d.weeks });
     if (!err) ctx.toast(`${d.side === 'buy' ? 'Bid' : 'Offer'} placed: ${fmtQty(r, qty)} of ${what} at ${d.idx}${d.quiet ? ', anonymously' : ''}. Anything that crossed has traded; the rest waits under Our orders.`, 'good');
     return;

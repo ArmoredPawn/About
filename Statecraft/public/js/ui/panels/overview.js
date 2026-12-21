@@ -17,6 +17,7 @@ export function overview(ctx) {
 
   return h('div',
     h('div.panel-title', h('div.row.gap', flag(s.me, true), h('div', h('h2', c.name), h('div.muted.small', `${c.title} ${ctx.myName} · ${govName(c.gov)}`))), h('span.chip.accent', `#${rank?.rank ?? '—'} power`)),
+    h('p.panel-guidance', 'National briefing: review urgent decisions and risks first, then use the tabs for detailed policy controls.'),
     me.exile ? h('div.warning.bad', 'Your government is in exile. You can still talk to other leaders.') : null,
     h('div.section',
       h('h3', 'State of the nation'),
