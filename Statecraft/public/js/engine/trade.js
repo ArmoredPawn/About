@@ -938,6 +938,18 @@ function logCargo(s, id, x) {
   if (L.lost.length > LOST_KEEP) L.lost.splice(0, L.lost.length - LOST_KEEP);
 }
 
+function logTrade(s, sh, status, by = null, where = null) {
+  for (const [id, c] of Object.entries(s.countries)) {
+    if (!c.human) continue;
+    const known = id === sh.seller || id === sh.buyer || sh.exposed || !(sh.covert || sh.secret) || sh.discovered?.[id];
+    if (!known) continue;
+    const L = (c.ledger ??= { weeks: [], lost: [] });
+    L.tradeLog ??= [];
+    L.tradeLog.push({ w: s.week, from: sh.seller, to: sh.buyer, res: sh.res, qty: sh.qty, private: Boolean(sh.covert || sh.secret), status, by, where });
+    if (L.tradeLog.length > 100) L.tradeLog.splice(0, L.tradeLog.length - 100);
+  }
+}
+
 
 /* ---------- Computer-run traders with a purpose ---------- */
 
@@ -1103,6 +1115,7 @@ export function ship(s, { seller, buyer, res, qty, cost, covert = false, secret 
     id: nextId(s, 'sh'), seller, buyer, res, qty, cost, covert, secret, exposed, deal, payment, mode: route.mode, straits: route.straits, transit: route.transit,
     left: route.weeks, total: route.weeks, since: s.week, path, quoted: route.weeks,
   };
+  sh.discovered = {};
   s.shipments.push(sh);
   // A private purchase (or one around sanctions) is a secret: neutral spies inside either country may give it away
   if ((covert || secret) && !deal) cargoHooks.secretTradeFound?.(s, { seller, buyer, res, sh: sh.id });
@@ -1184,6 +1197,7 @@ function stop(s, sh, by, how, where, at = null) {
   const taker = nation(s, by);
   if (seized && taker) taker.stock[sh.res] = (taker.stock[sh.res] ?? 0) + sh.qty;
   const verb = seized ? 'seized' : 'sank';
+  logTrade(s, sh, verb, by, where);
   news(s, `${nameOf(s, by)} ${verb} a cargo of ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}.`, 'trade', [by, sh.seller, sh.buyer]);
   alert(s, sh.seller, `${nameOf(s, by)} ${verb} your shipment of ${what} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}. The cargo is lost.`, 'bad', sea);
   alert(s, sh.buyer, `${nameOf(s, by)} ${verb} the shipment of ${what} from ${nameOf(s, sh.seller)} to us${where ? ` ${where}` : ''}.${sh.deal ? '' : ' Our payment was refunded.'}`, 'bad', sea);
@@ -1202,6 +1216,7 @@ function stop(s, sh, by, how, where, at = null) {
   if (!seized) cargoHooks.sinkWitnesses?.(s, sh, by, where, at);
   for (const id of [sh.buyer, sh.seller]) logCargo(s, id, { res: sh.res, qty: sh.qty, by, how: seized ? 'seized' : 'sunk', from: sh.seller, to: sh.buyer, deal: Boolean(sh.deal), value: sh.cost || sh.payment || 0, where: where ?? null });
   sh.done = true;
+  logTrade(s, sh, 'delivered');
 }
 
 /* ---------- Straits: closing, tolls, policies and patrols ---------- */

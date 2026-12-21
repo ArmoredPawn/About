@@ -588,6 +588,7 @@ function ships(ctx) {
   const allies = new Set(s.alliances.filter((a) => a.kind === 'military' && a.members.includes(s.me)).flatMap((a) => a.members));
   // Other countries' cargoes, leaving out the trickles worth less than $10M
   const others = all.filter((x) => x.buyer !== s.me && x.seller !== s.me && (x.cost ?? 0) >= 0.01);
+  const ledgerLog = [...(me.ledger?.tradeLog ?? [])].reverse();
   const enemies = new Set(s.wars.filter((w) => w.a === s.me || w.b === s.me).map((w) => (w.a === s.me ? w.b : w.a)));
   others.sort((a, b) => (enemies.has(b.buyer) || enemies.has(b.seller)) - (enemies.has(a.buyer) || enemies.has(a.seller)) || b.cost - a.cost);
   const card = (x, canStop) => h('div.item',
@@ -615,6 +616,9 @@ function ships(ctx) {
   return h('div',
     h('div.section', h('h3', 'Our cargoes'), mine.length ? h('div.list', mine.map((x) => card(x, false))) : h('div.empty', 'Nothing in transit. Buy something on the Exchange.')),
     h('div.section', h('h3', 'Shipping lanes'),
+      h('div.section', h('h3', `Trade log${ledgerLog.length ? ` (${ledgerLog.length})` : ''}`), ledgerLog.length ? h('div.list', ledgerLog.slice(0, 40).map((x) => h('div.item',
+        h('div.item-head', resDot(x.res), h('span.name', `${nationName(s, x.from)} → ${nationName(s, x.to)}`), h('span.chip', x.private ? 'discovered private' : 'public'), h('span.muted.small', { style: { marginLeft: 'auto' } }, `wk ${x.w}`)),
+        h('div.meta', `${fmtQty(x.res, x.qty)} ${RESOURCE_INFO[x.res].name.toLowerCase()} · ${x.status}${x.by ? ` by ${nationName(s, x.by)}` : ''}${x.where ? ` ${x.where}` : ''}`)))) : h('div.empty.small', 'Seen public and discovered private shipments will appear here.')),
       h('div.how-it-works',
         h('div', h('b', 'How stopping a cargo works')),
         h('ol',
