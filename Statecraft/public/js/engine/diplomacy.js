@@ -13,6 +13,7 @@ import { REGION_NAMES } from './names.js';
 import {
   P5, clamp, news, alert, nameOf, nation, isMinor, alive, atWar, allied, enemiesOf, alliancesOf, treaty, rel, addRel,
   setRel, nextId, money, warBetween, warCaseMade, warCasePending,
+  chronicle,
 } from './core.js';
 import { orderArmy, blockers, route, freeForces } from './military.js';
 
@@ -85,6 +86,7 @@ export function declareWar(s, c, target, goal = 'conquest', { leaveShared = fals
 export function startWar(s, a, b, goal = 'conquest') {
   if (atWar(s, a, b)) return;
   s.wars.push({ id: nextId(s, 'w'), a, b, since: s.week, goal, lossA: 0, lossB: 0 });
+  chronicle(s, [a, b], `${nameOf(s, a)} went to war with ${nameOf(s, b)}${goal === 'defence' ? ', honouring an alliance' : goal === 'alliance' ? ', alongside an ally' : ''}.`, 'war');
   addRel(s, a, b, -60);
   for (const p of Object.values(s.proposals)) {
     if ((p.from === a && p.to === b) || (p.from === b && p.to === a)) delete s.proposals[p.id];
@@ -202,6 +204,7 @@ export function makePeace(s, a, b, terms = {}) {
   if (terms.armistice) parts.push('freezing the front line');
   if (terms.regime) parts.push(`with a new government for ${nameOf(s, terms.regime)}`);
   news(s, `${nameOf(s, a)} and ${nameOf(s, b)} sign ${terms.armistice ? 'an armistice' : 'a peace treaty'}${parts.length ? `, ${parts.join(', ')}` : ''}.`, 'peace', [a, b]);
+  chronicle(s, [a, b], `${terms.armistice ? 'Armistice' : 'Peace'} between ${nameOf(s, a)} and ${nameOf(s, b)}${parts.length ? `, ${parts.join(', ')}` : ''}.`, 'peace');
 }
 
 /* ---------- Proposals ---------- */
@@ -499,6 +502,7 @@ export function respond(s, cid, id, accept, { price } = {}) {
       const al = s.alliances[t.alliance];
       if (!al) break;
       al.members.push(p.to);
+      chronicle(s, al.members, `${to} joined ${al.name}${al.secret ? ' (in secret)' : ''}.`, 'treaty');
       for (const m of al.members) if (m !== p.to) addRel(s, m, p.to, 20);
       if (al.secret) for (const m of al.members) alert(s, m, `${to} has secretly joined ${al.name}.`, 'good');
       else news(s, `${to} joins ${al.name}.`, 'diplomacy', [p.to]);
@@ -511,6 +515,7 @@ export function respond(s, cid, id, accept, { price } = {}) {
       const id = nextId(s, 'al');
       s.alliances[id] = { id, name, kind: t.kind, members: [p.from, p.to], founder: p.from, since: s.week, secret: Boolean(t.secret) };
       addRel(s, p.from, p.to, 20);
+      chronicle(s, [p.from, p.to], `${from} and ${to} founded ${name}, ${t.kind === 'military' ? 'a military alliance' : 'a trade bloc'}${t.secret ? ' (in secret)' : ''}.`, 'treaty');
       if (t.secret) for (const m of [p.from, p.to]) alert(s, m, `${name} is founded in secret. Only its members, and spies inside them, will know.`, 'good');
       else news(s, `${from} and ${to} form ${t.kind === 'military' ? 'a military alliance' : 'a trade bloc'}: ${name}.`, 'diplomacy', [p.from, p.to]);
       break;
@@ -553,6 +558,7 @@ function signPact(s, kind, a, b, secret, quiet = false) {
   const pact = { id: nextId(s, 't'), kind, a, b, since: s.week, until: s.week + 99999, secret };
   s.treaties.push(pact);
   addRel(s, a, b, kind === 'fta' ? 12 : 8);
+  chronicle(s, [a, b], `${nameOf(s, a)} and ${nameOf(s, b)} signed ${kind === 'fta' ? 'a free trade agreement' : kind === 'nap' ? 'a non-aggression pact' : 'a military access agreement'}${secret ? ' (in secret)' : ''}.`, 'treaty');
   // A secret one makes no headlines: only spies inside either country find out (and neutral ones may tell)
   if (pact.secret) secretPactFound(s, pact);
   else if (!quiet && !(kind === 'fta' && s.countries[a]?.minor && s.countries[b]?.minor)) {

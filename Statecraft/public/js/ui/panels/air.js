@@ -153,6 +153,7 @@ export function airOps(ctx, enemies) {
     return h('div.item.clickable', { onclick: () => ctx.openRegion(o.region, true) },
       h('div.item-head', h('span.pick-icon.small', ICON[o.mission ?? 'strategic']), h('span.name', regionName(o.region)), flag(holder), h('span.chip', d.short), h('span.mono.small', { style: { marginLeft: 'auto' } }, `${num(o.aircraft)} aircraft`)),
       h('div.meta', result, total?.lost ? ` Lost: ${Math.round(total.lost)} aircraft.` : ''),
+      last?.weather != null && last.weather < 0.97 ? h('div.meta.warn', { title: 'Snow, low cloud, rain and dust storms ground aircraft and hide targets. Better air research means aircraft that fly in most weather.' }, `🌨 Bad flying weather: ${Math.round((1 - last.weather) * 100)}% of sorties lost to it last week`) : null,
       last ? h('div.row.gap.small', { style: { marginTop: '4px' } }, h('span.muted', 'Air superiority'), h('div.grow', bar((last.eff ?? 0) * 100, 100, last.eff > 0.6 ? 'good' : last.eff > 0.35 ? 'warn' : 'bad')), h('span.mono', `${Math.round((last.eff ?? 0) * 100)}%`)) : null,
       h('div.actions', { onclick: (e) => e.stopPropagation() },
         h('button.btn.small', { onclick: () => airDialog(ctx, o.region) }, 'Change…'),

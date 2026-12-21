@@ -5,7 +5,7 @@ import { RESOURCES } from './data/regions.js';
 import { createState, promoteMinors, calibrateUpkeep } from './setup.js';
 import { allied, nation, isMinor, dateLabel, news, enemiesOf } from './core.js';
 import { marketTick, economyTick, debtRatio, debtLimit, upkeep, blockadeEffect } from './economy.js';
-import { militaryTick, militaryStep, garrisons, marchSpeed, armyFuel, breakthroughOf, airliftCover, pocketsView, zocOf, syncProvinces, armyNeeds, abroad, lineRepairCost, GRACE_WEEKS, climateExposure, kitCost, KITS } from './military.js';
+import { militaryTick, militaryStep, garrisons, marchSpeed, armyFuel, breakthroughOf, airliftCover, pocketsView, zocOf, syncProvinces, armyNeeds, abroad, lineRepairCost, GRACE_WEEKS, climateExposure, kitCost, KITS, mudSlow, airWeather } from './military.js';
 import { hasNetwork, satCovers, spySats, warCaseOf } from './core.js';
 import { occRuns } from './land.js';
 import { initDoctrine, doctrineTick, doctrineView } from './doctrine.js';
@@ -296,6 +296,7 @@ function armyWeather(s, a) {
   const r2 = (v) => Math.round(v * 100) / 100;
   return {
     kind: e.kind, sev: r2(e.sev), prep: r2(e.prep), exposure: r2(e.exposure), lost: r1(a.climateLost ?? 0),
+    mud: a.sea ? 0 : r2(1 - mudSlow(s, a)), air: a.sea ? 1 : r2(airWeather(s, a.owner, a.region)),
     kit: Object.fromEntries(Object.keys(KITS).map((k) => [k, { share: r2(Math.min(1, (a.kit?.[k] ?? 0) / Math.max(1, a.troops))), cost: Math.round(kitCost(s, a, k) * 10000) / 10000 }])),
   };
 }
@@ -518,7 +519,7 @@ function own(s, c) {
     'conscription', 'conscripts', 'security', 'press', 'protests', 'threat', 'draftDrag', 'protestDrag', 'strike', 'civilWar', 'rebels',
     'research', 'range', 'rangeWork', 'counterIntel', 'caught', 'sweepUntil', 'logistics', 'offers', 'tollIncome', 'tollsPaid', 'ledger', 'dead', 'boost', 'warCases', 'blockadeCarriers',
     'refugees', 'refugeeCost', 'refugeesFrom', 'borderClosed', 'railway', 'refitUntil', 'cartelCheat', 'cartelCaught', 'releasing', 'carbonTax', 'carbonEffect', 'carbonRevenue', 'emissions',
-    'fuel', 'fuelShort', 'fuelCrisis', 'lines', 'neglect', 'powerSharing', 'airlifts', 'innovations', 'designs', 'edge', 'vehicles', 'armyNeeds',
+    'fuel', 'fuelShort', 'fuelCrisis', 'lines', 'neglect', 'powerSharing', 'airlifts', 'innovations', 'designs', 'edge', 'vehicles', 'armyNeeds', 'story', 'annals',
   ]);
   out.spies = Object.fromEntries(Object.entries(c.spies ?? {}).map(([k, n]) => [k, { agents: n.agents, since: n.since }]));
   out.reports = (c.reports ?? []).slice(-120).map(({ turned, ...r }) => r);

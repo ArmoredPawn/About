@@ -3,7 +3,7 @@
 
 import { h, flag, money, nationName, regionName, troops, bar, num } from '../dom.js';
 import { BUILD, lineProblem, hasLine, LINE_SETUP } from '../../engine/economy.js';
-import { TRAITS, AGGRESSION, MIN_ARMY, draftCost, KITS } from '../../engine/military.js';
+import { TRAITS, AGGRESSION, MIN_ARMY, draftCost, KITS, VETERAN_TRAITS, XP_PER_LEVEL } from '../../engine/military.js';
 import { BARRELS } from '../../engine/core.js';
 import { CAPITALS } from '../map.js';
 import { GEO, ORDER } from '../../engine/data/geo.js';
@@ -162,6 +162,7 @@ export function armyCard(ctx, a, compact = false) {
   return h('div.item', { class: compact ? '' : 'clickable', onclick: compact ? null : () => ctx.selectArmy(a.id, true) },
     h('div.item-head', h('span.swatch', { style: { background: 'var(--accent)' } }), h('span.name', a.name), h('span.mono.small', troops(a.troops))),
     h('div.meta', `${a.gen.name} · `, h('span', { title: 'Skill' }, stars), ` · ${trait?.name ?? ''}`, h('span.faint', ` (${trait?.note ?? ''})`)),
+    generalRecord(a.gen),
     h('div.meta', `${a.sea ? 'At sea' : regionName(a.region)} · ${num(a.tanks)} tanks · supply ${Math.round(a.supply * 100)}%`),
     !a.sea && a.op ? h('div.meta', h('b', { class: a.op.kind === 'advance' || a.op.kind === 'attack' ? 'bad' : '' }, { hold: 'Holding', move: 'Marching', advance: 'Advancing', attack: 'Attacking' }[a.op.kind] ?? ''), h('span.faint', { hold: ': defends if attacked, starts no fight', move: ': over our own ground, stopping short of enemy armies', advance: ': takes the ground it crosses and attacks any army in its way', attack: ': going after an enemy army' }[a.op.kind] ?? '')) : null,
     a.speed != null && !a.sea ? h('div.meta', { title: 'Over open plains. Faster with Land warfare and Industry research, more tanks per thousand men, enough oil, and factories that keep up with the war. Hills, forests and mountains slow it; good roads speed it up.' }, `Marches about ${a.speed.toLocaleString('en-US')} km a week`,
@@ -238,6 +239,8 @@ function weatherBlock(ctx, a) {
       here, w.kind ? ` · ready ${pct(w.prep)}` : '',
       hurt ? `: fights ${pct(0.4 * w.exposure)} worse, marches ${pct(0.3 * w.exposure)} slower, loses about ${(2 * w.exposure).toFixed(1)}% of its men a week` : '',
       w.lost >= 0.5 ? h('span.faint', ` · ${troops(w.lost)} lost to the weather so far`) : null),
+    w.mud >= 0.05 ? h('div.meta.warn', { title: 'The spring thaw (March and April) and the autumn rains (October and November) turn the northern plains, marshes and forests to mud. Every army slows, whatever its gear, and tanks and trucks worst of all.' }, `🟫 Mud season: marches ${pct(w.mud)} slower`) : null,
+    w.air != null && w.air < 0.97 ? h('div.meta.warn', { title: 'Snow, low cloud and dust storms ground aircraft. Air research brings aircraft that fly in most weather.' }, `🌨 Poor flying weather: our air power here ${pct(1 - w.air)} weaker`) : null,
     h('div.row.gap.small', { style: { marginTop: '4px', flexWrap: 'wrap' } },
       Object.entries(KITS).map(([k, kit]) => {
         const g = w.kit?.[k] ?? { share: 0, cost: 0 };
@@ -245,6 +248,15 @@ function weatherBlock(ctx, a) {
         return h('button.btn.small.ghost', { title: `${kit.note} Every man in the army gets it now${g.share > 0 ? ` (${pct(g.share)} already have it; new men don't)` : ''}.`, onclick: () => ctx.send({ type: 'armyEquip', id: a.id, kind: k }) },
           `${kit.icon} Buy ${kit.name.toLowerCase()} (${money(g.cost)})`);
       })));
+}
+
+// A general's record: battles won, the traits earned in the field, and how close the next promotion is
+function generalRecord(g) {
+  if (!g || g.xp == null) return null;
+  const into = (g.xp % XP_PER_LEVEL) / XP_PER_LEVEL;
+  return h('div.meta', { title: 'Generals learn from every battle, most from winning. Each promotion either adds a star of skill or teaches a trait from what they fought through most: winter, heat, street fighting, holding a line, attacking or breaking through (up to three).' },
+    h('span', `🎖 ${g.wins ? `${g.wins} victor${g.wins === 1 ? 'y' : 'ies'} · ` : ''}next promotion ${Math.round(into * 100)}%`),
+    ...(g.earned ?? []).map((k) => h('span.chip.accent', { style: { marginLeft: '6px' }, title: VETERAN_TRAITS[k]?.note }, VETERAN_TRAITS[k]?.name ?? k)));
 }
 
 // What the fighting has cost it: an army fights as the men it has, nothing else. Its losses since it was formed

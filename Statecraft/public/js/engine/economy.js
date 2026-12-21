@@ -714,6 +714,14 @@ function history(s, c) {
   if (c.gw.length > 53) c.gw.shift();
   if (c.gw.length > 13) c.growth = (Math.pow(c.gdp / c.gw[c.gw.length - 14], 4) - 1) * 100;
   else c.growth = c.trendNow;
+  // The long view, every quarter, for the timeline and the verdict of history: GDP, approval, provinces held
+  c.annals ??= [];
+  if (s.week % 13 === 0 || !c.annals.length) {
+    let held = 0;
+    for (const r of Object.values(s.regions)) if (r.owner === c.id) held++;
+    c.annals.push([s.week, Math.round(c.gdp), Math.round(c.approval), held]);
+    if (c.annals.length > 400) c.annals.splice(1, 1);
+  }
   if (s.week % 4 === 0) {
     const h = c.history;
     h.gdp.push(Math.round(c.gdp));

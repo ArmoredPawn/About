@@ -6,6 +6,8 @@ import { asPackage, packageBalance, balanceOf, COUNTERABLE, MAX_ROUNDS } from '.
 import { describeProposal, talksLines } from '../describe.js';
 import { decisionCards } from '../decisions.js';
 import { dealDialog } from '../deal-dialog.js';
+import { storyView } from '../story.js';
+import { modal } from '../dialogs.js';
 
 export function overview(ctx) {
   const s = ctx.state;
@@ -40,7 +42,17 @@ export function overview(ctx) {
       h('div.row.between.small', h('span.muted', 'GDP'), h('span', money(me.gdp))), spark(me.history.gdp),
       h('div.row.between.small', { style: { marginTop: '8px' } }, h('span.muted', 'Approval'), h('span', `${Math.round(me.approval)}%`)), spark(me.history.approval, 'var(--good)'),
       h('div.row.between.small', { style: { marginTop: '8px' } }, h('span.muted', 'Inflation'), h('span', pct(me.infl))), spark(me.history.infl, 'var(--warn)')),
+    h('div.section',
+      h('div.row.between', h('h3', 'Our story'), h('button.btn.small', { onclick: () => modal({ title: `${c.name}: our story`, body: storyView(ctx.state), actions: [{ label: 'Close', kind: 'primary' }] }) }, '📜 Full timeline')),
+      latestStory(me)),
   );
+}
+
+// The last few entries of the country's story, newest first
+function latestStory(me) {
+  const list = (me.story ?? []).slice(-3).reverse();
+  if (!list.length) return h('div.muted.small', 'Wars, treaties, conquests and famous generals will be recorded here.');
+  return h('div.list', list.map((e) => h('div.meta', e.text)));
 }
 
 function govName(g) {

@@ -286,7 +286,7 @@ export function climateBase(id, kind) {
   const terrain = TERRAIN_OF[id] ?? MINOR_TERRAIN[id] ?? 'plains';
   if (kind === 'winter') {
     const inland = g.lat > 40 && g.lon > 15 && g.lon < 140 ? 0.2 * clamp((g.lon - 15) / 40, 0, 1) : 0;
-    return clamp((lat - 38) / 27 + inland - (g.coast ? 0.1 : 0) + (terrain === 'mountains' && lat > 28 ? 0.25 : 0), 0, 1);
+    return clamp((lat - 38) / 27 + inland - (g.coast ? 0.1 : 0) + (terrain === 'mountain' && lat > 28 ? 0.25 : 0) + (terrain === 'arctic' ? 0.2 : 0), 0, 1);
   }
   return clamp((1 - Math.abs(lat - 26) / 16) * (terrain === 'desert' ? 1.1 : g.coast ? 0.65 : 0.85), 0, 1);
 }
@@ -302,4 +302,47 @@ export function weatherAt(s, id, week = s.week) {
   const heat = climateBase(id, 'heat') * seasonOf(g.lat, month, 'heat') * (1 + 0.25 * warm);
   if (cold < 0.05 && heat < 0.05) return { kind: null, sev: 0 };
   return cold >= heat ? { kind: 'winter', sev: Math.min(1, cold) } : { kind: 'heat', sev: Math.min(1, heat) };
+}
+
+// The spring thaw and the autumn rains turn the northern plains, marshes and forests to mud (the rasputitsa that
+// stalled the armies of 1941 and 1943): every army slows, whatever its gear, and tanks worst of all. 0 to 1.
+const MUD_SEASON = [0, 0, 0.6, 1, 0.3, 0, 0, 0, 0, 0.8, 0.7, 0];
+const MUD_GROUND = { plains: 0.85, marsh: 1, forest: 0.7, hills: 0.35 };
+export function mudAt(s, id, week = s.week) {
+  const g = GEO[id];
+  if (!g) return 0;
+  const lat = Math.abs(g.lat);
+  const ground = MUD_GROUND[TERRAIN_OF[id] ?? MINOR_TERRAIN[id] ?? 'plains'] ?? 0;
+  if (!ground || lat < 42 || lat > 66) return 0;
+  // Far from the sea the thaw is deepest; the band from Poland to the Urals worst of all
+  const band = clamp((lat - 42) / 8, 0, 1) * (g.coast ? 0.7 : 1);
+  const m = monthOf(week);
+  return ground * band * MUD_SEASON[g.lat < 0 ? (m + 6) % 12 : m];
+}
+
+// Latitude from a point on the map (the projection squeezes the poles, so this goes by known points)
+const LAT_AT_Y = [[0, 85], [134, 60], [260, 40], [398, 20], [525, 0], [655, -20], [787, -40], [919, -70]];
+export function latAtY(y) {
+  for (let i = 1; i < LAT_AT_Y.length; i++) {
+    const [y1, l1] = LAT_AT_Y[i];
+    if (y <= y1) { const [y0, l0] = LAT_AT_Y[i - 1]; return l0 + (l1 - l0) * (y - y0) / (y1 - y0); }
+  }
+  return -70;
+}
+
+// The weather at sea where a fleet is: winter gales in the North Atlantic and North Pacific, the roaring forties,
+// the summer monsoon over the Indian Ocean, typhoons in the western Pacific and hurricanes in the Caribbean.
+// Warming makes the storms stronger. { kind, name, sev } with sev 0 to 1, or null in fair weather.
+export function seaWeather(s, sea, x, y, week = s.week) {
+  const lat = latAtY(y);
+  const m = monthOf(week);
+  const warm = 1 + 0.15 * Math.max(0, (s.climate?.temp ?? START_TEMP) - START_TEMP);
+  const out = [];
+  if ((sea === 'atl' || sea === 'pac') && lat > 38) out.push({ kind: 'gale', name: 'winter gales', sev: (lat > 50 ? 0.75 : 0.5) * [1, 1, 0.5, 0, 0, 0, 0, 0, 0, 0.3, 0.7, 1][m] });
+  if (lat < -40) out.push({ kind: 'gale', name: 'the roaring forties', sev: 0.4 + 0.3 * [0, 0, 0, 0, 0.5, 1, 1, 1, 0.5, 0, 0, 0][m] });
+  if (sea === 'ind' && lat > -5) out.push({ kind: 'monsoon', name: 'the monsoon', sev: 0.6 * [0, 0, 0, 0, 0.3, 1, 1, 1, 0.7, 0, 0, 0][m] });
+  if ((sea === 'eas' || (sea === 'pac' && x > 1500)) && lat > 8 && lat < 35) out.push({ kind: 'typhoon', name: 'typhoon season', sev: 0.6 * [0, 0, 0, 0, 0, 0.3, 0.7, 1, 1, 0.7, 0.3, 0][m] });
+  if (sea === 'atl' && x < 720 && lat > 8 && lat < 35) out.push({ kind: 'hurricane', name: 'hurricane season', sev: 0.6 * [0, 0, 0, 0, 0, 0.2, 0.4, 1, 1, 0.7, 0.2, 0][m] });
+  const worst = out.reduce((a, b) => (b.sev > (a?.sev ?? 0) ? b : a), null);
+  return worst && worst.sev >= 0.05 ? { ...worst, sev: Math.min(1, worst.sev * warm) } : null;
 }

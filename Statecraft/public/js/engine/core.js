@@ -207,6 +207,19 @@ export function alert(s, cid, text, kind = 'info', extra = {}) {
 
 /* ---------- Formatting used in news text ---------- */
 
+// A country's own story: the wars, peace treaties, alliances, conquests and famous generals of its history, kept for
+// the timeline and the verdict at the end
+export const STORY_MAX = 300;
+export function chronicle(s, ids, text, kind = 'info') {
+  for (const id of new Set(ids)) {
+    const c = s.countries[id];
+    if (!c) continue;
+    c.story ??= [];
+    c.story.push({ w: s.week, text, kind });
+    if (c.story.length > STORY_MAX) c.story.splice(0, c.story.length - STORY_MAX);
+  }
+}
+
 export function money(b) {
   if (Math.abs(b) >= 1000) return `$${(b / 1000).toFixed(b >= 10000 ? 1 : 2)} trillion`;
   if (Math.abs(b) >= 1) return `$${b.toFixed(b >= 100 ? 0 : 1)} billion`;

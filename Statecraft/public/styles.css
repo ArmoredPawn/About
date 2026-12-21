@@ -449,6 +449,19 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .podium .card { text-align: center; }
 .podium .card .flag.big { margin: 6px auto; display: block; }
 .final-tables { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
+.verdict { margin-bottom: 16px; text-align: center; }
+.verdict.won { border-color: var(--good); }
+.verdict.lost { border-color: var(--bad); }
+.final-story { margin-bottom: 24px; text-align: left; }
+.story-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.story-chart-card { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px; }
+.story-chart { width: 100%; height: 90px; display: block; margin-top: 4px; }
+.story-counts { flex-wrap: wrap; margin-bottom: 10px; }
+.story-timeline { display: grid; gap: 12px; max-height: 60vh; overflow-y: auto; }
+.story-year h4 { margin: 0 0 6px; font-size: 13px; color: var(--ink-faint); border-bottom: 1px solid var(--line); padding-bottom: 3px; }
+.story-event { display: grid; grid-template-columns: 22px 70px 1fr; gap: 6px; align-items: baseline; padding: 3px 0; font-size: 12.5px; }
+.story-event.k-war .story-icon, .story-event.k-conquest .story-icon { color: var(--bad); }
+.story-event.k-peace .story-icon, .story-event.k-treaty .story-icon { color: var(--good); }
 
 /* ---------- Narrow screens: the panel becomes a sheet over the map ---------- */
 @media (max-width: 900px) {
@@ -484,7 +497,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   .legend:has(.legend-toggle:only-child) { width: auto; }
   .rail-menu { position: absolute; z-index: 20; right: 6px; bottom: 54px; display: grid; min-width: 180px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
   .rail-menu button { width: 100%; padding: 9px 12px; text-align: left; font-size: 12px; }
-  .rail-more { min-width: 56px !important; font-size: 11px !important; }
+  .rail-more { position: relative; min-width: 56px !important; font-size: 11px !important; }
+  .rail-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .menu-badge { background: var(--bad); color: #fff; font-size: 10px; font-weight: 700; border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; }
   .map-hint { font-size: 12px; }
   .toasts { bottom: 72px; left: 16px; }
 }

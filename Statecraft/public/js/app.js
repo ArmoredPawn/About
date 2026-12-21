@@ -11,6 +11,7 @@ import { showRegion, showArmy, showFleet, showCity, closeInspector, airStrike, m
 import { openHelp } from './ui/help.js';
 import { orderDialog, waterOff } from './ui/panels/navy.js';
 import { overview } from './ui/panels/overview.js';
+import { storyView } from './ui/story.js';
 import { economy } from './ui/panels/economy.js';
 import { military } from './ui/panels/military.js';
 import { diplomacy } from './ui/panels/diplomacy.js';
@@ -535,6 +536,8 @@ function renderRail() {
   const mobile = window.matchMedia('(max-width: 900px)').matches;
   const mobileTabs = mobile ? [...TABS.slice(0, 4), ...(TABS.slice(4).some(([id]) => id === app.tab) ? [TABS.find(([id]) => id === app.tab)] : [])] : TABS;
   const visible = [...new Map(mobileTabs.filter(Boolean).map((x) => [x[0], x])).values()];
+  const hidden = TABS.filter(([id]) => !visible.some((x) => x[0] === id));
+  const hiddenAlerts = mobile ? hidden.reduce((n, [id]) => n + (badges[id] ?? 0), 0) : 0;
   $('rail').replaceChildren(...visible.map(([id, label, icon]) => {
     const b = h('button', { 'aria-current': String(panelOpen && app.tab === id), title: `${label}: ${tabHint(id)}`, 'aria-label': `${label}: ${tabHint(id)}`, onclick: () => {
       if (app.tab === id && panelOpen) closePanel();
@@ -545,8 +548,16 @@ function renderRail() {
     b.append(label);
     if (badges[id]) b.append(h('span.badge', String(badges[id])));
     return b;
-  }), mobile ? h('button.rail-more', { 'aria-expanded': String(Boolean(app.ui.moreOpen)), onclick: () => { app.ui.moreOpen = !app.ui.moreOpen; renderRail(); } }, 'More⌄') : h('div.spacer'),
-  ...(mobile && app.ui.moreOpen ? [h('div.rail-menu', TABS.filter(([id]) => !visible.some((x) => x[0] === id)).map(([id, label]) => h('button', { onclick: () => { app.ui.moreOpen = false; app.tab = id; openPanel(); renderPanel(true); renderRail(); } }, label)))] : []));
+  }), mobile ? moreButton(hiddenAlerts) : h('div.spacer'),
+  ...(mobile && app.ui.moreOpen ? [h('div.rail-menu', hidden.map(([id, label]) => h('button', { onclick: () => { app.ui.moreOpen = false; app.tab = id; openPanel(); renderPanel(true); renderRail(); } },
+    h('span', label), badges[id] ? h('span.menu-badge', { 'aria-label': `${badges[id]} needing attention` }, String(badges[id])) : null)))] : []));
+}
+
+// On a phone the tabs that don't fit go under More: its badge counts everything waiting in them
+function moreButton(alerts) {
+  const b = h('button.rail-more', { 'aria-expanded': String(Boolean(app.ui.moreOpen)), 'aria-label': alerts ? `More tabs: ${alerts} needing attention` : 'More tabs', onclick: () => { app.ui.moreOpen = !app.ui.moreOpen; renderRail(); } }, 'More⌄');
+  if (alerts) b.append(h('span.badge', String(alerts)));
+  return b;
 }
 
 function tabHint(id) { return ({ overview: 'Briefing and national priorities', government: 'Public policy, elections and internal affairs', economy: 'Budget, resources and trade', market: 'Resource exchange', military: 'Forces, deployments and wars', diplomacy: 'Countries, treaties and negotiations', spies: 'Intelligence and covert operations', research: 'Technology and national programmes', news: 'Recent events and reports', world: 'Global systems and crises' })[id] ?? id; }
@@ -678,9 +689,24 @@ function renderFinal() {
       table('Most powerful', ranks.slice(0, 8), (r) => r.power.toFixed(1)),
       table('Fastest growing', byGrowth, (r) => pct(r.growth, 1, true)),
       table('Territory gained', byLand, (r) => (r.gained > 0 ? `+${r.gained}` : String(r.gained)))),
+    verdictCard(s, ranks),
+    s.you ? h('div.card.final-story', h('h2', { style: { marginBottom: '10px' } }, `The story of ${nationName(s, s.me)}`), storyView(s, { newestFirst: false })) : null,
   );
   const isHost = app.lobby?.hostId === app.lobby?.you;
   $('final-again').hidden = !isHost && !app.solo;
+}
+
+// The player's own verdict: victory, defeat or a place among the survivors
+function verdictCard(s, ranks) {
+  if (!s.you) return null;
+  const mine = ranks.find((r) => r.id === s.me);
+  const won = s.winner === s.me;
+  const fell = Boolean(s.you.exile);
+  const title = won ? '🏆 Victory' : fell ? '🏳 Defeat' : '🌍 Survived';
+  const text = won ? `${nationName(s, s.me)} rules every province in the world.`
+    : fell ? `Your government fell and went into exile${s.winner ? `; ${nationName(s, s.winner)} went on to rule the world` : ''}.`
+      : `${nationName(s, s.me)} endured to the end, ranked #${mine?.rank ?? '?'} in power with ${mine?.provinces ?? '?'} provinces${mine?.gained ? ` (${mine.gained > 0 ? '+' : ''}${mine.gained} since the start)` : ''}.`;
+  return h('div.card.verdict', { class: won ? 'won' : fell ? 'lost' : '' }, h('h2', title), h('p', text));
 }
 
 /* ---------- Leaving ---------- */

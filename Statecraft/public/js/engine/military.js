@@ -9,7 +9,7 @@ import { TERRAIN } from './data/regions.js';
 import { REGION_NAMES, MINOR_TERRAIN, MINOR_QUALITY } from './names.js';
 import {
   clamp, rand, chance, pick, news, alert as briefing, nameOf, nation, isMinor, atWar, allied, enemiesOf, friendlyGround, fuelCut,
-  onSameSide, addRel, nextId, troopsLabel, alive, money, warsAccepted, rel, warBetween, hasNetwork,
+  onSameSide, addRel, nextId, troopsLabel, alive, money, warsAccepted, rel, warBetween, hasNetwork, chronicle,
 } from './core.js';
 import { navyStep, navyTick, controlAt, PORTS, OFF_COAST, fleetSpeed, seaRoute, KM_PER_PX, mapDistance } from './navy.js';
 import { shippingStep } from './shipping.js';
@@ -26,7 +26,7 @@ import { NATIONS as COUNTRIES } from './data/nations.js';
 import { surpriseFeature } from './terrain.js';
 import { rangeProblem } from './science.js';
 import { edgeOf } from './designs.js';
-import { weatherAt, climateBase } from './climate.js';
+import { weatherAt, climateBase, mudAt } from './climate.js';
 
 // How well a country's vehicles cover its army: 0 to 1, full at ten vehicles for every thousand troops
 export const trucksFor = (c) => Math.min(1, (c?.vehicles ?? 0) / Math.max(1, (c?.troops ?? 0) * 10));
@@ -46,6 +46,19 @@ export const TRAITS = {
   maneuver: { name: 'Maneuver', note: 'Moves faster, finds better routes' },
   cautious: { name: 'Cautious', note: 'Fewer losses, slower to attack' },
 };
+// Traits a general earns in the field: from fighting in the snow or the desert, in the streets, holding a line,
+// attacking, or tearing through one. Each is learned once, up to three.
+export const VETERAN_TRAITS = {
+  winter: { name: 'Winter warrior', note: 'Half the toll of winter on the army' },
+  heat: { name: 'Desert fox', note: 'Half the toll of heat on the army' },
+  street: { name: 'Street fighter', note: '+20% in street fighting' },
+  defend: { name: 'Iron wall', note: '+10% in defence' },
+  attack: { name: 'Hard charger', note: '+10% attack' },
+  shock: { name: 'Breakthrough artist', note: 'Breaks through lines far better' },
+};
+export const MAX_EARNED = 3;
+export const XP_PER_LEVEL = 3; // about three weeks of winning battles
+export const earned = (gen, k) => Boolean(gen?.earned?.includes(k));
 export const AGGRESSION = {
   cautious: { name: 'Cautious', attackAt: 1.4, losses: 0.75 },
   balanced: { name: 'Balanced', attackAt: 0.9, losses: 1 },
@@ -129,6 +142,8 @@ function genBonus(gen, role) {
   if (gen.trait === 'aggressive' && role === 'attack') m *= 1.15;
   if (gen.trait === 'defensive' && role === 'defend') m *= 1.2;
   if (gen.trait === 'cautious' && role === 'attack') m *= 0.9;
+  if (role === 'attack' && earned(gen, 'attack')) m *= 1.1;
+  if (role === 'defend' && earned(gen, 'defend')) m *= 1.1;
   return m;
 }
 
@@ -172,7 +187,7 @@ export function armyAttackEstimate(s, a, regionId) {
 export function breakthroughOf(s, a) {
   const armour = clamp(runningTanks(s, a) / Math.max(1, a.troops) / 3, 0, 1);
   const tech = 0.6 + 0.05 * (s.countries[a.owner]?.tech?.army ?? 4);
-  return clamp(armour * 0.6 * tech + (dfx(s, a.owner).breakthrough ?? 0) * (0.4 + 0.6 * armour), 0, 1.2);
+  return clamp(armour * 0.6 * tech + (dfx(s, a.owner).breakthrough ?? 0) * (0.4 + 0.6 * armour) + (earned(a.gen, 'shock') ? 0.2 : 0), 0, 1.2);
 }
 
 // The people of a province defending their own homeland take up arms: a home guard of about 4,000 for every
@@ -383,7 +398,9 @@ export function preparedness(s, a, kind, regionId = a.region) {
   if (s.regions[regionId]?.owner === a.owner) return 1;
   const here = climateBase(regionId, kind);
   const native = here > 0 ? Math.min(1, nativeClimate(s, a.owner, kind) / here) ** 2 : 1;
-  return Math.max(gear, native);
+  const prep = Math.max(gear, native);
+  // A general who has fought through it before knows how to keep the troops alive in it
+  return earned(a.gen, kind) ? 1 - (1 - prep) * 0.5 : prep;
 }
 
 // The weather where an army stands and how hard it hits it: exposure 0 (ready, or mild weather) to 1 (unready in
@@ -1098,8 +1115,9 @@ function airPower(s, c, op, reg) {
   const defAir = def ? def.aircraft * airQuality(def) * 0.3 / Math.max(1, enemiesOf(s, reg.ctrl).size) : 5;
   const adf = def ? def.tech.missile * 15 : 10;
   const mine = op.aircraft * airQuality(c);
-  const eff = (mine / (mine + defAir + adf)) * (1 - 0.9 * fuelCut(c)) * (1 + 0.2 * gpsCoverage(s, c.id));
-  return { eff, power: eff * Math.min(1.5, op.aircraft / 60), defAir };
+  const weather = airWeather(s, c.id, reg.id);
+  const eff = (mine / (mine + defAir + adf)) * (1 - 0.9 * fuelCut(c)) * (1 + 0.2 * gpsCoverage(s, c.id)) * weather;
+  return { eff, power: eff * Math.min(1.5, op.aircraft / 60), defAir, weather };
 }
 export const airEstimate = (s, c, op, regionId) => airPower(s, c, op, s.regions[regionId]);
 
@@ -1132,8 +1150,26 @@ export function marchSpeed(s, a) {
   const factories = 0.7 + 0.3 * Math.min(1, c.logistics?.ratio ?? 1);
   const doctrine = Math.max(0.6, 1 + (dfx(s, a.owner).speed ?? 0));
   // Snow and heat slow an army that isn't ready for them
-  const weather = a.sea ? 1 : 1 - 0.3 * climateExposure(s, a).exposure;
+  const weather = a.sea ? 1 : (1 - 0.3 * climateExposure(s, a).exposure) * mudSlow(s, a);
   return base * mech * fuel * factories * (a.gen.trait === 'maneuver' ? 1.3 : 1) * doctrine * weather;
+}
+
+// The spring thaw and autumn rains: every army bogs down in the mud, a mechanised one (tanks and trucks sink to
+// their axles) more than one on foot. Up to half its speed lost.
+export function mudSlow(s, a, regionId = a.region) {
+  const mud = mudAt(s, regionId);
+  if (!mud) return 1;
+  const mech = clamp(a.tanks / Math.max(1, a.troops) / 3, 0, 1);
+  return 1 - mud * (0.35 + 0.2 * mech);
+}
+
+// Rain, snow, cloud and dust storms ground aircraft: winter worst, heavy heat and dust a little. Modern aircraft fly
+// in most weather (up to 60% of the loss made good with the best air research).
+export function airWeather(s, cid, regionId) {
+  const w = weatherAt(s, regionId);
+  if (!w.kind) return 1;
+  const allWeather = clamp(0.05 * (s.countries[cid]?.tech?.air ?? 0), 0, 0.6);
+  return 1 - (w.kind === 'winter' ? 0.5 : 0.15) * w.sev * (1 - allWeather);
 }
 
 // The cost of marching from one province into the next, in km of open road (for plans and estimates)
@@ -1839,9 +1875,9 @@ function fight(s, b, gar, dt) {
     const busy = Math.max(1, enemiesOf(s, id).size);
     return c.aircraft * airQuality(c) * 0.6 / busy * (1 + (dfx(s, id).airEdge ?? 0));
   };
-  const airA = airOf(lead);
+  const airA = airOf(lead) * airWeather(s, lead, regionId);
   const hd = s.countries[holder];
-  const airD = airOf(holder) + (hd ? hd.tech.missile * 25 : 30);
+  const airD = airOf(holder) * airWeather(s, holder, regionId) + (hd ? hd.tech.missile * 25 : 30);
   const airEdge = (airA - airD) / (airA + airD + 1);
 
   let attack = 0;
@@ -1886,7 +1922,13 @@ function fight(s, b, gar, dt) {
   defence *= 1 + (massBonus(defendTroops, attackTroops) - 1) * (1 + (fh.mass ?? 0));
   // Street fighting: a big city in the battle holds the attack up
   const street = ownGround ? streetFight(s, d, holder) : null;
-  if (street) defence *= 1.12 + 0.12 * (fh.urban ?? 0);
+  if (street) {
+    defence *= 1.12 + 0.12 * (fh.urban ?? 0);
+    // Generals who have fought street by street before
+    const share = (list) => list.reduce((t, x) => t + (earned(x.gen, 'street') ? x.troops : 0), 0) / Math.max(1, list.reduce((t, x) => t + x.troops, 0));
+    attack *= 1 + 0.2 * share(attackers);
+    defence *= 1 + 0.2 * share(defenders);
+  }
   defence = Math.max(defence, 0.5);
 
   const fresh = !b.started;
@@ -1912,6 +1954,11 @@ function fight(s, b, gar, dt) {
 
   const ratio = attack / defence;
   b.ratio = Math.round(ratio * 100) / 100;
+  // The generals learn from it: most from winning, a little from any fight
+  const wx = weatherAt(s, regionId);
+  const lessons = { weather: wx.sev >= 0.3 ? wx.kind : null, street: Boolean(street), shock: ratio >= 1.3 && bt >= 0.4 };
+  gainExperience(s, attackers, dt * (ratio >= 1 ? 1 : 0.35), { ...lessons, role: 'attack' });
+  gainExperience(s, defenders, dt * (ratio < 0.8 ? 1 : 0.35), { ...lessons, role: 'defend', shock: false });
   const was = b.trend;
   b.trend = ratio >= 1 ? 'advancing' : ratio < 0.8 ? 'repulsed' : 'stalled';
   reportBattle(s, b, d, { attackers, sides, lead, holder, ratio, attackTroops, defendTroops, defenders, militia, street, pincer, was, regionId });
@@ -2003,6 +2050,10 @@ function fight(s, b, gar, dt) {
   b.swamp = ratio >= ROUT ? (b.swamp ?? 0) + dt * Math.min(4, ratio / ROUT) : Math.max(0, (b.swamp ?? 0) - dt);
   if (b.swamp >= 0.5 && s.armies[d.id]) overwhelmed(s, d, lead, regionId, ratio);
   for (const a of Object.values(s.armies)) if (a.troops < 1) destroyArmy(s, a, 'was destroyed in battle');
+  // A victory: the enemy army is gone. Its conquerors' generals win renown.
+  if (!s.armies[d.id]) {
+    for (const a of attackers) if (s.armies[a.id]) { a.gen.wins = (a.gen.wins ?? 0) + 1; gainExperience(s, [a], 1, { role: 'attack' }); }
+  }
   // How far the line gives way, in map pixels (the ground of each cell it crosses slows it again there)
   return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move };
 }
@@ -2111,6 +2162,45 @@ function record(s, id, lossK) {
   c.warWeariness += (lossK / Math.sqrt(Math.max(1, c.pop))) * 3 * (warsAccepted(s, id) ? 0.6 : 1);
 }
 
+// Experience: each level a general rises (every XP_PER_LEVEL), the general either gets better at the trade (skill, up to
+// five stars) or learns a trait from what he has fought through most: winter, heat, the streets, holding, attacking
+// or breaking through. Each country hears of its own generals' promotions.
+export function gainExperience(s, armies, amount, { role, weather = null, street = false, shock = false } = {}) {
+  if (!(amount > 0)) return;
+  for (const a of armies) {
+    const g = a?.gen;
+    if (!g || !s.countries[a.owner]) continue;
+    g.xp = (g.xp ?? 0) + amount;
+    g.exp ??= {};
+    g.exp[role] = (g.exp[role] ?? 0) + amount;
+    if (weather) g.exp[weather] = (g.exp[weather] ?? 0) + amount;
+    if (street) g.exp.street = (g.exp.street ?? 0) + amount;
+    if (shock) g.exp.shock = (g.exp.shock ?? 0) + amount;
+    const level = Math.floor(g.xp / XP_PER_LEVEL);
+    while ((g.level ?? 0) < level) {
+      g.level = (g.level ?? 0) + 1;
+      promote(s, a, g);
+    }
+  }
+}
+function promote(s, a, g) {
+  g.earned ??= [];
+  // What the general has learned most and doesn't know yet (only lessons of at least a week's fighting)
+  // (the rarer lessons, of weather, streets and breakthroughs, count for more than plain attacking and holding)
+  const weight = (k, v) => v * (k === 'attack' || k === 'defend' ? 1 : 1.5);
+  const lesson = Object.entries(g.exp ?? {}).filter(([k, v]) => VETERAN_TRAITS[k] && !g.earned.includes(k) && v >= 1).sort((x, y) => weight(...y) - weight(...x))[0]?.[0];
+  const learn = lesson && g.earned.length < MAX_EARNED && (g.skill >= 5 || g.level % 2 === 0);
+  if (learn) {
+    g.earned.push(lesson);
+    briefing(s, a.owner, `${g.name} of ${a.name} has learned from the fighting: now a ${VETERAN_TRAITS[lesson].name} (${VETERAN_TRAITS[lesson].note.toLowerCase()}).`, 'good');
+    chronicle(s, [a.owner], `${g.name} (${a.name}) became a ${VETERAN_TRAITS[lesson].name}.`, 'general');
+  } else if (g.skill < 5) {
+    g.skill++;
+    briefing(s, a.owner, `${g.name} of ${a.name} is promoted for conduct in battle: skill ${'★'.repeat(g.skill)}.`, 'good');
+    if (g.skill === 5) chronicle(s, [a.owner], `${g.name} (${a.name}) rose to five stars.`, 'general');
+  }
+}
+
 function destroyArmy(s, a, how) {
   if (!s.armies[a.id]) return;
   delete s.armies[a.id];
@@ -2142,6 +2232,7 @@ export function capture(s, regionId, by) {
     : `${nameOf(s, by)} captures ${regionName(regionId)} from ${nameOf(s, prev)}.`, 'war', [by, prev]);
   alert(s, prev, `We have lost ${regionName(regionId)} to ${nameOf(s, by)}.`, 'bad', { region: regionId });
   alert(s, by, liberated ? `Our forces liberated ${regionName(regionId)}.` : `Our forces captured ${regionName(regionId)}.`, 'good', { region: regionId });
+  if (CAPITAL_IDS.has(regionId)) chronicle(s, [by, prev], liberated ? `${nameOf(s, by)} liberated its capital, ${regionName(regionId)}.` : `${nameOf(s, by)} captured ${regionName(regionId)}, the capital of ${nameOf(s, reg.owner)}.`, 'conquest');
   collapseCheck(s, prev, by);
 }
 
@@ -2171,6 +2262,7 @@ function collapseCheck(s, id, by) {
   s.wars = s.wars.filter((w) => w.a !== id && w.b !== id);
   for (const al of Object.values(s.alliances)) al.members = al.members.filter((m) => m !== id);
   news(s, `The government of ${c.name} has fallen. Its territory is divided between the occupying powers.`, 'war', [id, by]);
+  chronicle(s, [id, by], `The government of ${c.name} fell to ${nameOf(s, by)}.`, 'conquest');
   alert(s, id, 'Our last province has fallen. The government is in exile: you can still talk to other leaders, but you no longer run a country.', 'bad');
 }
 
@@ -2433,7 +2525,7 @@ function airAndSea(s) {
       op.mission ??= 'strategic';
       op.total ??= { killed: 0, dmg: 0, lost: 0, weeks: 0 };
       const def = s.countries[reg.ctrl];
-      const { eff, power, defAir } = airPower(s, c, op, reg);
+      const { eff, power, defAir, weather } = airPower(s, c, op, reg);
       const week = { killed: 0, dmg: 0, lost: 0 };
       if (op.mission === 'support') {
         // The defenders take it, and our attack there goes in easier this coming week
@@ -2467,7 +2559,7 @@ function airAndSea(s) {
       op.aircraft -= lost;
       c.aircraft = Math.max(0, c.aircraft - lost);
       if (def && defAir > 0) def.aircraft = Math.max(0, def.aircraft - Math.round(def.aircraft * 0.002 * eff));
-      op.last = { ...week, eff: Math.round(eff * 100) / 100, week: s.week };
+      op.last = { ...week, eff: Math.round(eff * 100) / 100, week: s.week, weather: Math.round(weather * 100) / 100 };
       for (const k of ['killed', 'dmg', 'lost']) op.total[k] = (op.total[k] ?? 0) + week[k];
       op.total.weeks++;
       // A report from the air staff: after the first week, then once a month

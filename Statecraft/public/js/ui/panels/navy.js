@@ -101,6 +101,8 @@ export function fleetCard(ctx, f, compact = false) {
     !mine ? h('div.meta', nationName(s, f.owner)) : null,
     h('div.meta', `${where(f)} · ${missionText(s, f)}`),
     mine && f.moving && f.dest ? h('div.meta', `Arrives in ${weeksText(sailWeeks(s, f, f.dest))}`) : null,
+    mine && f.weather ? h('div.meta.warn', { title: 'Winter gales in the North Atlantic and North Pacific, the roaring forties, the summer monsoon over the Indian Ocean, typhoons in the western Pacific and hurricanes in the Caribbean. Heavy seas slow a fleet and can sink ships; naval research helps. Fleets in port are safe.' },
+      `🌊 ${f.weather.name[0].toUpperCase()}${f.weather.name.slice(1)}: sailing ${Math.round(f.weather.slow * 100)}% slower${f.weather.sev >= 0.4 ? ', ships at risk' : ''}`) : null,
     mine ? h('div.row.gap.small', { style: { marginTop: '6px' } }, h('span.muted', 'Readiness'), h('div.grow', bar(f.org, 100, f.org < 30 ? 'bad' : f.org < 60 ? 'warn' : 'good')), h('span.mono', `${f.org}%`)) : null,
     mine && f.status ? h('div.meta', { style: { color: 'var(--ink)' } }, f.status) : null,
     mine ? h('div.row.gap.small', { style: { marginTop: '6px' }, onclick: (e) => e.stopPropagation(), title: 'What this fleet does with an enemy cargo it catches: when hunting shipping, when blockading, or whenever an enemy ship passes it at war.' },

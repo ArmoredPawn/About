@@ -17,6 +17,7 @@ import { chance, rand, news, alert, nameOf, alive, atWar, allied, enemiesOf, nex
 import { commsReady } from './space.js';
 import { REGION_NAMES } from './names.js';
 import { edgeOf } from './designs.js';
+import { seaWeather } from './climate.js';
 
 const regionLabel = (id) => (id ? REGION_NAMES[id] ?? id : 'sea');
 
@@ -228,6 +229,17 @@ const navalTech = (s, owner) => s.countries[owner]?.tech?.naval ?? 5;
 // How fast a fleet sails: km a week, from naval research (about 2,000 to 2,800)
 export const fleetSpeed = (s, owner) => (0.9 + 0.1 * navalTech(s, owner)) * 1500 * (1 - 0.7 * fuelCut(s.countries[owner]));
 const speedPx = (s, owner) => fleetSpeed(s, owner) / KM_PER_PX;
+
+// The weather where a fleet is (null in fair weather, or safe in port): gales, monsoon, typhoons, hurricanes
+export function fleetWeather(s, f) {
+  const at = seaAt(f.x, f.y) ?? f.at;
+  return at ? seaWeather(s, at, f.x, f.y) : null;
+}
+// Heavy seas slow a fleet, up to 40%; modern ships ride them out better
+export function stormSlow(s, f) {
+  const w = fleetWeather(s, f);
+  return w ? 1 - 0.4 * w.sev * (1 - 0.04 * Math.min(12, navalTech(s, f.owner))) : 1;
+}
 
 export function fleetStrength(s, f) {
   return (f.ships + dd(f) * DESTROYER_WEIGHT + f.carriers * CARRIER_WEIGHT) * (0.6 + 0.08 * navalTech(s, f.owner)) * (0.5 + 0.5 * (f.org ?? 70) / 100) * edgeOf(s.countries[f.owner], 'ships');
@@ -578,7 +590,7 @@ function sail(s, f, dt) {
   if (!moving(f)) return false;
   // Enemy fleets close by: stand and fight (a retreating fleet keeps running)
   if (!f.retreating && hostileNear(s, f)) { f.status = `Fighting in the ${nodeName(f.at)}`; return false; }
-  let budget = speedPx(s, f.owner) * dt;
+  let budget = speedPx(s, f.owner) * dt * stormSlow(s, f);
   while (budget > 0 && f.route.length) {
     const [nx, ny] = f.route[0];
     const d = Math.hypot(nx - f.x, ny - f.y);
@@ -709,6 +721,16 @@ export function navyTick(s) {
     const port = nearestPort(s, f.owner, f.x, f.y);
     const home = port && mapDistance(f.x, f.y, port.x, port.y) <= OFF_COAST;
     if (!fighting) f.org = Math.min(100, f.org + (home ? 10 : 4) * (1 - 0.6 * fuelCut(c)) * (commsReady(s, f.owner) ? 1.25 : 1));
+    // Caught at sea in a great storm: ships founder or limp home damaged, and the crews are worn out
+    const storm = home ? null : fleetWeather(s, f);
+    if (storm && storm.sev >= 0.4 && chance(s, 0.15 * storm.sev)) {
+      const share = 0.015 * storm.sev * (1 - 0.04 * Math.min(12, navalTech(s, f.owner))) * (0.5 + rand(s));
+      f.org = Math.max(0, f.org - 15 * storm.sev);
+      const lost = hullsOf(f) * share;
+      wear(c, f, share);
+      if (lost >= 0.5) alert(s, f.owner, `${f.name} was battered by ${storm.name} in the ${nodeName(f.at)}: ${Math.round(lost)} ship${Math.round(lost) === 1 ? '' : 's'} lost.`, 'bad');
+      else alert(s, f.owner, `${f.name} rode out ${storm.name} in the ${nodeName(f.at)}; the crews are exhausted.`, 'warn');
+    }
     // Shore missiles and aircraft from a hostile shore
     if (isStrait(f.at)) {
       for (const h of shoreHolders(s, f.at)) {
@@ -849,6 +871,10 @@ export function aiNavy(s, c) {
 
 // Every fleet is tracked by everyone: their own and their allies' in full, others in rough numbers
 // look(f): what our spies or satellites add about a foreign fleet: { exact, heading }
+function fleetWeatherView(s, f) {
+  const w = fleetWeather(s, f);
+  return w ? { name: w.name, kind: w.kind, sev: Math.round(w.sev * 100) / 100, slow: Math.round((1 - stormSlow(s, f)) * 100) / 100 } : null;
+}
 export function fleetsFor(s, cid, { seen = false, look = null } = {}) {
   const me = s.countries[cid] ?? null;
   return fleets(s).map((f) => {
@@ -859,7 +885,7 @@ export function fleetsFor(s, cid, { seen = false, look = null } = {}) {
       carriers: Math.round(f.carriers), mission: f.mission, target: f.mission === 'raid' || f.mission === 'intercept' ? null : f.target, mode: f.mode, battle: f.battle === s.week,
     };
     return own
-      ? { ...base, ships: Math.round(f.ships), destroyers: Math.round(dd(f)), org: Math.round(f.org), route: f.route.map(([x, y]) => [Math.round(x), Math.round(y)]), dest: f.dest, status: f.status, exact: true, raid: f.raid ?? 'seize', raidSea: f.raidSea ?? null, chasing: f.target ?? null }
+      ? { ...base, ships: Math.round(f.ships), destroyers: Math.round(dd(f)), org: Math.round(f.org), weather: f.owner === cid ? fleetWeatherView(s, f) : null, route: f.route.map(([x, y]) => [Math.round(x), Math.round(y)]), dest: f.dest, status: f.status, exact: true, raid: f.raid ?? 'seize', raidSea: f.raidSea ?? null, chasing: f.target ?? null }
       : {
         ...base, ships: seen || l?.exact ? Math.round(f.ships) : Math.max(dd(f) ? 0 : 1, Math.round(f.ships / 5) * 5),
         destroyers: seen || l?.exact ? Math.round(dd(f)) : Math.round(dd(f) / 5) * 5, exact: false, seen: seen || Boolean(l?.exact),
