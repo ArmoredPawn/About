@@ -10,7 +10,7 @@
 // cargo is out of sight, but a warship that comes very close to one sees it, and its leader decides what to do.
 
 import { MAP_SIZE } from './data/geo.js';
-import { RESOURCE_INFO } from './data/regions.js';
+import { cargoOf } from './data/regions.js';
 import { PORTS, seaRoute as waterRoute, mapDistance, fleetStrength, ENGAGE, seaAt, nodeName, fleetSpeed, KM_PER_PX, inPort, portsOf, formFleet, MAX_FLEETS, raidStatus } from './navy.js';
 export { RAID_MODES, RAID_HOW } from './navy.js';
 import { stopShipment, escortPower } from './trade.js';
@@ -158,7 +158,7 @@ function encounter(s, sh, attackers, how, x, y, forced = false) {
   const attack = attackers.reduce((t, f) => t + fleetStrength(s, f), 0);
   const escort = escortAt(s, sh, x, y);
   const where = `in the ${nodeName(seaAt(x, y))}`;
-  const what = RESOURCE_INFO[sh.res].name.toLowerCase();
+  const what = cargoOf(sh.res);
   const ordered = forced || attackers.some((f) => f.mission === 'intercept');
   if (ordered) {
     stopShipment(s, sh, by, how, where, [x, y]);
@@ -322,7 +322,7 @@ export function huntCargo(s, c, sh, f, how, { ships, destroyers, carriers } = {}
   if (!p) return `${f.name} can't catch it before it reaches port. A fleet closer to its route might.`;
   const way = waterRoute([f.x, f.y], p);
   if (!way) return `${f.name} has no way there by sea.`;
-  const label = `${how === 'sink' ? 'sink' : 'seize'} ${an(RESOURCE_INFO[sh.res].name.toLowerCase())} cargo bound for ${nameOf(s, sh.buyer)}`;
+  const label = `${how === 'sink' ? 'sink' : 'seize'} ${an(cargoOf(sh.res))} cargo bound for ${nameOf(s, sh.buyer)}`;
   Object.assign(f, { route: way, dest: p, mission: 'intercept', target: sh.id, how, mode: null, retreating: false, huntLabel: label });
   f.status = `Sailing to ${label}`;
   return null;
@@ -367,9 +367,9 @@ function raidStep(s, f, live) {
     f.route = way;
     f.dest = m.p;
   }
-  if (f.target !== sh.id) alert(s, f.owner, `${f.name} has found ${an(RESOURCE_INFO[sh.res].name.toLowerCase())} cargo bound for ${nameOf(s, sh.buyer)} in the ${nodeName(f.raidSea)} and is going after it to ${how} it.`, 'info', { front: true });
+  if (f.target !== sh.id) alert(s, f.owner, `${f.name} has found ${an(cargoOf(sh.res))} cargo bound for ${nameOf(s, sh.buyer)} in the ${nodeName(f.raidSea)} and is going after it to ${how} it.`, 'info', { front: true });
   f.target = sh.id;
-  f.huntLabel = `${how} ${an(RESOURCE_INFO[sh.res].name.toLowerCase())} cargo bound for ${nameOf(s, sh.buyer)}`;
+  f.huntLabel = `${how} ${an(cargoOf(sh.res))} cargo bound for ${nameOf(s, sh.buyer)}`;
   f.status = raidStatus(f);
 }
 
@@ -439,7 +439,7 @@ export function shippingStep(s) {
       f.target = null;
       f.huntLabel = null;
       f.status = 'Holding position: the cargo reached port';
-      if (sh && !sh.done) alert(s, f.owner, `Failed to catch the ${RESOURCE_INFO[sh.res].name.toLowerCase()} cargo bound for ${nameOf(s, sh.buyer)}: it reached port before our fleet could.`, 'bad');
+      if (sh && !sh.done) alert(s, f.owner, `Failed to catch the ${cargoOf(sh.res)} cargo bound for ${nameOf(s, sh.buyer)}: it reached port before our fleet could.`, 'bad');
       continue;
     }
     if ((s.stepNo ?? 0) % 4 !== 0) continue;

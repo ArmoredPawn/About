@@ -26,7 +26,8 @@ import { respond, counter, propose, makePeace, setTariff, setChokepoint, declare
 import { CONSCRIPTION, setConscription, handleProtest, handleUprising, neighbours, makeWarCase } from './government.js';
 import { plant, initSpies } from './spies.js';
 import { startResearch, projectCost, maxResearch } from './science.js';
-import { setStraitPolicy } from './trade.js';
+import { setStraitPolicy, spareOf, cargoRoute, readying } from './trade.js';
+import { isArms, armsRefusal } from './arms.js';
 import {
   dealTerms, marketValue, unitValue, periodOf, deliveriesAYear, packageTerms, asPackage, fromPackage, deliveriesCounted, weaponsValue,
   MAX_ROUNDS, MAX_DEAL_WEEKS, TREATY_PARTS,
@@ -256,7 +257,12 @@ function stocks(c) {
 
 // How much of a delivery a seller can send, and for how many deliveries: from output it can spare, or from stock
 // above its reserve (a recurring agreement from stock alone runs only as long as the stock does)
-function supply(c, d) {
+function supply(s, c, d) {
+  // Weapons: what it would sell off anyway, and over a year no more than about that again
+  if (isArms(d.res)) {
+    const room = spareOf(s, c.id, d.res);
+    return { qty: Math.min(d.qty, Math.floor(d.every === 'once' ? room : room * 1.5 / deliveriesAYear(d.every))), times: d.times };
+  }
   const { spare, reserve } = stocks(c);
   const stock = (c.stock[d.res] ?? 0) - reserve(d.res);
   if (d.every === 'once') return { qty: stock >= d.qty * 0.8 ? d.qty : Math.max(0, stock), times: 1 };
@@ -294,9 +300,12 @@ function negotiateDeal(s, c, p) {
     else out.price = r4(v * ratio);
     return { counter: { kind: 'deal', terms: out } };
   };
+  const arms = isArms(d.res);
+  if (arms && !cargoRoute(s, d.seller, d.seller === c.id ? p.from : c.id, d.res)) return NO;
   if (d.seller === c.id) {
-    const can = supply(c, d);
-    if (!(can.qty >= d.qty * 0.25)) return NO;
+    if (armsRefusal(s, c.id, p.from, d.res)) return NO;
+    const can = supply(s, c, d);
+    if (!(can.qty >= d.qty * 0.25) || !(can.qty > 0)) return NO;
     const cut = can.qty < d.qty * 0.999 || can.times !== d.times;
     const floor = 0.95 - m.warm - (m.broke ? 0.07 : 0) + m.cold;
     const ask = Math.max(floor, 1.08 + m.haggle - m.warm + m.cold);
@@ -310,15 +319,17 @@ function negotiateDeal(s, c, p) {
     return terms(can.qty, can.times, ratio);
   }
   // Buying: only what we need, not far more than we use, at a price we can afford
+  const war = arms && readying(s, c);
   const need = Math.max(0, -spare(d.res));
-  if (!(need > 0 || short(d.res))) return NO;
+  if (!arms && !(need > 0 || short(d.res))) return NO;
   const weeks = periodOf(d.every) || 4;
-  const most = d.every === 'once' ? Math.max((c.demand[d.res] ?? 0) * 12, need * 26) : Math.max(need, (c.demand[d.res] ?? 0) * 0.3) * 1.5 * weeks;
+  // Weapons: what a small slice of its economy buys in a year, a bigger one in wartime
+  const most = arms ? Math.floor(Math.min(Math.max(0, c.treasury) * 0.15, c.gdp * (war ? 0.01 : 0.003)) / marketValue(s, d.res, 1) / deliveriesAYear(d.every)) : d.every === 'once' ? Math.max((c.demand[d.res] ?? 0) * 12, need * 26) : Math.max(need, (c.demand[d.res] ?? 0) * 0.3) * 1.5 * weeks;
   const qty = Math.min(d.qty, most);
-  if (!(qty >= d.qty * 0.25)) return NO;
+  if (!(qty >= d.qty * 0.25) || !(qty > 0)) return NO;
   const cut = qty < d.qty * 0.999;
   // Desperate buyers pay over the odds; no more than 4% of GDP a year on it
-  let ceiling = ((c.short[d.res] ?? 0) > 0 ? 1.3 : 1.1 + m.warm) - m.cold;
+  let ceiling = (arms ? (war ? 1.25 : 1) + m.warm : (c.short[d.res] ?? 0) > 0 ? 1.3 : 1.1 + m.warm) - m.cold;
   const yearly = marketValue(s, d.res, qty) * deliveriesAYear(d.every);
   if (yearly > 0) ceiling = Math.min(ceiling, (c.gdp * 0.04) / yearly);
   const bid = Math.min(ceiling, 0.95 - m.haggle + m.warm);
@@ -378,12 +389,13 @@ function weighPackage(s, c, other, t) {
       const val = marketValue(s, x.res, x.qty) * n;
       const pay = (x.pay === 'goods' ? marketValue(s, x.payRes, x.payQty) : Number(x.price) || 0) * n;
       if (x.seller === c.id) {
-        const can = supply(c, x);
+        if (armsRefusal(s, c.id, other, x.res)) { drop.push(x); continue; }
+        const can = supply(s, c, x);
         if (can.qty < x.qty * 0.999 || can.times !== x.times) { drop.push(x); continue; }
         give += val;
         get += x.pay === 'goods' ? pay * (spare(x.payRes) < 0 || short(x.payRes) ? 1.05 : 0.85) : pay;
       } else {
-        const needed = spare(x.res) < 0 || short(x.res);
+        const needed = isArms(x.res) ? enemiesOf(s, c.id).size > 0 : spare(x.res) < 0 || short(x.res);
         if (x.pay === 'goods') {
           const weeks = periodOf(x.every) || 4;
           const stock = (c.stock[x.payRes] ?? 0) - reserve(x.payRes);

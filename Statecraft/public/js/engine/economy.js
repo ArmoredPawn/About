@@ -13,6 +13,7 @@ import { seasOf, fleetStrength, DESTROYER_WEIGHT } from './navy.js';
 import { cartelOutput, embargoCut, pipelineShare, bypassShare, gasImportReach } from './energy.js';
 import { climateYield } from './climate.js';
 import { delivered } from './designs.js';
+import { hasLine } from './arms.js';
 import { railTick } from './rail.js';
 import { periodOf } from './deals.js';
 
@@ -46,7 +47,7 @@ export const NEW_LINE = {
   missiles: { needs: [['industry', 5], ['missile', 4]] },
 };
 export const LINE_SETUP = 3;
-export const hasLine = (c, kind) => !NEW_LINE[kind] || (c[kind] ?? 0) > 0 || Boolean(c.lines?.[kind]);
+export { hasLine };
 // Why this country can't build `kind` yet, or null. `coast`: whether it holds a coastal province.
 export function lineProblem(c, kind, coast) {
   const line = NEW_LINE[kind];

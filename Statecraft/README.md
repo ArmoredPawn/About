@@ -14,6 +14,11 @@ every few seconds, armies glide across the map and front lines creep through con
   iron, grain, rare earths, uranium, critical metals and Taiwan's chip fabs. Capture a province and its output, and
   its people, are yours. Empty deserts (Iran's Kavir and Lut, Arabia's Empty Quarter, the Outback, the Thar) are
   provinces of their own with little worth taking.
+- **Arms trade:** tanks, combat aircraft, missiles, warships, destroyers and aircraft carriers are bought and sold like
+  resources: on the exchange (Market → Exchange → Weapons) or under one-off and regular agreements. They come out of the
+  seller's own forces, ship as cargoes (warships only by sea) that can be seized or sunk, and join the buyer's forces on
+  arrival. Computer-run countries sell a small part of theirs each year, none while at war, and never to a country they
+  distrust or one fighting their ally; at war they bid for more. The world market doesn't buy weapons.
 - **Market:** a resource exchange, with an order book for each resource. Buy or sell now from the best orders, or post
   a bid or an offer at your own price (until cancelled, or for a set time) and let it trade when someone crosses it;
   a bid holds its money until it fills. Each order is public (your name in the book, your flag on the cargo) or

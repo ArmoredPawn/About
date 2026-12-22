@@ -18,7 +18,7 @@
 // anyone with spies inside the countries involved, or a satellite overhead, hears about it.
 
 import { GEO } from './data/geo.js';
-import { RESOURCE_INFO } from './data/regions.js';
+import { RESOURCE_INFO, cargoOf } from './data/regions.js';
 import { PORTS, KM_PER_PX, isWater, seaAt, isStrait, nodeName, seaRoute as waterRoute } from './navy.js';
 import { cellAt, cellXY, isLand, holderAt, provinceCell } from './land.js';
 import { news, alert, nameOf, atWar, allied, addRel, hasNetwork, spySats, sanctioning, chance, rel } from './core.js';
@@ -493,12 +493,11 @@ cargoHooks.sinkWitnesses = (...a) => sinkWitnesses(...a);
 
 // Leaders with spies inside the countries involved, or a spy satellite overhead, hear when a cargo is sunk
 export function sinkWitnesses(s, sh, by, where, at) {
-  const what = RESOURCE_INFO[sh.res].name.toLowerCase();
   for (const c of Object.values(s.countries)) {
     if (!c.human || [by, sh.seller, sh.buyer].includes(c.id)) continue;
     const sat = spySats(s, c.id) >= 1;
     const spy = [by, sh.seller, sh.buyer].find((id) => hasNetwork(s, c.id, id));
     if (!sat && !spy) continue;
-    alert(s, c.id, `${sat ? 'Our spy satellites saw it' : `Our agents in ${nameOf(s, spy)} report it`}: ${nameOf(s, by)} sank ${an(what)} cargo bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}.`, 'info', at ? { sea: at } : {});
+    alert(s, c.id, `${sat ? 'Our spy satellites saw it' : `Our agents in ${nameOf(s, spy)} report it`}: ${nameOf(s, by)} sank ${an(cargoOf(sh.res))} cargo bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}.`, 'info', at ? { sea: at } : {});
   }
 }

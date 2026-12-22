@@ -7,7 +7,7 @@
 // counter-offer is easy to make.
 
 import { h, fill, flag, money, nationName } from './dom.js';
-import { RESOURCES, RESOURCE_INFO } from '../engine/data/regions.js';
+import { RESOURCES, RESOURCE_INFO, ARMS, NAVAL, GOODS, isArms } from '../engine/data/regions.js';
 import { modal } from './dialogs.js';
 import {
   FREQUENCIES, FREQUENCY_KEYS, periodOf, deliveriesAYear, toVolume, fromVolume, volumeUnit, volumeText, volumeNumber, goodsText,
@@ -28,6 +28,10 @@ function seg(options, value, onPick, label) {
   const btnOf = (v) => buttons[options.findIndex(([x]) => x === v)];
   return h('div.seg', { role: 'group', 'aria-label': label }, buttons);
 }
+
+// The goods a delivery can be of, resources first and then weapons
+const goodsOptions = (list, chosen) => [['Resources', RESOURCES], ['Weapons', ARMS]].map(([label, keys]) => h('optgroup', { label },
+  keys.filter((r) => list.includes(r)).map((r) => h('option', { value: r, selected: r === chosen }, RESOURCE_INFO[r].name))));
 
 // What a country turns out of a resource, by the map (its fields and mines)
 function outputOf(ctx, id, r) {
@@ -62,8 +66,8 @@ function goodsPart(ctx, env, init = {}) {
 
   const title = h('b');
   const dirBox = h('div');
-  const resSel = h('select', { 'aria-label': 'Resource', onchange: () => { f.res = resSel.value; suggestQty(); suggestPrice(); changed(); } },
-    RESOURCES.map((r) => h('option', { value: r, selected: r === f.res }, RESOURCE_INFO[r].name)));
+  const resSel = h('select', { 'aria-label': 'Goods', onchange: () => { f.res = resSel.value; suggestQty(); suggestPrice(); changed(); } },
+    goodsOptions(GOODS, f.res));
   const facts = h('div.deal-facts');
   const everySeg = seg(FREQUENCY_KEYS.map((k) => [k, LABELS[k], FREQUENCIES[k].name]), f.every, (v) => { f.every = v; suggestQty(true); suggestPrice(); changed(); }, 'How often');
   const qtyIn = number({ 'aria-label': 'Amount each delivery' });
@@ -116,11 +120,16 @@ function goodsPart(ctx, env, init = {}) {
     const r = f.res;
     const out = me.prod[r] ?? 0;
     const need = me.demand[r] ?? 0;
-    return { out, need, stock: me.stock[r] ?? 0, short: Math.max(0, need - out), spare: Math.max(0, out - need), cut: me.short[r] ?? 0 };
+    return { out, need, stock: (isArms(r) ? me.free?.[r] : me.stock[r]) ?? 0, short: Math.max(0, need - out), spare: Math.max(0, out - need), cut: me.short[r] ?? 0 };
   };
   const quickAmounts = () => {
     const m = mine();
     const p = period();
+    if (isArms(f.res)) {
+      const lot = RESOURCE_INFO[f.res].lot;
+      return f.dir === 'buy' ? [[volumeText(f.res, lot), lot], [volumeText(f.res, lot * 2), lot * 2], [volumeText(f.res, lot * 5), lot * 5]]
+        : [['A twentieth of ours', Math.floor(m.stock / 20)], ['A tenth', Math.floor(m.stock / 10)], ['All we have free', m.stock]];
+    }
     if (f.dir === 'buy') {
       if (!p) return [['Cover a month\'s shortfall', m.short * 4, 'Four weeks of the gap between what we use and what we produce'], ['Refill reserves to 8 weeks', Math.max(0, m.need * 8 - m.stock), 'Enough to bring our stock up to eight weeks of use']];
       return [['Cover our shortfall', m.short * p, `The gap between what we use and what we produce, for each ${FREQUENCIES[f.every].each.replace('every ', '')}`], ['Half of it', m.short * p / 2]];
@@ -138,7 +147,7 @@ function goodsPart(ctx, env, init = {}) {
       return;
     }
     const [, amount] = quickAmounts()[0];
-    setQty(amount > 0 ? amount : (me.demand[f.res] || me.prod[f.res] || 0.5) * (period() || 4) * 0.25);
+    setQty(amount > 0 ? amount : isArms(f.res) ? 1 : (me.demand[f.res] || me.prod[f.res] || 0.5) * (period() || 4) * 0.25);
     qtyIn.dataset.period = String(period() || 4);
     delete qtyIn.dataset.touched;
   }
@@ -146,13 +155,13 @@ function goodsPart(ctx, env, init = {}) {
     if (!priceIn.dataset.touched) priceIn.value = String(round4(value()));
   }
   function matchGoods(force = false) {
-    const options = RESOURCES.filter((r) => r !== f.res);
+    const options = GOODS.filter((r) => r !== f.res);
     if (!f.payRes || f.payRes === f.res) {
       // What the buyer has most to spare of
       const spare = (r) => (f.dir === 'buy' ? ((me.prod[r] ?? 0) - (me.demand[r] ?? 0)) * RESOURCE_INFO[r].value : outputOf(ctx, partner(), r) * RESOURCE_INFO[r].value);
-      f.payRes = [...options].sort((a, b) => spare(b) - spare(a))[0];
+      f.payRes = options.filter((r) => !isArms(r)).sort((a, b) => spare(b) - spare(a))[0];
     }
-    fill(payResSel, ...options.map((r) => h('option', { value: r, selected: r === f.payRes }, RESOURCE_INFO[r].name)));
+    fill(payResSel, ...goodsOptions(options, f.payRes));
     if (force || !payQtyIn.dataset.touched) {
       const per = marketValue(s, f.payRes, 1);
       const q = per > 0 ? value() / per : 0;
@@ -180,7 +189,14 @@ function goodsPart(ctx, env, init = {}) {
     const theirOut = outputOf(ctx, partner(), r);
     const spied = s.countries[partner()]?.spied?.stock?.[r];
     const wk = (q) => `${volumeText(r, q)} a week`;
-    fill(facts,
+    const theirs = s.countries[partner()]?.mil?.[r];
+    if (isArms(r)) fill(facts,
+      h('div.deal-fact', h('span', 'We have'), h('b', volumeText(r, Math.floor(me[r] ?? 0)))),
+      h('div.deal-fact', h('span', 'Free to sell'), h('b', { title: 'Not tanks with an army, aircraft on a campaign or ships in a fleet' }, volumeText(r, m.stock))),
+      theirs != null ? h('div.deal-fact', h('span', `${other} has`), h('b', volumeText(r, theirs))) : null,
+      h('div.deal-fact', h('span', 'List price'), h('b', `${money(RESOURCE_INFO[r].each)} each`)),
+      NAVAL.includes(r) ? h('div.deal-fact', h('span', 'Delivery'), h('b', 'by sea only')) : null);
+    else fill(facts,
       h('div.deal-fact', h('span', 'We produce'), h('b', wk(m.out))),
       h('div.deal-fact', h('span', 'We use'), h('b', wk(m.need))),
       h('div.deal-fact', h('span', 'We hold'), h('b', `${volumeText(r, m.stock)}${m.need > 0 ? ` · ${Math.round(m.stock / m.need)} wk` : ''}`)),
@@ -196,7 +212,7 @@ function goodsPart(ctx, env, init = {}) {
     const year = deliveriesAYear(f.every);
     fill(totals,
       h('span', h('b', volumeText(r, q)), p ? ` a delivery · ${volumeText(r, q * year)} a year` : ' in one delivery'),
-      h('span.muted', ` · worth ${money(value())} at world prices${p ? ` (${money(value() * year)} a year)` : ''} · price index ${Math.round((s.market.price[r] ?? 1) * 100)}`));
+      h('span.muted', ` · worth ${money(value())} at ${isArms(r) ? 'list' : 'world'} prices${p ? ` (${money(value() * year)} a year)` : ''}${isArms(r) ? '' : ` · price index ${Math.round((s.market.price[r] ?? 1) * 100)}`}`));
     // Payment
     moneyBlock.hidden = f.pay !== 'money';
     goodsBlock.hidden = f.pay !== 'goods';
@@ -245,12 +261,12 @@ function goodsPart(ctx, env, init = {}) {
 
   const row = (label, ...body) => h('div.deal-sub', h('div.deal-label', label), ...body);
   const el = h('div.stack-sm',
-    row('Who sends what', dirBox, h('label.field', { style: { marginTop: '8px' } }, h('span', 'Resource'), resSel), facts),
+    row('Who sends what', dirBox, h('label.field', { style: { marginTop: '8px' } }, h('span', 'Goods'), resSel), facts),
     row('How often', everySeg),
     row('How much each delivery', h('div.row.gap', { style: { alignItems: 'center' } }, qtyIn, qtyUnit), quick, totals),
     row('Payment', paySeg, moneyBlock, goodsBlock),
     row('How long', lengthBlock),
-    h('label.row.gap.deal-check', exclBox, h('span', h('b', 'Exclusive'), h('span.muted.small', { style: { display: 'block' } }, 'The seller sells this resource to no one else while it lasts: its whole surplus waits for these convoys.'))));
+    h('label.row.gap.deal-check', exclBox, h('span', h('b', 'Exclusive'), h('span.muted.small', { style: { display: 'block' } }, 'The seller sells these goods to no one else while it lasts: its whole surplus waits for these convoys.'))));
   return { kind: 'goods', title, el, read, refresh, asks: asking };
 }
 

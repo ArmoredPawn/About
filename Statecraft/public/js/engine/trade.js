@@ -5,7 +5,7 @@
 // intermediaries will still sell, at a price and a risk.
 
 import { GEO } from './data/geo.js';
-import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
+import { RESOURCES, RESOURCE_INFO, GOODS, NAVAL, isArms, cargoOf } from './data/regions.js';
 import { CHOKEPOINTS } from './data/world.js';
 
 // Who hears of a secret trade or a sinking (cargo.js fills these in: importing it here would load the navy before
@@ -14,7 +14,9 @@ export const cargoHooks = { secretTradeFound: null, sinkWitnesses: null, gasBySe
 // Can gas go by sea between these two (LNG terminals at both ends)? energy.js answers; without it, yes
 export const lngOk = (s, from, to) => cargoHooks.gasBySea?.(s, from, to) ?? true;
 import { STOCK_WEEKS } from './setup.js';
-import { periodOf } from './deals.js';
+import { periodOf, volumeText } from './deals.js';
+import { held, takeGoods, putGoods, exportRoom, armsRefusal } from './arms.js';
+import { edgeOf } from './designs.js';
 import {
   clamp, chance, rand, news, alert, nameOf, nation, alive, atWar, allied, rel, addRel, nextId, money, sanctioning, pick, enemiesOf, warCaseOf,
 } from './core.js';
@@ -165,7 +167,7 @@ function minorProd(s, id, r) {
   return prodCache.map.get(`${id}|${r}`) ?? 0;
 }
 
-const unitValue = (s, r) => (RESOURCE_INFO[r].value / 52) * s.market.price[r];
+const unitValue = (s, r) => (RESOURCE_INFO[r].value / 52) * (s.market.price[r] ?? 1); // weapons have a fixed list price
 // Computer-run countries' relations with a trading partner: below SHUN_BELOW they deal only through middlemen
 // (MIDDLEMEN dearer, and private), below SHUN_BELOW_REFUSE not at all
 export const SHUN_BELOW = -45;
@@ -179,11 +181,13 @@ const human = (s, id) => Boolean(s.countries[id]?.human);
 // What a computer-run nation can spare: exporters sell what they produce beyond their needs (four weeks of it at a
 // time); others only let go of unusually large stockpiles. What it has promised under its agreements is kept back
 // for the convoys, and a resource promised to one buyer alone isn't offered at all.
-function spareOf(s, id, r) {
+export function spareOf(s, id, r) {
   const c = s.countries[id];
   const n = nation(s, id);
   const owed = promisedBy(s, id, r);
   if (owed.exclusive) return 0;
+  // Weapons: a small part of its forces a year, and none while it needs them itself
+  if (isArms(r)) return c && !readying(s, c) ? Math.max(0, exportRoom(s, c, r) - owed.room) : 0;
   const prod = c ? (c.prod[r] ?? 0) : minorProd(s, id, r);
   const dem = (c ? (c.demand[r] ?? 0) : prod * 0.25) + owed.rate;
   return Math.max(0, prod - dem) * 4 + Math.max(0, (n.stock[r] ?? 0) - owed.room - Math.max(dem, 0.001) * 14);
@@ -219,6 +223,8 @@ export function pairTerms(s, sellerId, buyerId, r) {
   }
   if (atWar(s, sellerId, buyerId)) return { ok: false, why: 'At war with you.' };
   if (r === 'oil' && !human(s, sellerId) && s.cartel?.members?.includes(sellerId) && s.cartel.embargo?.includes(buyerId)) return { ok: false, why: 'Keeps the cartel\'s oil embargo.' };
+  const unarmed = armsRefusal(s, sellerId, buyerId, r);
+  if (unarmed) return { ok: false, why: unarmed };
   let markup = 0;
   let shunned = false;
   for (const [id, other] of [[sellerId, buyerId], [buyerId, sellerId]]) {
@@ -243,7 +249,7 @@ export function sellerTerms(s, buyerId, sellerId, r, asks = null) {
   asks = (asks ?? (s.exchange?.orders ?? []).filter((o) => o.side === 'ask' && o.res === r && o.by === sellerId && !o.private && o.qty > EPS)).sort((a, b) => a.price - b.price);
   if (!asks.length) return { qty: 0, why: human(s, sellerId) ? 'Its leader has nothing on offer.' : 'Nothing to spare.' };
   let qty = asks.reduce((n, o) => n + o.qty, 0);
-  if (human(s, sellerId)) qty = Math.min(qty, Math.max(0, s.countries[sellerId].stock[r] ?? 0));
+  if (human(s, sellerId)) qty = Math.min(qty, held(s, sellerId, r));
   if (qty <= 0.0001) return { qty: 0, why: 'Nothing to spare.' };
   return {
     qty, price: askPrice(asks[0], t), covert: t.covert, shunned: t.shunned,
@@ -271,14 +277,31 @@ const routeCache = { week: -1, seed: null, map: new Map() };
 // The way a cargo of this resource can go: as routeFor, but gas crosses the sea only as LNG, from a seller with an
 // export terminal to a buyer with an import terminal (by land or pipeline it needs neither)
 export function cargoRoute(s, from, to, res) {
-  const route = routeFor(s, from, to);
+  const route = NAVAL.includes(res) ? navalRoute(s, from, to) : routeFor(s, from, to);
   if (route && res === 'gas' && route.mode === 'sea' && !lngOk(s, from, to)) return null;
   return route;
 }
 const NO_LNG = 'Gas crosses the sea only as LNG: the seller needs an export terminal and the buyer an import terminal (Market → Oil & pipelines).';
 
-export function routeFor(s, from, to) {
+const BY_SEA = 'Warships can only be delivered by sea: there is no open sea lane between the two of you.';
+const noWay = (r) => (NAVAL.includes(r) ? BY_SEA : NO_LNG);
+
+function freshRoutes(s) {
   if (routeCache.week !== s.week || routeCache.seed !== s) { routeCache.week = s.week; routeCache.seed = s; routeCache.map = new Map(); }
+}
+// Warships sail to their buyer, even a neighbour
+function navalRoute(s, from, to) {
+  freshRoutes(s);
+  const key = `sea:${from}>${to}`;
+  if (!routeCache.map.has(key)) {
+    const sea = seaRoute(s, from, to);
+    routeCache.map.set(key, sea ? { mode: 'sea', weeks: seaWeeks(s, from, to), transit: [], straits: sea.straits } : null);
+  }
+  return routeCache.map.get(key);
+}
+
+export function routeFor(s, from, to) {
+  freshRoutes(s);
   const key = `${from}>${to}`;
   if (routeCache.map.has(key)) return routeCache.map.get(key);
   const land = landRoute(s, from, to, 8);
@@ -294,13 +317,13 @@ export function routeFor(s, from, to) {
 export function marketView(s, cid) {
   const asks = byResource(s, 'ask');
   const out = {};
-  for (const r of RESOURCES) out[r] = topSellers(s, cid, r, asks[r]);
+  for (const r of GOODS) out[r] = topSellers(s, cid, r, asks[r]);
   return out;
 }
 
 // The orders on one side of the book, by resource
 function byResource(s, side) {
-  const out = Object.fromEntries(RESOURCES.map((r) => [r, []]));
+  const out = Object.fromEntries(GOODS.map((r) => [r, []]));
   for (const o of s.exchange?.orders ?? []) if (o.side === side && o.qty > EPS) out[o.res]?.push(o);
   return out;
 }
@@ -392,11 +415,11 @@ function aiAsks(s) {
   ex.orders = ex.orders.filter((o) => !(o.ai && o.side === 'ask' && !o.motive));
   for (const id of [...Object.keys(s.countries), ...Object.keys(s.minors)]) {
     if (human(s, id) || !alive(s, id) || nation(s, id).capitulated) continue;
-    for (const r of RESOURCES) {
+    for (const r of s.countries[id] ? GOODS : RESOURCES) {
       const qty = spareOf(s, id, r);
       const price = unitValue(s, r) * (1 + aiMarkup(id));
       if (!(qty * price >= MIN_ASK)) continue;
-      ex.orders.push(newOrder(s, { id: `ai-${id}-${r}`, side: 'ask', res: r, by: id, qty, price, covert: true, ai: true }));
+      ex.orders.push(newOrder(s, { id: `ai-${id}-${r}`, side: 'ask', res: r, by: id, qty, price, covert: !isArms(r) || s.countries[id].gov !== 'democracy', ai: true }));
     }
   }
   ex.week = s.week;
@@ -437,7 +460,7 @@ function askQuote(s, a, buyerId, buyerCovert) {
 // How much an ask can deliver now: a leader's only what is in reserve, and so is a computer-run trader's sale with a
 // purpose (its routine asks are what it can spare, worked out each week)
 function available(s, a) {
-  return human(s, a.by) || a.motive ? Math.min(a.qty, Math.max(0, nation(s, a.by)?.stock[a.res] ?? 0)) : a.qty;
+  return human(s, a.by) || a.motive || isArms(a.res) ? Math.min(a.qty, held(s, a.by, a.res)) : a.qty;
 }
 
 // The trades that would fill a bid, the cheapest to its buyer first. `only`: one country's public asks, or one
@@ -503,6 +526,7 @@ function execute(s, plan) {
   for (const p of plan) {
     let qty = Math.min(p.qty, available(s, p.ask), p.bid.qty);
     if (p.bid.escrow == null) qty = Math.min(qty, Math.max(0, s.countries[p.bid.by]?.treasury ?? 0) / (p.unit * (1 + buyerFee(p))));
+    if (isArms(p.ask.res)) qty = Math.floor(qty + EPS);
     if (!(qty > EPS)) continue;
     trade(s, p, qty);
     done++;
@@ -522,14 +546,13 @@ function trade(s, p, qty) {
     bid.escrow -= held;
     if (buyer) buyer.treasury += held - cost; // what was held beyond the price comes back
   } else if (buyer) buyer.treasury -= cost;
-  const seller = nation(s, ask.by);
-  seller.stock[r] = Math.max(0, (seller.stock[r] ?? 0) - qty);
   ask.qty -= qty;
   bid.qty -= qty;
   // The seller is paid on delivery, less the middlemen's cut and its own price of anonymity
   const gets = (qty * unit / t.sur) * (1 - sellerFee(p));
   const secret = !t.covert && (t.shunned || ask.private || bid.private);
   const sh = ship(s, { seller: ask.by, buyer: bid.by, res: r, qty, cost, covert: t.covert, secret, route });
+  takeGoods(s, ask.by, r, qty);
   sh.fee = cost - gets;
   // Buying or selling with a purpose moves the world price (routine restocking is already in the world market)
   if (purposeful(bid)) marketFlow(s, 'buy', r, bid.by, qty, bid.private || t.shunned || t.covert);
@@ -541,10 +564,9 @@ function trade(s, p, qty) {
     ex.tape.push({ w: s.week, r, q: qty, p: unit, seller: ask.private || t.shunned ? null : ask.by, buyer: bid.private || t.shunned ? null : bid.by });
     if (ex.tape.length > 120) ex.tape.splice(0, ex.tape.length - 120);
   }
-  const what = RESOURCE_INFO[r].name.toLowerCase();
   const how = t.covert ? ' through intermediaries' : t.shunned ? ' through middlemen' : '';
-  if (human(s, bid.by)) alert(s, bid.by, `Bought ${fmtQty(r, qty)} of ${what} from ${ask.private ? 'an anonymous seller' : nameOf(s, ask.by)}${how} for ${money(cost)}. It arrives in about ${route.weeks} week${route.weeks === 1 ? '' : 's'}; the money is held until then.`, 'good');
-  if (human(s, ask.by)) alert(s, ask.by, `Sold ${fmtQty(r, qty)} of ${what} to ${bid.private ? 'an anonymous buyer' : nameOf(s, bid.by)}${how} for ${money(gets)}, paid on delivery.`, 'good');
+  if (human(s, bid.by)) alert(s, bid.by, `Bought ${lotText(r, qty)} from ${ask.private ? 'an anonymous seller' : nameOf(s, ask.by)}${how} for ${money(cost)}. It arrives in about ${route.weeks} week${route.weeks === 1 ? '' : 's'}; the money is held until then.`, 'good');
+  if (human(s, ask.by)) alert(s, ask.by, `Sold ${lotText(r, qty)} to ${bid.private ? 'an anonymous buyer' : nameOf(s, bid.by)}${how} for ${money(gets)}, paid on delivery.`, 'good');
 }
 
 // Hands back what is left of a bid's money
@@ -564,7 +586,7 @@ function sweep(s) {
 
 // Every bid against every ask it crosses, the highest bids first
 function matchAll(s) {
-  for (const r of RESOURCES) {
+  for (const r of GOODS) {
     const bids = s.exchange.orders.filter((o) => o.side === 'bid' && o.res === r && o.qty > EPS).sort((a, b) => b.price - a.price || a.seq - b.seq);
     for (const b of bids) execute(s, planBuy(s, b, { cap: b.ai ? 3 : Infinity }));
   }
@@ -579,7 +601,7 @@ function expire(s) {
     const back = o.escrow ?? 0;
     refund(s, o);
     if (!o.ai && !gone && human(s, o.by)) {
-      alert(s, o.by, `Your ${o.side === 'bid' ? 'bid for' : 'offer of'} ${fmtQty(o.res, o.qty)} of ${RESOURCE_INFO[o.res].name.toLowerCase()} lapsed unfilled${back > 0 ? `: ${money(back)} held for it is back in the treasury` : ''}.`, 'info');
+      alert(s, o.by, `Your ${o.side === 'bid' ? 'bid for' : 'offer of'} ${lotText(o.res, o.qty)} lapsed unfilled${back > 0 ? `: ${money(back)} held for it is back in the treasury` : ''}.`, 'info');
     }
     return false;
   });
@@ -596,13 +618,21 @@ function exchangeTick(s) {
 
 /* ---------- A leader's orders ---------- */
 
+// Weapons change hands in whole units
+const whole = (r, qty) => (isArms(r) ? Math.floor(Number(qty) + EPS) : Number(qty));
+// What keeps a leader's weapons from being sold
+const IN_USE = {
+  tanks: ' (tanks with an army stay with it)', aircraft: ' (those on campaigns are busy)',
+  ...Object.fromEntries(NAVAL.map((k) => [k, ' (ships in a fleet stay with it: send some back to port first)'])),
+};
+
 // An order on the exchange: it trades at once with whatever it crosses, and the rest stays in the book. A bid's
 // money is held until it fills; an ask is limited to what is in reserve when it fills.
 export function placeOrder(s, c, { side, res, qty, price, private: quiet = false, covert = false, weeks = 0 }) {
   const ex = ensureExchange(s);
-  if (!RESOURCES.includes(res)) return 'Pick a resource.';
+  if (!GOODS.includes(res)) return 'Pick a resource.';
   if (side !== 'ask' && side !== 'bid') return 'Buy or sell?';
-  qty = Number(qty);
+  qty = whole(res, qty);
   price = Number(price);
   if (!(qty > 0) || !Number.isFinite(qty)) return 'Pick an amount.';
   const world = unitValue(s, res);
@@ -613,8 +643,8 @@ export function placeOrder(s, c, { side, res, qty, price, private: quiet = false
   let escrow = null;
   if (side === 'ask') {
     const listed = mine.filter((o) => o.side === 'ask' && o.res === res).reduce((n, o) => n + o.qty, 0);
-    const free = Math.max(0, (c.stock[res] ?? 0) - listed);
-    if (qty > free + EPS) return free > EPS ? `You have only ${fmtQty(res, free)} in reserve that is not already on offer.` : 'You have none of that in reserve to offer.';
+    const free = Math.max(0, held(s, c.id, res) - listed);
+    if (qty > free + EPS) return isArms(res) ? `You have ${free > EPS ? `only ${fmtQty(res, free)}` : `no ${RESOURCE_INFO[res].unit}`} free to sell${IN_USE[res] ?? ''}.` : free > EPS ? `You have only ${fmtQty(res, free)} in reserve that is not already on offer.` : 'You have none of that in reserve to offer.';
   } else {
     escrow = qty * price * (1 + (quiet ? PRIVATE_PREMIUM : 0));
     if (escrow > c.treasury) return `Holding that bid takes ${money(escrow)} until it fills; the treasury has ${money(c.treasury)}.`;
@@ -640,8 +670,8 @@ export function cancelOrder(s, c, { id }) {
 // (`order`), at no more than `limit` a unit. A buy around sanctions needs `covert`; a private one costs more.
 export function buy(s, c, { res, qty, from, order, covert = false, private: quiet = false, limit }) {
   ensureExchange(s);
-  if (!RESOURCES.includes(res)) return 'Pick a resource.';
-  qty = Number(qty);
+  if (!GOODS.includes(res)) return 'Pick a resource.';
+  qty = whole(res, qty);
   if (!(qty > 0) || !Number.isFinite(qty)) return 'Pick an amount.';
   const seller = from && from !== 'world' ? from : null;
   if (seller && !order) {
@@ -649,7 +679,7 @@ export function buy(s, c, { res, qty, from, order, covert = false, private: quie
     if (!t.qty) return `${nameOf(s, seller)}: ${t.why}`;
     if (t.covert && !covert) return `${nameOf(s, seller)} is under sanctions with you. Tick "through intermediaries" to buy around them.`;
     if (!routeFor(s, seller, c.id)) return `There is no way to ship it: no open sea lane or land route from ${nameOf(s, seller)}.`;
-    if (!cargoRoute(s, seller, c.id, res)) return NO_LNG;
+    if (!cargoRoute(s, seller, c.id, res)) return noWay(res);
   }
   const bid = { id: 'now', side: 'bid', res, by: c.id, qty, price: Number(limit) > 0 ? Number(limit) : Infinity, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
   const plan = planBuy(s, bid, { only: order ?? seller });
@@ -669,10 +699,11 @@ export function buy(s, c, { res, qty, from, order, covert = false, private: quie
 export function tradeNow(s, c, { side, res, qty, order, private: quiet = false, covert = false, limit, world = true }) {
   if (side === 'buy') return buy(s, c, { res, qty, order, covert, private: quiet, limit });
   ensureExchange(s);
-  if (order) world = false;
-  if (!RESOURCES.includes(res)) return 'Pick a resource.';
-  qty = Math.min(Number(qty), c.stock[res] ?? 0);
-  if (!(qty > 0)) return 'You have none of that in reserve.';
+  // The world market takes resources, not weapons: those need a country that wants them
+  if (order || isArms(res)) world = false;
+  if (!GOODS.includes(res)) return 'Pick a resource.';
+  qty = Math.min(whole(res, qty), held(s, c.id, res));
+  if (!(qty > 0)) return isArms(res) ? `You have no ${RESOURCE_INFO[res].unit} free to sell${IN_USE[res] ?? ''}.` : 'You have none of that in reserve.';
   const floor = Math.max(Number(limit) || 0, world ? unitValue(s, res) * WORLD_BID : 0);
   const ask = { id: 'now', side: 'ask', res, by: c.id, qty, price: floor, private: Boolean(quiet), covert: Boolean(covert), seq: Infinity, escrow: null };
   const done = execute(s, planSell(s, ask, { only: order ?? null }));
@@ -683,6 +714,7 @@ export function tradeNow(s, c, { side, res, qty, order, private: quiet = false, 
 }
 
 export function sellToWorld(s, c, { res, qty }) {
+  if (isArms(res)) return 'The world market doesn\'t buy weapons: sell them to a country that bids for them.';
   if (!RESOURCES.includes(res)) return 'Pick a resource.';
   qty = Math.min(Number(qty), c.stock[res] ?? 0);
   if (!(qty > 0)) return 'You have none of that in reserve.';
@@ -710,7 +742,7 @@ export function exchangeView(s, cid) {
   const me = s.countries[cid];
   const books = {};
   const sides = { ask: byResource(s, 'ask'), bid: byResource(s, 'bid') };
-  for (const r of RESOURCES) {
+  for (const r of GOODS) {
     const rows = { ask: [], bid: [] };
     const depth = { ask: 0, bid: 0 };
     for (const o of [...sides.ask[r], ...sides.bid[r]]) {
@@ -745,7 +777,7 @@ export function exchangeView(s, cid) {
           const [from, to] = side === 'ask' ? [o.by, cid] : [cid, o.by];
           const route = cargoRoute(s, from, to, r);
           if (route) { x.route = { mode: route.mode, weeks: route.weeks }; open.push(x); continue; }
-          x.why = routeFor(s, from, to) ? NO_LNG : 'No open sea lane or land route.';
+          x.why = routeFor(s, from, to) ? noWay(r) : 'No open sea lane or land route.';
         }
         if (x.why && shut.length < 4) shut.push(x);
       }
@@ -773,11 +805,15 @@ function driveView(s, r, cid) {
 export function fmtQty(r, qty) {
   // Stock is counted in weeks of a yearly rate: show it as the actual volume
   const info = RESOURCE_INFO[r];
+  if (isArms(r)) return volumeText(r, qty);
   const total = qty / 52;
   if (r === 'oil') return `${Math.round(qty * 7)} million barrels`;
   if (r === 'chip') return `${(total).toFixed(2)}% of a year's world chips`;
   return `${total >= 10 ? Math.round(total) : total.toFixed(total >= 1 ? 1 : 2)} ${info.unit}`;
 }
+
+// "12 tanks", "7 million barrels of oil"
+export const lotText = (r, qty) => (isArms(r) ? fmtQty(r, qty) : `${fmtQty(r, qty)} of ${RESOURCE_INFO[r].name.toLowerCase()}`);
 
 /* ---------- A living market: what the exchange does to world prices ---------- */
 
@@ -1003,14 +1039,15 @@ function aiTraders(s) {
     if (war) stockpile(s, c);
     if (roll(s, c.id, 'market', 4) === 0) speculate(s, c, war);
     if (roll(s, c.id, 'dump', 13) === 0) dumpOnRival(s, c);
+    if (roll(s, c.id, 'arms', war ? 3 : 26) === 0) buyArms(s, c, war);
   }
 }
 
 // A bid with a purpose: its money is held, and it takes what it crosses at once
-function motiveBid(s, c, r, qty, price, motive, quiet) {
+function motiveBid(s, c, r, qty, price, motive, quiet, weeks = 2) {
   const escrow = qty * price * (1 + (quiet ? PRIVATE_PREMIUM : 0));
   if (escrow > c.treasury) return null;
-  const bid = newOrder(s, { side: 'bid', res: r, by: c.id, qty, price, private: quiet, covert: c.gov !== 'democracy', ai: true, motive, expires: s.week + 2, escrow });
+  const bid = newOrder(s, { side: 'bid', res: r, by: c.id, qty, price, private: quiet, covert: c.gov !== 'democracy', ai: true, motive, expires: s.week + weeks, escrow });
   c.treasury -= escrow;
   s.exchange.orders.push(bid);
   execute(s, planBuy(s, bid, { cap: 4 }));
@@ -1040,6 +1077,21 @@ function stockpile(s, c) {
     if (!(qty * price >= MIN_FILL)) continue;
     motiveBid(s, c, r, qty, price, 'stockpile', quiet);
   }
+}
+
+// Weapons from abroad: now and then a computer-run country at peace looks for a bargain (a bid at the list price,
+// under what other computer-run countries ask, so it waits for a leader who sells), and one at war or readying for
+// it pays over the odds for whatever it can get
+function buyArms(s, c, war) {
+  if (c.defaulted || s.exchange.orders.some((o) => o.by === c.id && o.side === 'bid' && isArms(o.res))) return;
+  const navy = (c.ships ?? 0) >= 3 && basinsOf(s, c.id).length > 0;
+  const kinds = ['tanks', 'aircraft', 'missiles', ...(navy ? ['ships', 'destroyers'] : [])];
+  const r = kinds[roll(s, c.id, 'arms kind', kinds.length)];
+  const price = unitValue(s, r) * (war ? 1.2 : 1);
+  const budget = Math.min(Math.max(0, c.treasury) * (war ? 0.08 : 0.04), c.gdp * (war ? 0.004 : 0.0015));
+  const most = Math.max(RESOURCE_INFO[r].lot, (c[r] ?? 0) * (war ? 0.15 : 0.05));
+  const qty = Math.floor(Math.min(budget / price, most));
+  if (qty >= 1 && qty * price >= MIN_FILL) motiveBid(s, c, r, qty, price, 'rearm', war && !enemiesOf(s, c.id).size, war ? 2 : 6);
 }
 
 // Playing the market: sell what is held beyond a comfortable reserve while prices are high; an importer tops up
@@ -1119,6 +1171,7 @@ export function ship(s, { seller, buyer, res, qty, cost, covert = false, secret 
     id: nextId(s, 'sh'), seller, buyer, res, qty, cost, covert, secret, exposed, deal, payment, mode: route.mode, straits: route.straits, transit: route.transit,
     left: route.weeks, total: route.weeks, since: s.week, path, quoted: route.weeks,
   };
+  if (isArms(res)) sh.edge = edgeOf(s.countries[seller], res); // how good they are comes with them
   sh.discovered = {};
   s.shipments.push(sh);
   // A private purchase (or one around sanctions) is a secret: neutral spies inside either country may give it away
@@ -1198,16 +1251,15 @@ function stop(s, sh, by, how, where, at = null) {
   const buyer = s.countries[sh.buyer];
   if (buyer && !sh.deal) { buyer.treasury += sh.cost; book(s, sh.buyer, 'refund', sh.cost); } // the escrow comes back
   const seized = how === 'seize';
-  const taker = nation(s, by);
-  if (seized && taker) taker.stock[sh.res] = (taker.stock[sh.res] ?? 0) + sh.qty;
+  if (seized) putGoods(s, by, sh.res, sh.qty, sh.edge);
   const verb = seized ? 'seized' : 'sank';
   logTrade(s, sh, seized ? 'seized' : 'sunk', by, where);
   news(s, `${nameOf(s, by)} ${verb} a cargo of ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}.`, 'trade', [by, sh.seller, sh.buyer]);
   alert(s, sh.seller, `${nameOf(s, by)} ${verb} your shipment of ${what} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}. The cargo is lost.`, 'bad', sea);
   alert(s, sh.buyer, `${nameOf(s, by)} ${verb} the shipment of ${what} from ${nameOf(s, sh.seller)} to us${where ? ` ${where}` : ''}.${sh.deal ? '' : ' Our payment was refunded.'}`, 'bad', sea);
   alert(s, by, seized
-    ? `Seized: ${fmtQty(sh.res, sh.qty)} of ${what} bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}. It is in our stockpile.`
-    : `Sunk: ${/^[aeiou]/.test(what) ? "an" : "a"} ${what} cargo bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}.`, 'good', sea);
+    ? `Seized: ${lotText(sh.res, sh.qty)} bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}. ${isArms(sh.res) ? 'They join our forces.' : 'It is in our stockpile.'}`
+    : `Sunk: ${/^[aeiou]/.test(cargoOf(sh.res)) ? 'an' : 'a'} ${cargoOf(sh.res)} cargo bound for ${nameOf(s, sh.buyer)} from ${nameOf(s, sh.seller)}${where ? ` ${where}` : ''}.`, 'good', sea);
   // Piracy in peacetime is an outrage
   for (const victim of [sh.buyer, sh.seller]) {
     if (!atWar(s, by, victim)) {
@@ -1348,8 +1400,7 @@ export function tradeTick(s) {
 }
 
 function deliver(s, sh) {
-  const buyer = nation(s, sh.buyer);
-  if (buyer) buyer.stock[sh.res] = (buyer.stock[sh.res] ?? 0) + sh.qty;
+  putGoods(s, sh.buyer, sh.res, sh.qty, sh.edge);
   // Less the middlemen's cut and the seller's price of anonymity on an exchange trade (a deal's is set below)
   let paid = sh.cost - (sh.fee ?? 0);
   // Tolls along the way
@@ -1372,10 +1423,11 @@ function deliver(s, sh) {
     book(s, sh.buyer, 'dealOut', paid, sh.res, sh.qty);
     book(s, sh.seller, 'dealIn', paid, sh.res, -sh.qty);
   } else book(s, sh.seller, 'exSell', paid, sh.res, -sh.qty);
-  if (seller) seller.treasury += paid;
+  // A computer-run country puts what it earns from weapons into replacing them
+  if (seller) seller[isArms(sh.res) && !seller.human ? 'milFunds' : 'treasury'] += paid;
   sh.done = true;
   logTrade(s, sh, 'delivered');
-  if (s.countries[sh.buyer]?.human) alert(s, sh.buyer, `Delivered: ${fmtQty(sh.res, sh.qty)} of ${RESOURCE_INFO[sh.res].name.toLowerCase()} from ${nameOf(s, sh.seller)}.`, 'good');
+  if (s.countries[sh.buyer]?.human) alert(s, sh.buyer, `Delivered: ${lotText(sh.res, sh.qty)} from ${nameOf(s, sh.seller)}.${NAVAL.includes(sh.res) ? ' They are in port, ready to join a fleet.' : ''}`, 'good');
 }
 
 function straitsTick(s) {

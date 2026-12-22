@@ -9,7 +9,7 @@
 // Quantities are kept the way stockpiles are: in weeks of a yearly rate (oil in weeks of a million barrels a day).
 // People think in barrels and tonnes, so the dialogs show volumes instead (toVolume / fromVolume).
 
-import { RESOURCES, RESOURCE_INFO } from './data/regions.js';
+import { GOODS, RESOURCE_INFO, isArms } from './data/regions.js';
 
 export const FREQUENCIES = {
   once: { name: 'Once', short: 'once', weeks: 0, each: 'once' },
@@ -33,9 +33,11 @@ export const deliveriesAYear = (every) => (periodOf(every) ? 52 / periodOf(every
 /* ---------- Volumes ---------- */
 
 const round = (v) => Math.round(v * 1e4) / 1e4;
+// An amount of goods: weapons only in whole units
+const lot = (r, v) => (isArms(r) && v > 0 && Number.isFinite(v) ? Math.max(1, Math.round(v)) : round(v));
 // What a stock quantity is in barrels, tonnes or the like
-export const toVolume = (r, qty) => (r === 'oil' ? qty * 7 : qty / 52);
-export const fromVolume = (r, v) => (r === 'oil' ? v / 7 : v * 52);
+export const toVolume = (r, qty) => (r === 'oil' ? qty * 7 : isArms(r) ? qty : qty / 52);
+export const fromVolume = (r, v) => (r === 'oil' ? v / 7 : isArms(r) ? v : v * 52);
 export function volumeUnit(r) {
   if (r === 'oil') return 'million barrels';
   if (r === 'chip') return '% of the world\'s yearly chips';
@@ -51,12 +53,13 @@ export function volumeNumber(v) {
   return v.toPrecision(1);
 }
 export function volumeText(r, qty) {
+  if (isArms(r)) return `${Math.round(qty).toLocaleString('en')} ${Math.round(qty) === 1 ? RESOURCE_INFO[r].one : RESOURCE_INFO[r].unit}`;
   const n = volumeNumber(toVolume(r, qty));
   return r === 'chip' ? `${n}% of the world's yearly chips` : `${n} ${volumeUnit(r)}`;
 }
 const resName = (r) => RESOURCE_INFO[r]?.name.toLowerCase() ?? r;
-// "7 million barrels of oil"; chips are already named
-export const goodsText = (r, qty) => (r === 'chip' ? volumeText(r, qty) : `${volumeText(r, qty)} of ${resName(r)}`);
+// "7 million barrels of oil"; chips and weapons are already named
+export const goodsText = (r, qty) => (r === 'chip' || isArms(r) ? volumeText(r, qty) : `${volumeText(r, qty)} of ${resName(r)}`);
 
 /* ---------- Value ---------- */
 
@@ -79,19 +82,19 @@ export function dealTerms(t) {
   const every = String(t.every ?? '');
   const pay = t.pay === 'goods' ? 'goods' : 'money';
   const times = every === 'once' ? 1 : t.times == null || t.times === '' || Number(t.times) <= 0 ? null : Math.round(Number(t.times));
-  const out = { seller: t.seller, res: t.res, qty: round(Number(t.qty)), every, times, price: pay === 'goods' ? 0 : asking(t.price) ? null : round(Number(t.price)), pay, secret: Boolean(t.secret), exclusive: Boolean(t.exclusive) };
-  if (pay === 'goods') { out.payRes = t.payRes; out.payQty = round(Number(t.payQty)); }
+  const out = { seller: t.seller, res: t.res, qty: lot(t.res, Number(t.qty)), every, times, price: pay === 'goods' ? 0 : asking(t.price) ? null : round(Number(t.price)), pay, secret: Boolean(t.secret), exclusive: Boolean(t.exclusive) };
+  if (pay === 'goods') { out.payRes = t.payRes; out.payQty = lot(t.payRes, Number(t.payQty)); }
   return out;
 }
 
 // Why these terms can't be offered, or null. (Who is at war, and exclusive promises, are checked by the engine.)
 export function termsProblem(t) {
-  if (!RESOURCES.includes(t.res)) return 'Pick a resource.';
+  if (!GOODS.includes(t.res)) return 'Pick a resource.';
   if (!FREQUENCIES[t.every]) return 'Pick how often it is delivered: once, every week, every two weeks, month, quarter or year.';
   if (!(t.qty > 0) || !Number.isFinite(t.qty)) return 'Set how much is delivered each time.';
   if (t.times != null && (!(t.times >= 1) || t.times * Math.max(1, periodOf(t.every)) > MAX_DEAL_WEEKS)) return `A fixed agreement runs at most ${MAX_DEAL_WEEKS / 52} years: fewer deliveries, or "until cancelled".`;
   if (t.pay === 'goods') {
-    if (!RESOURCES.includes(t.payRes)) return 'Pick what is given in return.';
+    if (!GOODS.includes(t.payRes)) return 'Pick what is given in return.';
     if (t.payRes === t.res) return 'Goods in return must be a different resource.';
     if (!(t.payQty > 0) || !Number.isFinite(t.payQty)) return 'Set how much is given in return each time.';
   } else if (!asking(t.price) && !(t.price >= 0 && Number.isFinite(t.price))) return 'Set a price for each delivery.';

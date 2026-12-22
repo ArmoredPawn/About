@@ -10,7 +10,8 @@
 
 import { routeFor, cargoRoute, lngOk, ship } from './trade.js';
 import { dealEnds, planDealRoute, routeBlocked, shippingCost, secretTradeFound } from './cargo.js';
-import { RESOURCE_INFO } from './data/regions.js';
+import { RESOURCE_INFO, isArms } from './data/regions.js';
+import { held, takeGoods } from './arms.js';
 import { news, alert, nameOf, nation, addRel, nextId, money } from './core.js';
 import { dealTerms, periodOf, goodsText, volumeText, newLog, upgradeDeal, ONCE_TRIES, dealSentence, freeToCancel } from './deals.js';
 
@@ -142,8 +143,6 @@ function fault(s, t, by, why) {
 
 // One delivery falls due: the seller's convoy sets off with what it has (and the buyer's goods, if it pays in goods)
 function dispatch(s, t) {
-  const seller = nation(s, t.a);
-  const buyer = nation(s, t.b);
   const what = resName(t.res);
   const once = t.every === 'once';
   const retry = () => {
@@ -177,7 +176,7 @@ function dispatch(s, t) {
     return;
   }
   const due = t.qty;
-  const give = Math.max(0, Math.min(due, seller.stock[t.res] ?? 0));
+  const give = Math.max(0, Math.min(due, held(s, t.a, t.res)));
   if (give <= due * 0.001) {
     if (retry()) return;
     fault(s, t, t.a, 'short');
@@ -187,13 +186,13 @@ function dispatch(s, t) {
     slotDone();
     return;
   }
-  seller.stock[t.res] -= give;
   // The seller pays to ship it
   const freight = shippingCost(s, t.res, give, route.km, route.mode);
   if (s.countries[t.a]) { s.countries[t.a].treasury -= freight; t.freight = (t.freight ?? 0) + freight; }
   const share = give / due;
   const pay = t.pay === 'money' ? t.price * share : 0;
   const sh = sail(s, t, { from: t.a, to: t.b, res: t.res, qty: give, payment: pay, route });
+  takeGoods(s, t.a, t.res, give);
   t.sailing.push({ sh: sh.id, qty: give, pay, left: sh.left });
   t.log.sent += 1;
   t.log.lastSent = s.week;
@@ -217,10 +216,9 @@ function sail(s, t, { from, to, res, qty, payment, route }) {
 
 // The buyer's side of a barter: its goods sail the other way, as much as it has, and it pays their shipping
 function payInGoods(s, t, share) {
-  const buyer = nation(s, t.b);
   const back = backOf(t);
-  const due = t.payQty * share;
-  const give = Math.max(0, Math.min(due, buyer.stock[t.payRes] ?? 0));
+  const due = isArms(t.payRes) ? Math.max(1, Math.round(t.payQty * share)) : t.payQty * share;
+  const give = Math.max(0, Math.min(due, held(s, t.b, t.payRes)));
   const what = resName(t.payRes);
   const route = ensureRoute(s, back);
   if (!route || give <= due * 0.001) {
@@ -229,10 +227,10 @@ function payInGoods(s, t, share) {
     both(s, t, `${nameOf(s, t.b)} sent no ${what} in return for its ${resName(t.res)} from ${nameOf(s, t.a)}${route ? ': it has none to send' : ': no way is open'}. ${nameOf(s, t.a)} may cancel the agreement without penalty.`, 'warn');
     return;
   }
-  buyer.stock[t.payRes] -= give;
   const freight = shippingCost(s, t.payRes, give, route.km, route.mode);
   if (s.countries[t.b]) { s.countries[t.b].treasury -= freight; t.backFreight = (t.backFreight ?? 0) + freight; }
   const sh = sail(s, t, { from: t.b, to: t.a, res: t.payRes, qty: give, payment: 0, route });
+  takeGoods(s, t.b, t.payRes, give);
   sh.back = true;
   t.sailing.push({ sh: sh.id, qty: give, left: sh.left, back: true, res: t.payRes });
   if (give < due * 0.999) {

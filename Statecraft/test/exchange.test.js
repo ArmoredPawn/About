@@ -14,7 +14,7 @@ function game(seed, ...leaders) {
   return g;
 }
 // A unit of a resource at the world price
-const world = (s, r) => (RESOURCE_INFO[r].value / 52) * s.market.price[r];
+const world = (s, r) => (RESOURCE_INFO[r].value / 52) * (s.market.price[r] ?? 1); // weapons have a fixed list price
 const near = (a, b, msg, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol * Math.max(1, Math.abs(b)), `${msg}: ${a} against ${b}`);
 const mine = (s, id) => s.exchange.orders.filter((o) => o.by === id);
 

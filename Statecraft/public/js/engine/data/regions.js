@@ -14,6 +14,15 @@
 
 export const RESOURCES = ['oil', 'gas', 'coal', 'iron', 'food', 'rare', 'uran', 'metal', 'chip'];
 
+// Weapons, traded the same way but counted in whole units (arms.js). Warships can only be delivered by sea.
+export const NAVAL = ['ships', 'destroyers', 'carriers'];
+export const ARMS = ['tanks', 'aircraft', 'missiles', ...NAVAL];
+export const isArms = (r) => ARMS.includes(r);
+// Everything the exchange and agreements deal in
+export const GOODS = [...RESOURCES, ...ARMS];
+
+// A year's worth of a unit, in $ billions. Weapons are priced by the piece: what a factory charges for one, `each`.
+const weapon = (name, one, many, each, lot) => ({ name, unit: many, one, each, value: each * 52, lot, cargo: one, icon: null });
 export const RESOURCE_INFO = {
   oil: { name: 'Oil', unit: 'mb/d', value: 27, icon: 'oil' },
   gas: { name: 'Natural gas', unit: 'bcm', value: 0.35, icon: 'gas' },
@@ -24,7 +33,16 @@ export const RESOURCE_INFO = {
   uran: { name: 'Uranium', unit: 'kt', value: 0.18, icon: 'uran' },
   metal: { name: 'Critical metals', unit: 'Mt', value: 9, icon: 'metal' },
   chip: { name: 'Semiconductors', unit: '% world', value: 6, icon: 'chip' },
+  tanks: weapon('Tanks', 'tank', 'tanks', 0.008, 50),
+  aircraft: weapon('Combat aircraft', 'combat aircraft', 'combat aircraft', 0.1, 10),
+  missiles: weapon('Missiles', 'missile', 'missiles', 0.004, 50),
+  ships: weapon('Warships', 'warship', 'warships', 1.1, 1),
+  destroyers: weapon('Destroyers', 'destroyer', 'destroyers', 2.2, 1),
+  carriers: weapon('Aircraft carriers', 'aircraft carrier', 'aircraft carriers', 12, 1),
 };
+
+// "an oil cargo", "a tank cargo"
+export const cargoOf = (r) => RESOURCE_INFO[r].cargo ?? RESOURCE_INFO[r].name.toLowerCase();
 
 export const TERRAIN = {
   plains: { name: 'Plains', defend: 1.0, move: 1, armor: 1.0 },

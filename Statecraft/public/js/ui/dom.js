@@ -145,5 +145,6 @@ export function timeAgo(t) {
 
 export const RES_COLORS = {
   oil: '#e8a33c', gas: '#5ec3e6', coal: '#9a8f86', iron: '#d27a5c', food: '#9fd36b', rare: '#c08cff', uran: '#e4e65a', metal: '#f08ab8', chip: '#7ee0c8',
+  tanks: '#b5a36a', aircraft: '#8fb4ff', missiles: '#ff8a7a', ships: '#7d9bc4', destroyers: '#6f86e0', carriers: '#c9d3e6',
 };
-export const RES_LETTERS = { oil: 'O', gas: 'G', coal: 'C', iron: 'Fe', food: 'W', rare: 'RE', uran: 'U', metal: 'Cu', chip: 'Si' };
+export const RES_LETTERS = { oil: 'O', gas: 'G', coal: 'C', iron: 'Fe', food: 'W', rare: 'RE', uran: 'U', metal: 'Cu', chip: 'Si', tanks: 'T', aircraft: 'A', missiles: 'M', ships: 'W', destroyers: 'D', carriers: 'CV' };

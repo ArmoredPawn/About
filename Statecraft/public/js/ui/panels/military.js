@@ -17,6 +17,7 @@ import { doctrine } from './doctrine.js';
 import { fmtQty } from '../../engine/trade.js';
 import { designStats } from '../../engine/designs.js';
 import { orderDialog } from '../design.js';
+import { isArms } from '../../engine/data/regions.js';
 
 const DESIGNABLE = ['tanks', 'vehicles', 'aircraft', 'ships'];
 
@@ -460,7 +461,8 @@ function build(ctx) {
         tooling ? h('div.meta', `We have never built these: the first order sets up the factories and costs ${LINE_SETUP} times as much (${money(b.cost * cf * LINE_SETUP)}).`) : null,
         h('div.actions', [1, 5].map((n) => h('button.btn.small', { disabled: locked, onclick: () => ctx.send({ type: 'build', kind, batches: n }) }, `Order ${n} (standard)`)),
           designs.map((d) => h('button.btn.small.primary', { disabled: locked, title: `Rating ×${designStats(d.kind, d.parts).edge.toFixed(2)}`, onclick: () => orderDialog(ctx, d) }, `Build ${d.name}…`)),
-          DESIGNABLE.includes(kind) ? h('button.btn.small.ghost', { onclick: () => ctx.openDesigner({ kind }) }, 'Design one…') : null));
+          DESIGNABLE.includes(kind) ? h('button.btn.small.ghost', { onclick: () => ctx.openDesigner({ kind }) }, 'Design one…') : null,
+          isArms(kind) ? h('button.btn.small.ghost', { title: 'Buy them ready-made from another country, or sell some of ours (Market → Exchange)', onclick: () => { ctx.ui.marketRes = kind; ctx.go('market', 'exchange'); } }, 'Buy abroad…') : null));
     })),
     h('div.section', h('h3', `Queue (${me.queue.length}/${limit})`),
       h('div.list', me.queue.length ? me.queue.map((o) => h('div.item',

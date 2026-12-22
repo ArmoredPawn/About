@@ -2,6 +2,7 @@
 
 import { ORDER } from './data/geo.js';
 import { RESOURCES } from './data/regions.js';
+import { ARMS, held } from './arms.js';
 import { createState, promoteMinors, calibrateUpkeep } from './setup.js';
 import { allied, nation, isMinor, dateLabel, news, enemiesOf } from './core.js';
 import { marketTick, economyTick, debtRatio, debtLimit, upkeep, blockadeEffect } from './economy.js';
@@ -521,6 +522,7 @@ function own(s, c) {
     'refugees', 'refugeeCost', 'refugeesFrom', 'borderClosed', 'railway', 'refitUntil', 'cartelCheat', 'cartelCaught', 'releasing', 'carbonTax', 'carbonEffect', 'carbonRevenue', 'emissions',
     'fuel', 'fuelShort', 'fuelCrisis', 'lines', 'neglect', 'powerSharing', 'airlifts', 'innovations', 'designs', 'edge', 'vehicles', 'armyNeeds', 'story', 'annals',
   ]);
+  out.free = Object.fromEntries(ARMS.map((r) => [r, held(s, c.id, r)])); // weapons not in use: what it can sell
   out.spies = Object.fromEntries(Object.entries(c.spies ?? {}).map(([k, n]) => [k, { agents: n.agents, since: n.since }]));
   out.reports = (c.reports ?? []).slice(-120).map(({ turned, ...r }) => r);
   out.inbox = c.inbox.slice(-80);
