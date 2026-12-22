@@ -296,7 +296,12 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .spark { display: block; width: 100%; height: 36px; }
 
 /* ---------- Map ---------- */
-.map { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.map { position: relative; overflow: hidden; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* The map is a stack of drawings, each kept by the browser as a painted picture: what moves is redrawn without what
+   doesn't, and dragging slides the pictures instead of painting them again (#slide in map.js) */
+.map-stage { position: absolute; inset: 0; will-change: transform; }
+.map-layer { position: absolute; display: block; overflow: hidden; will-change: transform; pointer-events: none; }
+.map-layer > :not([pointer-events]) { pointer-events: auto; }
 .map.dragging { cursor: grabbing; }
 .map.targeting { cursor: crosshair; }
 .map .ocean { fill: var(--ocean); }

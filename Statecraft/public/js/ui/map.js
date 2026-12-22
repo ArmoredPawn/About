@@ -34,6 +34,10 @@ const ARMY_DOTS = 4.5;
 const PILL_FONT = 9;
 const PILL_H = 12;
 const DOT = 9;
+// How much extra map is painted on every side while it is being dragged: a share of the screen, and at most so many
+// pixels
+const DRAG_MARGIN = 0.35;
+const MARGIN_MAX = 320;
 // The map wraps round at the Pacific: lanes are drawn on it and on the copies either side
 const LANE_SHIFTS = [0, -W, W];
 // Width of one character of the map's monospaced labels, as a share of the font size
@@ -84,13 +88,9 @@ export class WorldMap {
     const res = await fetch('data/map.json');
     const data = await res.json();
     const el = this.el;
-    el.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     this.defs = svg('defs');
     this.d = Object.fromEntries(ORDER.map((id) => [id, data.regions[id] ?? '']));
     markerDefs = this.defs;
-    el.append(this.defs);
-    el.append(svg('rect', { class: 'ocean', x: -W, y: -H, width: W * 3, height: H * 3 }));
-    el.append(svg('path', { class: 'graticule', d: data.graticule }));
     this.gRegions = svg('g');
     this.gOcc = svg('g', { class: 'fronts', 'pointer-events': 'none' });
     this.gEnemy = svg('g', { class: 'enemy-outline', 'pointer-events': 'none' });
@@ -109,13 +109,28 @@ export class WorldMap {
     this.gSeas = svg('g', { class: 'seas' });
     this.gLines = svg('g', { class: 'pipelines' });
     this.gTrade = svg('g', { class: 'trade' });
+    this.gShips = svg('g', { class: 'trade' });
+    this.gFleetArrows = svg('g', { 'pointer-events': 'none' });
     this.gFleets = svg('g');
     this.gPreview = svg('g', { 'pointer-events': 'none' });
     this.gPockets = svg('g', { class: 'pockets', 'pointer-events': 'none' });
     this.gRoutes = svg('g', { class: 'routes' });
     this.gRoutePreview = svg('g', { class: 'route-preview', 'pointer-events': 'none' });
     this.gIntel = svg('g', { class: 'intel-overlay', 'pointer-events': 'none' });
-    el.append(this.gRegions, this.gOcc, this.gEnemy, this.gPockets, this.gLines, this.gTrade, this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel, this.gOffensives, this.gArrows, this.gBattles, this.gFleets, this.gArmies, this.gFightLabels, this.gSel, this.gPreview, this.gRoutePreview);
+    // Bottom to top, split by how often each part changes. Painted as one drawing, a ship moving a hair repainted the
+    // coastlines, borders, lanes and labels under and over it, sixty times a second.
+    this.sheets = [
+      [this.defs, svg('rect', { class: 'ocean', x: -W, y: -H, width: W * 3, height: H * 3 }), svg('path', { class: 'graticule', d: data.graticule }), this.gRegions],
+      [this.gOcc, this.gEnemy, this.gPockets],
+      [this.gLines, this.gTrade],
+      [this.gShips],
+      [this.gRoutes, this.gRes, this.gSeas, this.gCities, this.gLabels, this.gIntel],
+      [this.gOffensives, this.gArrows, this.gBattles, this.gFleetArrows, this.gFleets, this.gArmies, this.gFightLabels, this.gSel, this.gPreview, this.gRoutePreview],
+    ].map((parts) => svg('svg', { class: 'map-layer', preserveAspectRatio: 'xMidYMid meet' }, ...parts));
+    this.stage = document.createElement('div');
+    this.stage.className = 'map-stage';
+    this.stage.append(...this.sheets);
+    el.append(this.stage);
     for (const id of ORDER) {
       const u = svg('path', { d: this.d[id], class: 'region', 'data-id': id, fill: NEUTRAL });
       this.uses.set(id, u);
@@ -513,7 +528,8 @@ export class WorldMap {
     this.lanes = lanes;
     this.laneNodes = laneNodes;
     this.#trimLanes(true);
-    syncChildren(this.gTrade, [...lines, ...this.tradeShips.values()]);
+    syncChildren(this.gTrade, lines);
+    syncChildren(this.gShips, [...this.tradeShips.values()]);
   }
 
   // Draws only the stretch of each trade lane on (or near) the screen. The browser cuts a dashed line into its
@@ -737,6 +753,7 @@ export class WorldMap {
     this.gFleets.style.display = this.layers.fleets ? '' : 'none';
     this.gLines.style.display = this.layers.pipelines ? '' : 'none';
     this.gTrade.style.display = this.layers.trade ? '' : 'none';
+    this.gShips.style.display = this.layers.trade ? '' : 'none';
     this.gRoutes.style.display = this.layers.trade ? '' : 'none';
   }
 
@@ -1323,7 +1340,6 @@ export class WorldMap {
       const [ex, ey] = f.route[f.route.length - 1];
       lines.push(svg('circle', { cx: ((ex % W) + W) % W, cy: ey, r: 5 / unit, class: 'fleet-dest', stroke: colorOf(f.owner), 'stroke-width': 1.5 / unit }));
     }
-    this.gFleetArrows ??= (() => { const g = svg('g', { 'pointer-events': 'none' }); this.gFleets.before(g); return g; })();
     this.gFleetArrows.replaceChildren(...lines);
     this.#drawSeas();
   }
@@ -1500,7 +1516,8 @@ export class WorldMap {
     return Math.min(rect.width / vbW, rect.height / vbH) || 1;
   }
 
-  #apply() {
+  // drag: the map is only being slid along, at the same zoom
+  #apply(drag = false) {
     const rect = this.#size();
     if (!rect.width) { this.size = null; return; }
     const vbW = W / this.view.k;
@@ -1508,7 +1525,7 @@ export class WorldMap {
     const v = this.view;
     v.cx = Math.max(0, Math.min(W, v.cx));
     v.cy = Math.max(-vbH / 4, Math.min(H + vbH / 4, v.cy));
-    this.el.setAttribute('viewBox', `${v.cx - vbW / 2} ${v.cy - vbH / 2} ${vbW} ${vbH}`);
+    if (drag) this.#slide(); else this.#bake(0);
     this.el.classList.toggle('zoomed', this.#unit() >= 2.4);
     if (this.state) {
       cancelAnimationFrame(this.raf);
@@ -1525,6 +1542,45 @@ export class WorldMap {
         this.#drawFront(true);
       });
     }
+  }
+
+  // Draws the map where the view is now, with a margin of extra map on every side (a share of the screen, in whole
+  // pixels) for a drag to slide into
+  #bake(margin) {
+    clearTimeout(this.settle);
+    const { width, height } = this.#size();
+    const { cx, cy, k } = this.view;
+    const mx = Math.round(Math.min(MARGIN_MAX, width * margin));
+    const my = Math.round(Math.min(MARGIN_MAX, height * margin));
+    const per = W / k / width; // map units per screen pixel
+    const w = width + 2 * mx;
+    const h = height + 2 * my;
+    for (const s of this.sheets) {
+      s.setAttribute('viewBox', `${cx - (w * per) / 2} ${cy - (h * per) / 2} ${w * per} ${h * per}`);
+      Object.assign(s.style, { left: `${-mx}px`, top: `${-my}px`, width: `${w}px`, height: `${h}px` });
+    }
+    this.stage.style.transform = '';
+    this.baked = { cx, cy, k, mx, my, width, height };
+  }
+
+  // A drag: the painted map is moved over, which costs the browser next to nothing, and painted afresh only when it
+  // runs out of margin. It moves by whole screen pixels, so it stays exactly as sharp.
+  #slide() {
+    const b = this.baked;
+    const { width, height } = this.#size();
+    const { cx, cy, k } = this.view;
+    if (!b || b.k !== k || b.width !== width || b.height !== height) { this.#bake(DRAG_MARGIN); return; }
+    const per = W / k / width;
+    const dx = (b.cx - cx) / per;
+    const dy = (b.cy - cy) / per;
+    if (Math.abs(dx) > b.mx || Math.abs(dy) > b.my) { this.#bake(DRAG_MARGIN); return; }
+    const dpr = window.devicePixelRatio || 1;
+    const x = Math.round(dx * dpr) / dpr;
+    const y = Math.round(dy * dpr) / dpr;
+    this.stage.style.transform = `translate(${x}px, ${y}px)`;
+    // Stopped between two pixels (at the edge of the world, say): drawn exactly there once the drag pauses
+    clearTimeout(this.settle);
+    if (Math.abs(x - dx) > 0.01 || Math.abs(y - dy) > 0.01) this.settle = setTimeout(() => this.#bake(DRAG_MARGIN), 150);
   }
 
   #toMap(clientX, clientY) {
@@ -1622,7 +1678,7 @@ export class WorldMap {
           const scale = (W / this.view.k) / rect.width;
           this.view.cx = drag.cx - dx * scale;
           this.view.cy = drag.cy - dy * scale;
-          this.#apply();
+          this.#apply(true);
           return;
         }
       }
