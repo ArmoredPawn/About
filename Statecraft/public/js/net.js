@@ -108,6 +108,27 @@ function saveRoom(v) {
 
 /* ---------- Solo play ---------- */
 
+// Writing a save (a couple of megabytes) holds up the page, and it arrives just as the week's update is being drawn.
+// It waits for a quiet moment, two seconds at most, and only the newest is written; it is written at once when the
+// page is hidden or closed, and before anything reads it.
+let waitingSave = null;
+let saveTimer = null;
+const whenIdle = typeof requestIdleCallback === 'function' ? (f) => requestIdleCallback(f, { timeout: 2000 }) : (f) => setTimeout(f, 300);
+function keepSave(text) {
+  waitingSave = text;
+  saveTimer ??= whenIdle(writeSave);
+}
+function writeSave() {
+  saveTimer = null;
+  const text = waitingSave;
+  waitingSave = null;
+  if (text != null) try { localStorage.setItem(SAVE_KEY, text); } catch { /* storage full or unavailable */ }
+}
+if (typeof document !== 'undefined') {
+  addEventListener('pagehide', writeSave);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) writeSave(); });
+}
+
 // The link whose saves count: one that has been left may still send its last save after a new game started
 let latestSolo = null;
 
@@ -138,7 +159,7 @@ export class LocalLink {
     worker.addEventListener('message', ({ data }) => {
       heard = true;
       if (data.save != null) {
-        if (latestSolo === this) try { localStorage.setItem(SAVE_KEY, data.save); } catch { /* storage full or unavailable */ }
+        if (latestSolo === this) keepSave(data.save);
       } else if (data.left) {
         worker.terminate();
       } else if (data.msg && !this.left) {
@@ -203,6 +224,7 @@ export class LocalLink {
 }
 
 export function loadSolo() {
+  writeSave();
   try {
     const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
     return saved?.v === SAVE_VERSION ? saved : null;
@@ -210,5 +232,6 @@ export function loadSolo() {
 }
 
 export function clearSolo() {
+  waitingSave = null;
   try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
 }

@@ -34,6 +34,8 @@ const ARMY_DOTS = 4.5;
 const PILL_FONT = 9;
 const PILL_H = 12;
 const DOT = 9;
+// The map wraps round at the Pacific: lanes are drawn on it and on the copies either side
+const LANE_SHIFTS = [0, -W, W];
 // Width of one character of the map's monospaced labels, as a share of the font size
 const CHAR_W = 0.6;
 
@@ -180,15 +182,21 @@ export class WorldMap {
   #cityInfo(id) {
     const r = this.#region(id);
     if (!r) return [];
+    // Worked out again only when the game's figures or the ground have changed: dragging the close-up asks for every
+    // province in view on every frame
+    if (this.cityMemo?.st !== this.state || this.cityMemo.rev !== this.land.rev) this.cityMemo = { st: this.state, rev: this.land.rev, by: new Map() };
+    const memo = this.cityMemo.by.get(id);
+    if (memo && memo.ctrl === r.ctrl && memo.gdp === r.gdp && memo.pop === r.pop && memo.owner === r.owner) return memo.info;
+    const keep = (info) => { this.cityMemo.by.set(id, { ctrl: r.ctrl, gdp: r.gdp, pop: r.pop, owner: r.owner, info }); return info; };
     const list = citiesIn(id, r.pop);
-    if (!list.length) return [];
+    if (!list.length) return keep([]);
     // A city's output goes to whoever holds the ground it stands on, so its share is of that country's economy
-    return list.map((c) => {
+    return keep(list.map((c) => {
       const cell = cityCell(id, c.name);
       const holder = cell >= 0 ? this.land.holder(this.state, cell) ?? r.ctrl : r.ctrl;
       const national = this.state.countries[holder]?.gdp ?? this.state.minors?.[holder]?.gdp ?? null;
       return { ...c, output: c.share * r.gdp, national: national ? (c.share * r.gdp) / national : null, holder, fallen: holder !== r.owner };
-    });
+    }));
   }
 
   #drawCities() {
@@ -231,7 +239,8 @@ export class WorldMap {
       const gx = Math.floor(x / d);
       const gy = Math.floor(y / d);
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-        for (const [ox, oy] of grid.get(`${gx + i},${gy + j}`) ?? []) if (Math.hypot(ox - x, oy - y) < d) return true;
+        const cell = grid.get((gx + i) * 1048576 + gy + j);
+        if (cell) for (const o of cell) if (Math.hypot(o[0] - x, o[1] - y) < d) return true;
       }
       return false;
     };
@@ -239,13 +248,12 @@ export class WorldMap {
     for (const [id, c] of seen) {
       const street = this.state.battleInfo?.[id]?.street === c.name;
       if (!street && !c.capital && crowded(c.x, c.y, gap, dots)) continue;
-      const k = `${Math.floor(c.x / gap)},${Math.floor(c.y / gap)}`;
+      const k = Math.floor(c.x / gap) * 1048576 + Math.floor(c.y / gap);
       (dots.get(k) ?? dots.set(k, []).get(k)).push([c.x, c.y]);
       shown.push([id, c]);
     }
     // Labels where they fit: biggest first, never over another
-    const boxes = [];
-    const fits = (b) => !boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+    const boxes = new Boxes(60 / unit);
     // A city's markers are kept and reused while they look the same, rather than built afresh every time
     const old = this.cityNodes ?? new Map();
     const kept = new Map();
@@ -259,7 +267,7 @@ export class WorldMap {
       const r = Math.max(1.6, Math.min(7, Math.sqrt(c.pop / 120))) / unit;
       const color = politicalColor(this.state, c.holder);
       const street = this.state.battleInfo?.[id]?.street === c.name;
-      const title = `${c.name}${c.capital ? ' (capital)' : ''}: ${(c.pop / 1000).toFixed(1)} million people, about ${money(c.output)} of output a year${c.national != null ? ` (${(c.national * 100).toFixed(1)}% of ${this.state.countries[c.holder]?.name ?? this.state.minors?.[c.holder]?.name ?? 'its holder'}'s economy)` : ''}. ${c.fallen ? `Taken by ${this.state.countries[c.holder]?.name ?? c.holder} in the fighting.` : `Held by ${this.state.countries[c.holder]?.name ?? this.state.minors?.[c.holder]?.name ?? c.holder}.`}${street ? ' Street fighting here now.' : ''} Click for details.`;
+      const title = c.titles?.[street] ?? ((c.titles ??= {})[street] = `${c.name}${c.capital ? ' (capital)' : ''}: ${(c.pop / 1000).toFixed(1)} million people, about ${money(c.output)} of output a year${c.national != null ? ` (${(c.national * 100).toFixed(1)}% of ${this.state.countries[c.holder]?.name ?? this.state.minors?.[c.holder]?.name ?? 'its holder'}'s economy)` : ''}. ${c.fallen ? `Taken by ${this.state.countries[c.holder]?.name ?? c.holder} in the fighting.` : `Held by ${this.state.countries[c.holder]?.name ?? this.state.minors?.[c.holder]?.name ?? c.holder}.`}${street ? ' Street fighting here now.' : ''} Click for details.`);
       const ck = `${id}|${c.name}`;
       if (street) out.push(reuse(`${ck}|ring`, String(unit), () => svg('circle', { class: 'street-ring', cx: c.x, cy: c.y, r: r * 4, 'stroke-width': 1.6 / unit, 'pointer-events': 'none' })));
       out.push(reuse(ck, `${unit}|${color}|${c.fallen}|${street}|${title}`, () => svg('g', { class: `city${c.fallen ? ' fallen' : ''}${street ? ' street' : ''}`, 'data-id': id, 'data-city': c.name },
@@ -274,8 +282,8 @@ export class WorldMap {
       const tag = unit >= 2.3 ? money(c.output) : '';
       const fs = 8.5 / unit;
       const box = [c.x + r, c.y - fs * 0.7, c.x + r + 2 / unit + fs * 0.56 * (c.name.length + (tag ? tag.length + 1 : 0)), c.y + fs * 0.45];
-      if ((unit >= 3.2 || (unit >= 1.6 && big) || (unit >= 2.3 && c.pop >= 1500)) && labels.length < 400 && fits(box)) {
-        boxes.push(box);
+      if ((unit >= 3.2 || (unit >= 1.6 && big) || (unit >= 2.3 && c.pop >= 1500)) && labels.length < 400 && boxes.free(box)) {
+        boxes.add(box);
         labels.push(reuse(`${ck}|label`, `${unit}|${tag}`, () => svg('text', { class: 'city-label', x: c.x + r + 2 / unit, y: c.y, 'font-size': 8.5 / unit, 'stroke-width': 2.4 / unit },
           c.name, tag ? svg('tspan', { class: 'city-output', dx: 3 / unit }, tag) : null)));
       }
@@ -428,10 +436,12 @@ export class WorldMap {
       return { pts, cum };
     };
     const lines = [];
+    const lanes = [];
+    const oldLanes = this.laneNodes ?? new Map();
+    const laneNodes = new Map();
     // Hovering a lane shows what it carries. The pointer is caught by a plain invisible copy of the lane laid just
     // under it: the browser checks what is under the pointer every frame anything on the map moves, and checking a
     // dashed line means cutting it into its dashes first, which for every lane in the world took ~10 ms each time.
-    const hit = (d, width, title) => svg('path', { class: 'trade-hit', d, 'stroke-width': Math.max(width, 3 / unit) }, svg('title', {}, title));
     const seen = new Set();
     // A cargo's own way: the route its seller planned, else its lane between the two ports, else the lane between
     // the two countries
@@ -454,11 +464,24 @@ export class WorldMap {
       const how = { spies: ', seen by our spies', satellite: ', seen from orbit', ships: ', spotted by our warships' }[sh.seen] ?? '';
       const title = `${s.countries[sh.seller]?.name ?? sh.seller} → ${s.countries[sh.buyer]?.name ?? sh.buyer}: ${info?.name ?? sh.res}${sh.mode === 'land' ? ' by road and rail' : ''}${sh.private ? ` (private${how})` : sh.exposed ? ' (exposed secret)' : sh.deal ? ' (deal convoy)' : ''}, arriving in ${sh.left} week${sh.left === 1 ? '' : 's'}${sh.straits?.length ? `, via ${sh.straits.map((k) => CHOKEPOINTS[k]?.name ?? k).join(', ')}` : ''}`;
       if (r) {
-        const d = path(r);
-        lines.push(hit(d, (ours ? 1.8 : 1.1) / unit, title), svg('path', {
-          class: `trade-lane${ours ? ' ours' : ''}${sh.private ? ' private' : ''}${sh.path ? ' planned' : ''}`, d, stroke: color, 'stroke-width': (ours ? 1.8 : 1.1) / unit,
-          'stroke-dasharray': sh.private ? `${2 / unit} ${3 / unit}` : `${5 / unit} ${4 / unit}`,
-        }));
+        // A lane's lines are kept while its route is the same: a zoom changes only their thickness and dashes
+        const had = oldLanes.get(sh.id);
+        const d = had?.pts === r.pts ? had.d : path(r);
+        const lane = had?.d === d ? had : { d, hit: svg('path', { class: 'trade-hit', d }), copies: LANE_SHIFTS.map(() => svg('path')) };
+        laneNodes.set(sh.id, lane);
+        const dash = sh.private ? [2 / unit, 3 / unit] : [5 / unit, 4 / unit];
+        Object.assign(lane, { pts: r.pts, cum: r.cum, period: dash[0] + dash[1] });
+        const width = (ours ? 1.8 : 1.1) / unit;
+        setAttr(lane.hit, 'stroke-width', Math.max(width, 3 / unit));
+        if (lane.title !== title) { lane.title = title; lane.hit.replaceChildren(svg('title', {}, title)); }
+        lane.copies.forEach((p) => {
+          setAttr(p, 'class', `trade-lane${ours ? ' ours' : ''}${sh.private ? ' private' : ''}${sh.path ? ' planned' : ''}`);
+          setAttr(p, 'stroke', color);
+          setAttr(p, 'stroke-width', width);
+          setAttr(p, 'stroke-dasharray', `${dash[0]} ${dash[1]}`);
+        });
+        lanes.push(lane);
+        lines.push(lane.hit, ...lane.copies);
       }
       // The ship, gliding along the route over the week
       seen.add(sh.id);
@@ -487,7 +510,54 @@ export class WorldMap {
       }
     }
     for (const [id, n] of this.tradeShips) if (!seen.has(id)) { n.remove(); this.tradeShips.delete(id); }
-    this.gTrade.replaceChildren(...lines, ...this.tradeShips.values());
+    this.lanes = lanes;
+    this.laneNodes = laneNodes;
+    this.#trimLanes(true);
+    syncChildren(this.gTrade, [...lines, ...this.tradeShips.values()]);
+  }
+
+  // Draws only the stretch of each trade lane on (or near) the screen. The browser cuts a dashed line into its
+  // dashes over its whole length each time it is painted, and with every lane in the world drawn in full, three
+  // times over, that was most of the work of painting the map. The dashes stay exactly where they were:
+  // each stretch starts a whole number of dashes along the lane.
+  #trimLanes(force = false) {
+    if (!this.lanes) return;
+    const rect = this.#size();
+    const vbW = W / this.view.k;
+    const vbH = vbW * (rect.height / Math.max(1, rect.width));
+    const { cx, cy } = this.view;
+    const w = this.laneWindow;
+    if (!force && w && cx - vbW / 2 >= w[0] && cy - vbH / 2 >= w[1] && cx + vbW / 2 <= w[2] && cy + vbH / 2 <= w[3]) return;
+    // A little beyond the screen on every side, for the line's width and so that a drag can go some way before the
+    // stretches are worked out again
+    const pad = 0.65;
+    const box = this.laneWindow = [cx - vbW * pad, cy - vbH * pad, cx + vbW * pad, cy + vbH * pad];
+    for (const { pts, cum, period, copies } of this.lanes) {
+      LANE_SHIFTS.forEach((shift, c) => {
+        // The stretches inside the box, as distances along the lane; ones that nearly touch are one
+        const runs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const cut = within(pts[i - 1][0] + shift, pts[i - 1][1], pts[i][0] + shift, pts[i][1], box);
+          if (!cut) continue;
+          const len = cum[i] - cum[i - 1];
+          const from = cum[i - 1] + cut[0] * len;
+          const to = cum[i - 1] + cut[1] * len;
+          const last = runs[runs.length - 1];
+          if (last && from - last[1] < period * 2) last[1] = to;
+          else runs.push([from, to]);
+        }
+        let d = '';
+        for (const [from, to] of runs) {
+          const start = Math.floor(from / period) * period;
+          let i = 1;
+          while (i < pts.length - 1 && cum[i] <= start) i++;
+          d += `M${pointAt(pts, cum, i, start, shift)}`;
+          for (; i < pts.length - 1 && cum[i] < to; i++) d += `L${pts[i][0] + shift} ${pts[i][1]}`;
+          d += `L${pointAt(pts, cum, i, to, shift)}`;
+        }
+        setAttr(copies[c], 'd', d);
+      });
+    }
   }
 
   // The sea route between two ports, as { pts, cum } (cum: distance along it), null if there is none, or
@@ -614,7 +684,8 @@ export class WorldMap {
   }
 
   #fitBox(x0, y0, x1, y1) {
-    const rect = this.el.getBoundingClientRect();
+    this.size = null;
+    const rect = this.#size();
     const aspect = rect.height / Math.max(1, rect.width);
     const spanX = Math.max(60, x1 - x0) * 1.3;
     const spanY = Math.max(40, y1 - y0) * 1.3;
@@ -1416,7 +1487,7 @@ export class WorldMap {
   #size() {
     if (!this.size) {
       const r = this.el.getBoundingClientRect();
-      this.size = { width: r.width, height: r.height };
+      this.size = { left: r.left, top: r.top, width: r.width, height: r.height };
     }
     return this.size;
   }
@@ -1430,9 +1501,8 @@ export class WorldMap {
   }
 
   #apply() {
-    const rect = this.el.getBoundingClientRect();
-    this.size = rect.width ? { width: rect.width, height: rect.height } : null;
-    if (!rect.width) return;
+    const rect = this.#size();
+    if (!rect.width) { this.size = null; return; }
     const vbW = W / this.view.k;
     const vbH = vbW * (rect.height / rect.width);
     const v = this.view;
@@ -1448,6 +1518,7 @@ export class WorldMap {
         // Dragging the map only changes which cities are in view; everything else is sized for the zoom, so it
         // is redrawn only when the zoom changes
         const unit = this.#unit();
+        this.#trimLanes();
         if (unit === this.drawnUnit) { this.#drawCities(); return; }
         this.drawnUnit = unit;
         this.#drawLabels(); this.#drawArmies(); this.#drawFleets(); this.#drawPipelines(); this.#drawTrade(); this.#drawRoutes(); this.#drawPockets(); this.#drawBattles(); this.#drawOverlays(); this.#drawIntel(); this.#drawCities();
@@ -1457,14 +1528,16 @@ export class WorldMap {
   }
 
   #toMap(clientX, clientY) {
-    const rect = this.el.getBoundingClientRect();
+    const rect = this.#size();
     const vbW = W / this.view.k;
     const vbH = vbW * (rect.height / rect.width);
     return [this.view.cx - vbW / 2 + ((clientX - rect.left) / rect.width) * vbW, this.view.cy - vbH / 2 + ((clientY - rect.top) / rect.height) * vbH];
   }
 
   zoomBy(factor, clientX, clientY) {
-    const rect = this.el.getBoundingClientRect();
+    // A button's zoom measures the map afresh; the wheel and a pinch, many times a second, measure when they begin
+    if (clientX == null) this.size = null;
+    const rect = this.#size();
     clientX ??= rect.left + rect.width / 2;
     clientY ??= rect.top + rect.height / 2;
     const [mx, my] = this.#toMap(clientX, clientY);
@@ -1481,6 +1554,7 @@ export class WorldMap {
   focusPoint(node) {
     const n = typeof node === 'string' ? NODES[node] : node;
     if (!n) return;
+    this.size = null;
     this.view.k = Math.max(this.view.k, 2.5);
     this.view.cx = n.x;
     this.view.cy = n.y;
@@ -1494,7 +1568,8 @@ export class WorldMap {
     const ys = pts.map((p) => p.y);
     const spanX = Math.max(60, Math.max(...xs) - Math.min(...xs)) * 1.8;
     const spanY = Math.max(40, Math.max(...ys) - Math.min(...ys)) * 1.8;
-    const rect = this.el.getBoundingClientRect();
+    this.size = null;
+    const rect = this.#size();
     const aspect = rect.height / Math.max(1, rect.width);
     this.view.k = Math.max(1, Math.min(16, Math.min(W / spanX, W * aspect / spanY)));
     this.view.cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -1509,14 +1584,18 @@ export class WorldMap {
     let pinch = null;
     let hover = null;
 
+    let wheeled = 0;
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (e.timeStamp - wheeled > 250) this.size = null;
+      wheeled = e.timeStamp;
       this.zoomBy(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)), e.clientX, e.clientY);
     }, { passive: false });
 
     el.addEventListener('pointerdown', (e) => {
       el.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      this.size = null;
       // What was clicked is read now: armies, fleets, ships and cities are redrawn every second, and a click
       // that spanned a redraw used to land on a marker no longer on the map (and deselect everything)
       if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, cx: this.view.cx, cy: this.view.cy, moved: false, hit: hitOf(e.target) };
@@ -1539,7 +1618,7 @@ export class WorldMap {
         const dy = e.clientY - drag.y;
         if (!drag.moved && Math.hypot(dx, dy) > 5) { drag.moved = true; el.classList.add('dragging'); }
         if (drag.moved) {
-          const rect = el.getBoundingClientRect();
+          const rect = this.#size();
           const scale = (W / this.view.k) / rect.width;
           this.view.cx = drag.cx - dx * scale;
           this.view.cy = drag.cy - dy * scale;
@@ -1716,6 +1795,24 @@ function placeArmy(n) {
 function setAttr(el, name, value) {
   const v = String(value);
   if (el.getAttribute(name) !== v) el.setAttribute(name, v);
+}
+
+// The point a distance along a line of points, on the piece ending at point i, as path data
+function pointAt(pts, cum, i, dist, shift) {
+  const len = cum[i] - cum[i - 1];
+  const t = len > 0 ? (dist - cum[i - 1]) / len : 0;
+  return `${pts[i - 1][0] + shift + (pts[i][0] - pts[i - 1][0]) * t} ${pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t}`;
+}
+
+// The part of a straight line inside a box, as [from, to] along it (0 to 1), or null if none of it is
+function within(x0, y0, x1, y1, box) {
+  let from = 0;
+  let to = 1;
+  for (const [p, q] of [[x0 - x1, x0 - box[0]], [x1 - x0, box[2] - x0], [y0 - y1, y0 - box[1]], [y1 - y0, box[3] - y0]]) {
+    if (p === 0) { if (q < 0) return null; continue; }
+    if (p < 0) from = Math.max(from, q / p); else to = Math.min(to, q / p);
+  }
+  return from <= to ? [from, to] : null;
 }
 
 // Puts exactly these nodes, in this order, into parent, moving only what is out of place. Taking every node out

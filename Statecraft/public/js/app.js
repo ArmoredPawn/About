@@ -628,13 +628,18 @@ function renderMapTools() {
   app.ui.view ??= 'auto';
   if (map.view2 !== app.ui.view) map.setView(app.ui.view);
   const close = map.cityView;
+  // Called on every weekly update; the tools and the map key are built again only when something in them is different
+  const key = JSON.stringify([mode, res, app.ui.layers, app.ui.view, close, app.ui.mapOptions, app.ui.legendCollapsed]);
+  if (key === app.toolsKey) return;
+  app.toolsKey = key;
   const views = h('div.seg', { title: 'Auto: zoom in for the city close-up. Strategic: provinces only. Cities: the close-up at any zoom' }, [['auto', close && app.ui.view === 'auto' ? 'Auto: close-up' : 'Auto'], ['strategic', 'Strategic'], ['cities', 'Cities']].map(([k, label]) => h('button', {
     'aria-pressed': String(app.ui.view === k),
     onclick: () => { app.ui.view = k; map.setView(k); renderMapTools(); },
   }, label)));
   const compact = h('button.map-options-toggle', { 'aria-expanded': String(Boolean(app.ui.mapOptions)), onclick: () => { app.ui.mapOptions = !app.ui.mapOptions; renderMapTools(); } }, app.ui.mapOptions ? 'Map options −' : 'Map options +');
   $('map-tools').replaceChildren(compact, ...(app.ui.mapOptions ? [views, seg, sel ?? '', layers] : [views, seg, sel ?? '']));
-  placeLegend();
+  // (where the toolbar's size is watched, that places the legend, without laying the page out an extra time here)
+  if (typeof ResizeObserver !== 'function') placeLegend();
   const legend = [];
   const item = (color, text, hatch) => h('div.row', h('span.swatch', { style: { background: hatch ? `repeating-linear-gradient(45deg, ${color} 0 2px, transparent 2px 4px)` : color } }), text);
   if (mode === 'political') legend.push(item('#e5e7ef', 'Land is coloured by who holds it now'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px dashed #ffffff' } }), 'Front line: who holds which side of a contested province'), h('div.row', h('span.swatch', { style: { background: 'transparent', border: '2px solid #ff3b3b' } }), 'Countries at war with you'), item('#6f5a6e', 'Muted colours: the 150 smaller nations, always run by the computer'));
