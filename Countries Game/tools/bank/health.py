@@ -1,5 +1,7 @@
 """Health topics: World Bank / WHO series and Our World in Data."""
-from kit import Metric, build, latest, owid, wb
+from kit import CACHE, ISO3, Metric, build, fetch, latest, owid, wb
+import json
+import pandas as pd
 
 M = []
 
@@ -12,6 +14,19 @@ def w(code, title, what, fmt, src='World Bank', db='WDI', since=2015, **kw):
 def o(slug, title, what, fmt, src, col=None, since=2015, **kw):
     vals, when = latest(owid(slug, col), since)
     M.append(Metric(title, what, vals, fmt, f'{src} via Our World in Data, {when}', **kw))
+
+
+def gho(code, sex='SEX_BTSX', since=2015):
+    """WHO Global Health Observatory series: ({code: value}, year)."""
+    rows = json.loads(fetch(f'https://ghoapi.azureedge.net/api/{code}', f'gho_{code}.json').read_text('utf8'))['value']
+    d = pd.DataFrame([r for r in rows if r['SpatialDim'] in ISO3 and (r['Dim1'] or sex) == sex and r['NumericValue'] is not None])
+    d['c'] = d.SpatialDim.map(ISO3)
+    return latest(d.pivot_table(index='c', columns='TimeDim', values='NumericValue', aggfunc='first'), since)
+
+
+def g(code, title, what, fmt, sex='SEX_BTSX', since=2015, **kw):
+    vals, when = gho(code, sex, since)
+    M.append(Metric(title, what, vals, fmt, f'WHO, {when}', **kw))
 
 
 WHO, UNICEF, UN = 'WHO via World Bank', 'UN IGME via World Bank', 'UN via World Bank'
@@ -38,7 +53,7 @@ w('SH_UHC_SCI_ID', 'Infectious disease care index', 'score (0–100) for access 
 w('SH_UHC_SCI_CAPACITY', 'Health system capacity index', 'score (0–100) for health service capacity and access', '{0}', WHO, ties=3)
 w('SH.STA.DIAB.ZS', 'Diabetes', 'share of adults aged 20–79 with diabetes', P, 'IDF via World Bank')
 w('SH.ALC.PCAP.LI', 'Alcohol consumption', 'yearly alcohol consumption per person aged 15 and over', '{1} litres of pure alcohol', WHO)
-w('SH.ALC.PCAP.FE.LI', 'Alcohol consumption by women', 'yearly alcohol consumption per woman aged 15 and over', '{1} litres of pure alcohol', WHO)
+w('SH.ALC.PCAP.FE.LI', 'Alcohol consumption by women', 'yearly alcohol consumption per woman aged 15 and over', '{1} litres of pure alcohol', WHO, family='Alcohol consumption', dirs='top')
 w('SH.PRV.SMOK.MA', 'Tobacco use among men', 'share of men who use tobacco', P, WHO)
 w('SH.PRV.SMOK.FE', 'Tobacco use among women', 'share of women who use tobacco', P, WHO)
 w('SH.STA.SUIC.MA.P5', 'Suicide rate among men', 'suicide rate among men', R, WHO, dirs='bottom')
@@ -63,7 +78,6 @@ w('SP.DYN.LE00.FE.IN', 'Life expectancy of women', 'life expectancy at birth for
 w('SP.DYN.LE00.MA.IN', 'Life expectancy of men', 'life expectancy at birth for men', '{1} years', UN)
 w('SH.DYN.AIDS.ZS', 'HIV prevalence', 'share of people aged 15–49 living with HIV', P, 'UNAIDS via World Bank', dirs='top', max_missing=20)
 w('SH.HIV.ARTC.ZS', 'HIV treatment', 'share of people with HIV who receive antiretroviral therapy', '{0}%', 'UNAIDS via World Bank', max_missing=16, ties=3)
-w('SH.TBS.CURE.ZS', 'Tuberculosis treatment success', 'share of new tuberculosis cases treated successfully', '{0}%', WHO, ties=3)
 w('SH.IMM.MEAS', 'Measles vaccination', 'share of one-year-olds vaccinated against measles', '{0}%', WHO, dirs='bottom', ties=3)
 w('SH.IMM.IDPT', 'DTP vaccination', 'share of one-year-olds vaccinated against diphtheria, tetanus and whooping cough', '{0}%', WHO, dirs='bottom', ties=3)
 w('SH.IMM.HEPB', 'Hepatitis B vaccination', 'share of one-year-olds vaccinated against hepatitis B', '{0}%', WHO, dirs='bottom', ties=3, max_missing=12)
@@ -85,6 +99,46 @@ w('SP.ADO.TFRT', 'Teenage birth rate', 'number of births per 1,000 girls aged 15
 w('SP.DYN.CONU.ZS', 'Contraceptive use', 'share of married women using any contraception', P, UN, max_missing=20)
 w('SP.DYN.TO65.MA.ZS', 'Men surviving to 65', 'share of newborn boys expected to reach 65', P, UN)
 w('HD_HCIP_HLTH_TO', 'Human capital: health score', 'health score in the Human Capital Index Plus (0–50)', '{1}')
+
+o('share-of-adults-defined-as-obese', 'Adult obesity', 'share of adults who are obese', P, 'WHO', 'obesity_among_adults__bmi__gt__30_kg_m2__crude_estimate__pct__sex_both_sexes__age_group_18plus__years_of_age')
+_ob = owid('obesity-in-men-vs-obesity-in-women', 'obesity_among_adults__bmi__gt__30_kg_m2__age_standardized_estimate__pct__sex_male__age_group_18plus__years_of_age')
+_of = owid('obesity-in-men-vs-obesity-in-women', 'obesity_among_adults__bmi__gt__30_kg_m2__age_standardized_estimate__pct__sex_female__age_group_18plus__years_of_age')
+_y = _ob.columns.max()
+M.append(Metric('Obesity among women', 'age-adjusted share of women who are obese', _of[_y].to_dict(), P, f'WHO via Our World in Data, {_y}', family='Adult obesity'))
+M.append(Metric('Obesity gap between women and men', 'obesity rate among women minus the rate among men', (_of[_y] - _ob[_y]).to_dict(), '{1} points', f'WHO via Our World in Data, {_y}', dirs='top'))
+o('share-of-adults-defined-as-obese', 'Rise in adult obesity since 1990', 'rise in the share of adults who are obese since 1990', '+{1} points', 'WHO', dirs='top')
+_c = owid('share-of-adults-defined-as-obese')
+M[-1].values = (_c[_c.columns.max()] - _c[1990]).dropna().to_dict()
+M[-1].source = f'WHO via Our World in Data, 1990–{_c.columns.max()}'
+o('healthy-life-expectancy-at-birth', 'Healthy life expectancy', 'number of years a newborn can expect to live in good health', '{1} years', 'WHO')
+o('hypertension-adults-30-79', 'High blood pressure', 'share of adults aged 30–79 with high blood pressure', P, 'WHO')
+o('death-rate-from-cancer', 'Cancer deaths', 'number of cancer deaths per 100,000 people', R, 'WHO')
+o('death-rate-from-ischaemic-heart-disease-who-ghe-age-standardized', 'Heart disease deaths', 'age-adjusted death rate from coronary heart disease', R, 'WHO')
+o('death-rate-from-strokes-who', 'Stroke deaths', 'age-adjusted death rate from strokes', R, 'WHO')
+o('death-rate-from-alzheimers-other-dementias-ghe', 'Dementia deaths', 'number of deaths from dementia per 100,000 people', R, 'WHO')
+o('incidence-of-malaria', 'Malaria cases per person', 'number of malaria cases per 1,000 people at risk', '{1} per 1,000', 'WHO', dirs='top', missing_note=False)
+o('number-of-deaths-from-malaria-ghe', 'Malaria deaths', 'number of deaths from malaria in a year', '{h}', 'WHO', dirs='top', scopes=('world', 'africa', 'asia'))
+o('death-rate-from-falls', 'Deaths from falls', 'number of deaths from falls per 100,000 people', R, 'WHO')
+o('death-rate-from-fires-and-burns-who', 'Deaths from fires and burns', 'number of deaths from fires and burns per 100,000 people', '{2} per 100,000', 'WHO')
+o('death-rate-from-drowning-ghe', 'Drowning', 'number of drowning deaths per 100,000 people', '{2} per 100,000', 'WHO')
+o('death-rates-from-drug-use-disorders-who', 'Drug deaths', 'number of deaths from drug use disorders per 100,000 people', '{2} per 100,000', 'WHO')
+o('death-rate-from-snakebite-envenoming', 'Snakebite deaths', 'age-adjusted death rate from venomous snakebites', '{2} per 100,000', 'IHME', dirs='top', missing_note=False)
+o('dentistry-personnel-per-1000', 'Dentists per person', 'number of dentists for every 1,000 people', '{2} per 1,000', 'WHO', max_missing=10)
+o('pharmaceutical-personnel-per-1000', 'Pharmacists per person', 'number of pharmacists for every 1,000 people', '{2} per 1,000', 'WHO', max_missing=10)
+o('average-height-of-men', 'Average height of men', 'average height of men born in 1996', '{1} cm', 'NCD-RisC', since=1996, adj=('Tallest', 'Shortest'))
+o('average-height-of-women', 'Average height of women', 'average height of women born in 1996', '{1} cm', 'NCD-RisC', since=1996, adj=('Tallest', 'Shortest'))
+o('difference-in-female-and-male-life-expectancy-at-birth', 'Life expectancy gap between women and men', 'number of extra years that women live compared with men', '{1} years', 'UN')
+o('beer-consumption-per-person', 'Beer drinking', 'amount of alcohol drunk as beer per person aged 15 and over', '{2} litres of alcohol', 'WHO', dirs='top')
+o('number-of-tuberculosis-cases', 'New tuberculosis cases', 'number of people falling ill with tuberculosis in a year', '{h}', 'WHO', dirs='top')
+g('NCD_PAC', 'Physical inactivity', 'share of adults who do not get enough exercise', P)
+g('WHOSIS_000015', 'Life expectancy at 60', 'number of years a 60-year-old can expect to go on living', '{1} years')
+g('SA_0000001739', 'Binge drinking', 'share of people aged 15 and over who drank heavily in the past month', P, dirs='top')
+g('WHS4_115', 'Caesarean births', 'share of births by caesarean section', P, sex=None, since=2010, max_missing=18)
+_deaths = pd.read_csv(fetch('https://ourworldindata.org/grapher/cumulative-covid-deaths-region.csv?csvType=full&useColumnShortNames=true', 'owid_cumulative-covid-deaths-region.csv'))
+_deaths = _deaths[_deaths.code.isin(ISO3)].groupby('code').total_deaths.max()
+_deaths.index = _deaths.index.map(ISO3)
+_pop = wb('SP.POP.TOTL')[2021]
+M.append(Metric('COVID-19 death rate', 'number of confirmed COVID-19 deaths per million people', (_deaths / _pop * 1e6).dropna().to_dict(), '{0} per million', 'WHO via Our World in Data, 2020 onwards', dirs='top'))
 
 if __name__ == '__main__':
     build('health', M)
