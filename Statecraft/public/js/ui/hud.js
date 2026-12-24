@@ -3,6 +3,7 @@
 import { openHelp } from './help.js';
 import { $, h, flag, money, pct, tone } from './dom.js';
 import { START, WEEK_MS } from '../engine/core.js';
+import { RESOURCE_INFO } from '../engine/data/regions.js';
 
 export function renderHud(ctx) {
   const s = ctx.state;
@@ -57,7 +58,7 @@ function hudAlerts(ctx) {
   for (const d of me.decisions ?? []) out.push({ level: 'bad', text: `${d.title}: decision needed`, go: () => ctx.openDecision(d.id) });
   for (const p of s.proposals.filter((x) => x.to === s.me)) out.push({ level: p.kind === 'callToArms' ? 'bad' : 'warn', text: 'Diplomatic proposal awaiting reply', go: () => ctx.go('overview') });
   for (const r of s.un.filter((x) => !x.done && !x.votes[s.me])) out.push({ level: 'warn', text: 'UN vote awaiting your response', go: () => ctx.go('diplomacy', 'un') });
-  for (const [r, v] of Object.entries(me.short ?? {})) if (v > .02) out.push({ level: 'bad', text: `${r} shortage ${Math.round(v * 100)}%`, go: () => ctx.go('economy', 'resources') });
+  for (const [r, v] of Object.entries(me.short ?? {})) if (v > .02) out.push({ level: 'bad', text: `${RESOURCE_INFO[r]?.name?.toLowerCase() ?? r} shortage ${Math.round(v * 100)}%`, go: () => ctx.go('economy', 'resources') });
   if (me.stability < 30) out.push({ level: 'bad', text: 'Unrest risk', go: () => ctx.go('government') });
   return out;
 }

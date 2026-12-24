@@ -169,6 +169,7 @@ export function friendlyGround(s, mover, holder) {
 // Co-belligerents fighting the same enemy (or allies) can share each other's ground and supply
 export function onSameSide(s, a, b) {
   if (a === b) return true;
+  if (atWar(s, a, b)) return false;
   if (allied(s, a, b)) return true;
   const ea = enemiesOf(s, a);
   for (const e of enemiesOf(s, b)) if (ea.has(e)) return true;

@@ -51,7 +51,6 @@ test('a one-time deal sends one convoy as soon as it is signed, and ends once it
   assert.equal(convoys(s, t).length, 1, 'one convoy sails at once');
   assert.ok(t.done, 'and nothing more is due');
   const sh = convoys(s, t)[0];
-  const usa0 = s.countries.usa.treasury;
   const voyage = sh.left;
   weeks(g, voyage + 2);
   assert.equal(convoys(s, t).length, 0);
@@ -59,7 +58,7 @@ test('a one-time deal sends one convoy as soon as it is signed, and ends once it
   assert.equal(t.log.delivered, 1);
   assert.equal(t.log.qty, 5);
   assert.ok(Math.abs(t.log.paid - 0.2) < 1e-9, 'paid on arrival');
-  assert.ok(s.countries.usa.treasury > usa0 - 1, 'the seller was paid');
+  assert.ok(s.countries.usa.ledger.weeks.some((w) => Math.abs((w.dealIn ?? 0) - 0.2) < 1e-9), 'the seller ledger records the payment');
   assert.ok(told(s, 'jpn', /one-off grain agreement with United States is complete/));
 });
 

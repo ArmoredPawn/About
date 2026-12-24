@@ -191,10 +191,14 @@ export function makePledge(s, c, { cut, year }) {
   if (!PLEDGE_CUTS.includes(cut)) return 'Pick a cut.';
   const now = 2027 + Math.floor(s.week / 52);
   if (!(year >= now + 5 && year <= now + 30)) return `Pick a year between ${now + 5} and ${now + 30}.`;
-  if (c.pledge && c.pledge.cut >= cut && !c.pledge.done) return `We have already pledged ${c.pledge.cut}% by ${c.pledge.year}.`;
+  if (c.pledge && !c.pledge.done) {
+    if (c.pledge.cut >= cut) return `We have already pledged ${c.pledge.cut}% by ${c.pledge.year}.`;
+    if (year > c.pledge.year) return `A stronger pledge can't push the deadline back past ${c.pledge.year}.`;
+  }
+  const prevCut = c.pledge && !c.pledge.done ? c.pledge.cut : 0;
   const base = c.pledge && !c.pledge.done ? c.pledge.base : (c.emissions || emissionsOf(s, c));
   c.pledge = { cut, year, by: (year - 2027) * 52, base, made: s.week, done: false };
-  c.rep = Math.min(100, c.rep + cut / 15);
+  c.rep = Math.min(100, c.rep + (cut - prevCut) / 15);
   news(s, `${c.name} pledges to cut its carbon emissions ${cut}% by ${year}.`, 'diplomacy', [c.id]);
   return null;
 }

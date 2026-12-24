@@ -18,6 +18,7 @@ import { RESOURCES } from './data/regions.js';
 import { REGION_NAMES } from './names.js';
 import { demandWeight } from './setup.js';
 import { startWar } from './diplomacy.js';
+import { placeArmyAt } from './military.js';
 import { clamp, chance, rand, news, alert, nameOf, alive, atWar, isMinor } from './core.js';
 
 const regionName = (id) => REGION_NAMES[id] ?? id;
@@ -80,6 +81,8 @@ export function loyaltyTarget(s, reg) {
   }
   if (reg.policy === 'autonomy') { v += 10; why.push([10, 'autonomy']); }
   if (reg.policy === 'crackdown') { v -= 12; why.push([-12, 'the crackdown']); }
+  // An occupying army living off the land builds resentment among the locals
+  if (reg.people !== reg.ctrl && (ruler.doctrine?.picks?.supply === 'forage')) { v -= 10; why.push([-10, 'occupiers living off the land']); }
   if (reg.dmg > 0.05) { v -= reg.dmg * 30; why.push([-reg.dmg * 30, 'war damage']); }
   if (reg.battle || reg.revolt) { v -= 8; why.push([-8, reg.revolt ? 'the uprising' : 'fighting']); }
   if ((ruler.short?.food ?? 0) > 0.25) { v -= 10; why.push([-10, 'hunger']); }
@@ -162,7 +165,7 @@ function evict(s, reg, ruler) {
   for (const a of Object.values(s.armies)) {
     if (a.owner !== ruler || a.region !== reg.id) continue;
     const back = Object.values(s.regions).find((r) => r.ctrl === ruler && r.id !== reg.id);
-    if (back) { a.region = back.id; a.path = []; a.op = { kind: 'hold', target: back.id, aggr: a.op.aggr }; a.status = `Withdrew from ${regionName(reg.id)}`; } else delete s.armies[a.id];
+    if (back) { placeArmyAt(a, back.id); a.path = []; a.op = { kind: 'hold', target: back.id, at: [a.x, a.y], aggr: a.op.aggr }; a.status = `Withdrew from ${regionName(reg.id)}`; } else delete s.armies[a.id];
   }
 }
 

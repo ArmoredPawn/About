@@ -62,7 +62,7 @@ export const NODES = Object.fromEntries(SEA_KEYS.map((k) => {
   const [x, y] = nearestWater(...SEA_POINTS[k], k) ?? SEA_POINTS[k];
   return [k, { kind: CHOKEPOINTS[k] ? 'strait' : 'sea', name: CHOKEPOINTS[k]?.name ?? SEA_NAMES[k] ?? k, x, y }];
 }));
-export const nodeName = (k) => NODES[k]?.name ?? k;
+export const nodeName = (k) => NODES[k]?.name ?? (k ? k : 'sea');
 export const isStrait = (k) => NODES[k]?.kind === 'strait';
 
 // The nearest navigable water to a point (in a given sea or strait, if asked), or null

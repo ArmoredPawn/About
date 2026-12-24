@@ -104,6 +104,7 @@ const HANDLERS = {
     amount = num(amount);
     if (!(amount > 0) || amount > c.gdp * 0.1) return `A stimulus can be up to ${money(c.gdp * 0.1)} (10% of GDP).`;
     if (c.stimulus && c.stimulus.until > s.week) return 'A stimulus package is already running.';
+    if (c.defaulted && amount > c.treasury) return 'A country in default cannot borrow to fund a stimulus.';
     c.debt += Math.max(0, amount - c.treasury);
     c.treasury = Math.max(0, c.treasury - amount);
     c.stimulus = { amount, boost: (amount / c.gdp) * 100 * 0.6, until: s.week + 26 };

@@ -15,7 +15,8 @@ import {
   setRel, nextId, money, warBetween, warCaseMade, warCasePending,
   chronicle,
 } from './core.js';
-import { orderArmy, blockers, route, freeForces } from './military.js';
+import { orderArmy, blockers, route, freeForces, placeArmyAt } from './military.js';
+import { held, hasLine } from './arms.js';
 
 const regionName = (id) => REGION_NAMES[id] ?? id;
 export const PROPOSAL_WEEKS = 4;
@@ -155,7 +156,7 @@ export function makePeace(s, a, b, terms = {}) {
     const reg = s.regions[region];
     if (!reg || (to !== a && to !== b)) continue;
     const from = to === a ? b : a;
-    if (reg.owner !== from && reg.ctrl !== from) continue;
+    if ((reg.owner !== a && reg.owner !== b) || (reg.owner !== from && reg.ctrl !== from)) continue;
     reg.owner = to;
     reg.ctrl = to;
     reg.unrest = 50;
@@ -179,13 +180,14 @@ export function makePeace(s, a, b, terms = {}) {
   } else {
     s.treaties.push({ id: nextId(s, 't'), kind: 'armistice', a, b, since: s.week, until: s.week + 9999 });
   }
-  // Armies left standing on the other side's ground go home
+  // Armies left standing on the other side's ground go home (not out of other wars or allies' land)
   for (const army of Object.values(s.armies)) {
     if (army.owner !== a && army.owner !== b) continue;
+    const other = army.owner === a ? b : a;
     const holder = s.regions[army.region].ctrl;
-    if (holder === army.owner) continue;
+    if (holder !== other) continue;
     const home = Object.values(s.regions).find((r) => r.ctrl === army.owner && r.owner === army.owner);
-    if (home) { army.region = home.id; army.path = []; army.op = { kind: 'hold', target: home.id, aggr: 'balanced' }; army.status = `Withdrawn to ${regionName(home.id)}`; }
+    if (home) { placeArmyAt(army, home.id); army.path = []; army.op = { kind: 'hold', target: home.id, at: [army.x, army.y], aggr: 'balanced' }; army.status = `Withdrawn to ${regionName(home.id)}`; }
   }
   for (const c of [s.countries[a], s.countries[b]]) if (c) { c.blockades[a === c.id ? b : a] && delete c.blockades[a === c.id ? b : a]; c.airOps = c.airOps.filter((o) => s.regions[o.region].ctrl !== (a === c.id ? b : a)); }
   // The loser gets a new government, friendly to the winner
@@ -321,6 +323,8 @@ function validate(s, from, to, kind, t) {
       const amount = Number(t.amount);
       const lender = t.lender ?? from;
       if (lender !== from && lender !== to) return 'Choose who lends.';
+      const borrower = lender === from ? to : from;
+      if (s.countries[borrower]?.defaulted) return `${nameOf(s, borrower)} cannot borrow while in default.`;
       if (lender === from) { if (!(amount > 0) || amount > a.treasury) return `You can lend up to ${money(a.treasury)} from your reserves.`; }
       else if (!(amount > 0)) return 'Set how much is lent.';
       else if (amount > b.treasury) return `${b.name} can lend at most ${money(b.treasury)} from its reserves.`;
@@ -334,7 +338,12 @@ function validate(s, from, to, kind, t) {
         const reg = s.regions[c.region];
         if (!reg || (c.to !== from && c.to !== to)) return 'A ceded province is not valid.';
         const giver = c.to === from ? to : from;
-        if (reg.owner !== giver && reg.ctrl !== giver) return `${regionName(c.region)} is not theirs to give.`;
+        if ((reg.owner !== giver && reg.ctrl !== giver) || ![from, to].includes(reg.owner)) return `${regionName(c.region)} is not theirs to give.`;
+      }
+      for (const id of [from, to]) {
+        const owned = Object.values(s.regions).filter((reg) => reg.owner === id).length;
+        const ceded = (t.cede ?? []).filter((c) => c.to !== id && s.regions[c.region]?.owner === id).length;
+        if (owned > 0 && ceded >= owned) return `${nameOf(s, id)} cannot cede its last province.`;
       }
       if (t.reparations) {
         const payer = s.countries[t.reparations.from];
@@ -377,7 +386,7 @@ function packageInvalid(s, from, to, t) {
       due[x.from] += x.amount;
     } else if (x.kind === 'arms') {
       const c = s.countries[x.from];
-      const have = { tanks: Math.floor(freeForces(s, c).tanks), aircraft: Math.floor(c.aircraft ?? 0), missiles: Math.floor(c.missiles ?? 0) };
+      const have = { tanks: held(s, x.from, 'tanks'), aircraft: held(s, x.from, 'aircraft'), missiles: held(s, x.from, 'missiles') };
       for (const k of ['tanks', 'aircraft', 'missiles']) {
         if (x[k] > have[k]) return `${c.name} has ${have[k] ? `only ${have[k].toLocaleString('en')}` : 'no'} ${WEAPON_NAMES[k][1]} to hand over${k === 'tanks' ? ' (tanks with its armies stay with them)' : ''}.`;
       }
@@ -468,6 +477,10 @@ function resumeMarch(s, p) {
 export function respond(s, cid, id, accept, { price } = {}) {
   const p = s.proposals[id];
   if (!p || p.to !== cid) return 'That proposal is no longer open.';
+  if (!alive(s, p.from) || !alive(s, p.to)) {
+    delete s.proposals[id];
+    return 'That proposal is no longer valid because one side is no longer active.';
+  }
   // A buyer asked us to name our price for a private deal: our answer is a counter-offer with the price in it
   if (accept && asksPrice(p)) {
     price = price == null || price === '' ? NaN : Number(price);
@@ -608,7 +621,11 @@ function signPackage(s, p) {
       case 'arms': {
         const giver = s.countries[x.from];
         const taker = s.countries[other(x.from)];
-        for (const k of ['tanks', 'aircraft', 'missiles']) { giver[k] -= x[k]; taker[k] = (taker[k] ?? 0) + x[k]; }
+        for (const k of ['tanks', 'aircraft', 'missiles']) {
+          giver[k] -= x[k];
+          taker[k] = (taker[k] ?? 0) + x[k];
+          if (!hasLine(taker, k)) taker.lines = { ...(taker.lines ?? {}), [k]: false };
+        }
         break;
       }
       default:

@@ -12,7 +12,7 @@ import { routeFor, cargoRoute, lngOk, ship } from './trade.js';
 import { dealEnds, planDealRoute, routeBlocked, shippingCost, secretTradeFound } from './cargo.js';
 import { RESOURCE_INFO, isArms } from './data/regions.js';
 import { held, takeGoods } from './arms.js';
-import { news, alert, nameOf, nation, addRel, nextId, money } from './core.js';
+import { news, alert, nameOf, nation, alive, addRel, nextId, money } from './core.js';
 import { dealTerms, periodOf, goodsText, volumeText, newLog, upgradeDeal, ONCE_TRIES, dealSentence, freeToCancel } from './deals.js';
 
 const resName = (r) => RESOURCE_INFO[r]?.name.toLowerCase() ?? r;
@@ -93,6 +93,7 @@ export function dealsTick(s) {
       if (!t.sailing.length) finish(s, t);
       continue;
     }
+    if (!alive(s, t.a) || !alive(s, t.b)) { t.done = true; continue; }
     if (!nation(s, t.a) || !nation(s, t.b) || s.week < (t.next ?? s.week)) continue;
     dispatch(s, t);
   }

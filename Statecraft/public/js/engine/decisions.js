@@ -29,8 +29,10 @@ export function decide(s, c, id, option) {
   const d = (c.decisions ?? []).find((x) => x.id === id);
   if (!d) return 'That decision has already been taken.';
   if (!d.options.some((o) => o.id === option)) return 'Pick one of the options.';
+  const err = HANDLERS[d.key]?.apply(s, c, d, option) ?? null;
+  if (err) return err;
   c.decisions = c.decisions.filter((x) => x !== d);
-  return HANDLERS[d.key]?.apply(s, c, d, option) ?? null;
+  return null;
 }
 
 // Deadlines pass: the default is taken

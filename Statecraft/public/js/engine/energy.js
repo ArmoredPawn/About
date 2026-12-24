@@ -129,20 +129,28 @@ export function transitHolders(s, def) {
 // Is this pipeline carrying fuel to this buyer right now?
 export function pipelineFlows(s, p, buyer) {
   const def = defOf(p);
-  if (!def || p.status !== 'open' || !alive(s, def.seller)) return false;
+  if (!def || p.status !== 'open') return false;
   // A country it crosses has closed the flow through its land
   if (p.closed?.length) return false;
+  // If the original seller was conquered, whoever holds the start operates the pipeline
+  const holder = s.regions[def.from]?.ctrl;
+  const seller = alive(s, def.seller) ? def.seller : (holder && alive(s, holder) ? holder : null);
+  if (!seller) return false;
   // The seller must still hold the start, and no one at war with either end can sit on the route
-  if (s.regions[def.from]?.ctrl !== def.seller && !(isMinor(def.seller) && s.regions[def.from]?.ctrl === def.from)) return false;
-  const ends = [def.seller, buyer].filter(Boolean);
+  if (holder !== seller && !(isMinor(seller) && holder === def.from)) return false;
+  // The seller must actually produce or hold the fuel
+  const sellerN = nation(s, seller);
+  const produces = Object.values(s.regions).some((r) => r.ctrl === seller && (r.res?.[def.res]?.[0] ?? 0) > 0);
+  if (!produces && (sellerN?.stock?.[def.res] ?? 0) <= 0.001) return false;
+  const ends = [seller, buyer].filter(Boolean);
   for (const r of [...(def.via ?? []), def.to]) {
     const ctrl = s.regions[r]?.ctrl;
     if (ctrl && ends.some((e) => atWar(s, ctrl, e))) return false;
   }
   if (buyer) {
-    if (atWar(s, def.seller, buyer)) return false;
+    if (atWar(s, seller, buyer)) return false;
     // A cartel member keeps the embargo even on its pipelines
-    if (isMember(s, def.seller) && s.cartel.embargo.includes(buyer)) return false;
+    if (isMember(s, seller) && s.cartel.embargo.includes(buyer)) return false;
     // The seller has cut this buyer off, in a transit dispute
     if ((p.denied?.[buyer] ?? -1) > s.week) return false;
   }
@@ -220,7 +228,8 @@ export function buildLng(s, c, { kind } = {}) {
   const spec = LNG_BUILD[kind];
   if (!spec) return 'Pick an import or an export terminal.';
   const mine = (s.lng[c.id] ??= []);
-  if (mine.some((t) => t.kind === kind && t.left > 0)) return `An ${kind} terminal is already being built.`;
+  // Only an active build blocks starting another: a site lost to occupation can't lock the player out forever
+  if (mine.some((t) => t.kind === kind && t.left > 0 && s.regions[t.at]?.ctrl === c.id)) return `An ${kind} terminal is already being built.`;
   const have = mine.filter((t) => t.kind === kind && working(s, c.id, t)).reduce((a, t) => a + t.cap, 0);
   if (have + spec.cap > spec.max + 1e-9) return kind === 'import' ? 'Our import terminals can already land more gas than we need.' : 'We have all the export terminals we can use.';
   if (kind === 'export') {
@@ -473,6 +482,7 @@ function pickChair(s) {
   if (best && best !== ct.chair) {
     const was = ct.chair;
     ct.chair = best;
+    if (s.countries[best]) s.countries[best].cartelCheat = false;
     if (was) news(s, `${nameOf(s, best)} now leads ${ct.name}.`, 'economy', [best]);
   }
 }
@@ -554,9 +564,16 @@ export function setPipeline(s, c, { id, shut }) {
     return closeTransit(s, c, p, def, Boolean(shut));
   }
   if (p.status === 'sabotaged' || p.status === 'building') return `The pipeline is ${p.status === 'building' ? 'still being built' : 'wrecked and under repair'}.`;
+  const was = p.status;
   p.status = shut ? 'shut' : 'open';
-  news(s, shut ? `${c.name} shuts the ${def.name} pipeline.` : `${c.name} reopens the ${def.name} pipeline.`, 'economy', [c.id, ...(def.buyers ?? []).filter((b) => s.countries[b])]);
-  if (shut) for (const b of def.buyers ?? []) { if (s.countries[b]) { addRel(s, c.id, b, -12); alert(s, b, `${c.name} has cut off the ${def.name} pipeline. We will have to buy that ${def.res} elsewhere.`, 'bad'); } }
+  if (shut && was !== 'shut') {
+    p.shutBy = c.id;
+    news(s, `${c.name} shuts the ${def.name} pipeline.`, 'economy', [c.id, ...(def.buyers ?? []).filter((b) => s.countries[b])]);
+    for (const b of def.buyers ?? []) { if (s.countries[b]) { addRel(s, c.id, b, -12); alert(s, b, `${c.name} has cut off the ${def.name} pipeline. We will have to buy that ${def.res} elsewhere.`, 'bad'); } }
+  } else if (!shut && was === 'shut') {
+    delete p.shutBy;
+    news(s, `${c.name} reopens the ${def.name} pipeline.`, 'economy', [c.id, ...(def.buyers ?? []).filter((b) => s.countries[b])]);
+  }
   return null;
 }
 
@@ -596,6 +613,7 @@ export function sabotagePipeline(s, c, { id }) {
   const works = chance(s, clamp(0.75 + 0.03 * ((c.tech.cyber ?? 5) - (seller?.tech.cyber ?? 5)) - 0.05 * ci, 0.3, 0.9));
   const caught = chance(s, clamp(0.25 + 0.06 * ci - (works ? 0 : -0.15), 0.1, 0.7));
   if (works) {
+    p.wasShut = p.status === 'shut';
     p.status = 'sabotaged';
     p.until = s.week + 30;
     news(s, `Explosions rip through the ${def.name} pipeline. It will be out of action for months.`, 'incident', [def.seller, ...(def.buyers ?? [])]);
@@ -895,7 +913,7 @@ function retaliate(s, c, def, target) {
   if (!sanctioning(s, c.id, target)) setSanctions(s, c, target, true);
   alert(s, target, `${c.name} has retaliated over the ${def.name} pipeline${cut ? ': our own supply from its pipelines is cut off for a year' : ''}.`, 'bad', { pipeline: defOfId(s, def) });
   // A computer-run country that was siphoning gives up once it is hit back
-  for (const q of s.pipelines ?? []) if (q.siphon?.[target] && !s.countries[target]?.human && defOf(q)?.seller === c.id) setSiphon(s, s.countries[target], { id: q.id, on: false });
+  for (const q of s.pipelines ?? []) if (q.siphon?.[target] && s.countries[target] && !s.countries[target].human && defOf(q)?.seller === c.id) setSiphon(s, s.countries[target], { id: q.id, on: false });
 }
 const defOfId = (s, def) => (s.pipelines ?? []).find((q) => defOf(q) === def)?.id ?? null;
 
@@ -943,6 +961,7 @@ function settleFee(s, c, did, pick) {
 // away after some weeks.
 export function setSiphon(s, c, { id, on } = {}) {
   initEnergy(s);
+  if (!c) return 'No such country.';
   const p = pipeById(s, id);
   const def = p && defOf(p);
   if (!p || !def) return 'No such pipeline.';
@@ -951,11 +970,15 @@ export function setSiphon(s, c, { id, on } = {}) {
     if (!def.buyers?.length) return 'It carries the fuel to the sea, not to buyers: there is nothing to take unseen.';
     if (p.status !== 'open') return 'Nothing is flowing through it.';
     if (p.siphon?.[c.id]) return 'We are already taking our cut.';
-    (p.siphon ??= {})[c.id] = { since: s.week, found: null, taken: 0 };
+    // Remember recent siphoning so turning it off and back on doesn't reset detection
+    const past = p.siphonHist?.[c.id];
+    const prior = past && s.week - past.last <= 26 ? past.weeks : 0;
+    (p.siphon ??= {})[c.id] = { since: s.week, weeks: prior, found: null, taken: 0 };
     return null;
   }
   const was = p.siphon?.[c.id];
   if (!was) return 'We are not siphoning from it.';
+  if ((was.weeks ?? 0) > 0) (p.siphonHist ??= {})[c.id] = { weeks: was.weeks, last: s.week };
   delete p.siphon[c.id];
   if (!Object.keys(p.siphon).length) delete p.siphon;
   if (was.found != null) {
@@ -972,28 +995,40 @@ function siphonTick(s, p, def) {
   if (!p.siphon) return;
   const holders = transitHolders(s, def);
   for (const [t, sp] of Object.entries(p.siphon)) {
+    if (!p.siphon?.[t]) continue;
     if (!alive(s, t) || !holders.includes(t)) { delete p.siphon[t]; continue; }
     const host = s.countries[t];
     if (pipelineFlows(s, p, null) && host) {
-      // What it takes: its cut of what the buyers would have had
-      const need = (def.buyers ?? []).reduce((a, b) => a + (pipelineFlows(s, p, b) ? nation(s, b)?.demand?.[def.res] ?? 0 : 0), 0);
-      const take = SIPHON * pipeShareOf(p, def) * need;
-      host.stock[def.res] = (host.stock[def.res] ?? 0) + take;
-      sp.taken += take;
+      // Take from the buyers that are receiving fuel, rather than creating fuel from thin air
+      let taken = 0;
+      for (const b of def.buyers ?? []) {
+        if (!pipelineFlows(s, p, b)) continue;
+        const buyer = nation(s, b);
+        if (!buyer) continue;
+        const want = SIPHON * pipeShareOf(p, def) * (buyer.demand?.[def.res] ?? 0);
+        const actual = Math.min(want, Math.max(0, buyer.stock?.[def.res] ?? 0));
+        if (actual > 0) {
+          buyer.stock[def.res] -= actual;
+          taken += actual;
+        }
+      }
+      host.stock[def.res] = (host.stock[def.res] ?? 0) + taken;
+      sp.taken += taken;
     }
+    sp.weeks = Math.max(sp.weeks ?? 0, s.week - sp.since) + 1;
     if (sp.found != null) continue;
-    const weeks = s.week - sp.since;
+    const weeks = sp.weeks;
     const ends = endsOf(s, def).filter((x) => x !== t);
     // First the buyers notice that less arrives than was sent
     if (weeks === 3) for (const x of ends) alert(s, x, `Less ${def.res} is arriving through the ${def.name} pipeline than is being sent. Someone on the route may be taking it.`, 'warn', { pipeline: p.id });
     if (weeks >= siphonDelay(p, t, sp.since)) siphonFound(s, p, def, t, sp);
   }
-  if (!Object.keys(p.siphon).length) delete p.siphon;
+  if (p.siphon && !Object.keys(p.siphon).length) delete p.siphon;
 }
 
 function siphonFound(s, p, def, t, sp) {
   sp.found = s.week;
-  const weeks = s.week - sp.since;
+  const weeks = sp.weeks ?? (s.week - sp.since);
   news(s, `Meters show ${nameOf(s, t)} has been siphoning ${def.res} from the ${def.name} pipeline for ${weeks} weeks.`, 'incident', [t, ...endsOf(s, def)]);
   alert(s, t, `We have been caught siphoning ${def.res} from the ${def.name} pipeline. Stop it (Market → Oil & pipelines), or face the seller and its buyers.`, 'bad', { pipeline: p.id });
   for (const x of endsOf(s, def)) {
@@ -1247,15 +1282,20 @@ export function energyTick(s) {
     const def = defOf(p);
     if (!def) continue;
     if (p.status === 'sabotaged' && p.until <= s.week) {
-      p.status = 'open';
+      p.status = p.wasShut ? 'shut' : 'open';
+      delete p.wasShut;
       p.until = null;
-      news(s, `The ${def.name} pipeline is repaired and flowing again.`, 'economy', [def.seller]);
+      news(s, p.status === 'open' ? `The ${def.name} pipeline is repaired and flowing again.` : `The ${def.name} pipeline is repaired, though it remains shut.`, 'economy', [def.seller]);
     }
     if (p.status === 'building' && --p.left <= 0) {
       p.status = 'open';
       news(s, `The ${def.name} pipeline opens.`, 'economy', [def.seller, ...(def.buyers ?? [])]);
     }
-    // A closure lapses once the country that closed it no longer holds any of the route
+    // A closure by an occupier or a transit country lapses once it no longer holds the start/route
+    if (p.status === 'shut' && p.shutBy && s.regions[def.from]?.ctrl !== p.shutBy) {
+      delete p.shutBy;
+      p.status = 'open';
+    }
     if (p.closed?.length) {
       const holders = transitHolders(s, def);
       p.closed = p.closed.filter((x) => alive(s, x) && holders.includes(x));

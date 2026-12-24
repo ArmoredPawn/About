@@ -286,7 +286,11 @@ function revoltsTick(s, gar) {
     const suppress = (g * 0.025 + army * 0.06) * quality / (1 + (rv.armed ?? 0) / 400);
     rv.rebels = Math.max(0, rv.rebels + growth - suppress);
     // Fighting rebels costs soldiers too
-    if (army > 0) for (const a of Object.values(s.armies)) if (a.region === reg.id && a.owner === holder) a.troops = Math.max(1, a.troops - Math.min(a.troops * 0.01, rv.rebels * 0.01));
+    if (army > 0) for (const a of Object.values(s.armies)) if (a.region === reg.id && a.owner === holder) {
+      const lost = Math.min(Math.max(0, a.troops - 1), Math.min(a.troops * 0.01, rv.rebels * 0.01));
+      a.troops -= lost;
+      if (c && lost > 0) c.troops = Math.max(0, c.troops - lost);
+    }
     reg.unrest = Math.max(reg.unrest, 60);
     reg.dmg = Math.min(0.9, reg.dmg + 0.002);
     // Left alone (no army holding it, no crackdown or amnesty in two months), an uprising festers: every week

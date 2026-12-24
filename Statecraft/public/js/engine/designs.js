@@ -218,7 +218,7 @@ export function delivered(c, kind, qty, design) {
   const before = Math.max(0, (c[kind] ?? 0) - qty);
   c.edge ??= {};
   const was = c.edge[kind] ?? 1;
-  c.edge[kind] = Math.round(((was * before + edge * qty) / Math.max(1, before + qty)) * 1000) / 1000;
+  c.edge[kind] = (was * before + edge * qty) / Math.max(1, before + qty);
   if (design) design.built = (design.built ?? 0) + qty;
 }
 

@@ -13,7 +13,7 @@
 // collapsing one makes foreign debt dearer. A rising stock market lifts confidence, growth and approval; a crash
 // does the opposite. A poor rating raises the interest on new borrowing.
 
-import { clamp, rand, chance, news, alert, alive, atWar, enemiesOf, nameOf, nextId, money } from './core.js';
+import { clamp, rand, chance, news, alert, alive, atWar, enemiesOf, nameOf, nextId, money, addRel } from './core.js';
 import { debtRatio, debtLimit, perCapita } from './economy.js';
 import { register, ask } from './decisions.js';
 
@@ -74,7 +74,7 @@ export function financeTick(s) {
 function currency(s, c, worldReal) {
   const real = c.rate - c.infl;
   const over = Math.max(0, debtRatio(c) - debtLimit(c));
-  const sanctioned = Object.keys(s.sanctions).filter((k) => s.sanctions[k] && k.endsWith(`>${c.id}`)).length;
+  const sanctioned = Object.keys(s.sanctions).filter((k) => s.sanctions[k] && k.endsWith(`>${c.id}`) && alive(s, k.split('>')[0])).length;
   let target = 0.035 * clamp(real - worldReal, -10, 10)
     - 0.012 * Math.max(0, c.infl - 4)
     - 0.004 * over
@@ -157,8 +157,11 @@ function debtCrisis(s, c) {
     news(s, `${c.name} returns to the bond markets after its default.`, 'economy', [c.id]);
   }
   if (c.debtCrisis) {
-    // It passes once borrowing costs come down and the books are near balance
-    if (c.bond < 8 && (c.deficit ?? 0) < 4 && s.week - c.debtCrisis.since > 8) {
+    // It passes once the books are near balance and either borrowing costs come down or enough time has passed
+    // with a disciplined deficit and positive reserves (so the crisis's own rating penalty can't trap a country forever)
+    const weeks = s.week - c.debtCrisis.since;
+    const cooled = (c.bond < 8 && (c.deficit ?? 0) < 4) || ((c.deficit ?? 0) < 2 && c.treasury >= 0 && weeks > 26);
+    if (cooled && weeks > 8) {
       c.debtCrisis = null;
       news(s, `The debt crisis in ${c.name} eases as the markets lend again.`, 'economy', [c.id]);
       alert(s, c.id, 'The markets are lending to us again. The debt crisis is over.', 'good');
@@ -211,7 +214,10 @@ register('debtCrisis', {
       c.debtCrisis = null;
       news(s, `${c.name}'s central bank starts printing money to buy government debt. Its currency plunges.`, 'economy', [c.id]);
     }
-    if (option === 'default') defaultOnDebt(s, c);
+    if (option === 'default') {
+      if (c.imf) return 'You cannot default while in an active IMF programme.';
+      defaultOnDebt(s, c);
+    }
     return null;
   },
 });
@@ -219,6 +225,7 @@ register('debtCrisis', {
 function defaultOnDebt(s, c) {
   c.debt *= 0.5;
   c.defaulted = { since: s.week, until: s.week + 104 };
+  c.imf = null;
   c.rating = 'D';
   c.debtCrisis = null;
   c.bond = 20;
@@ -235,7 +242,7 @@ function defaultOnDebt(s, c) {
       alert(s, lender.id, `${c.name} has defaulted: our loan to it is lost.`, 'bad');
     }
   }
-  for (const o of Object.values(s.countries)) if (o.id !== c.id && o.gdp > 1000) s.rel[o.id < c.id ? `${o.id}|${c.id}` : `${c.id}|${o.id}`] = (s.rel[o.id < c.id ? `${o.id}|${c.id}` : `${c.id}|${o.id}`] ?? 0) - 8;
+  for (const o of Object.values(s.countries)) if (o.id !== c.id && o.gdp > 1000) addRel(s, o.id, c.id, -8);
   news(s, `${c.name} defaults on its debts. Its currency and stock market crash; it is shut out of the markets.`, 'economy', [c.id]);
 }
 
@@ -244,8 +251,9 @@ function defaultOnDebt(s, c) {
 export function requestImf(s, c) {
   if (c.imf) return 'We are already in an IMF programme.';
   if (c.defaulted) return 'The IMF won\'t lend to a country in default.';
+  if ((c.imfDone ?? -99) > s.week - 52) return 'The IMF won\'t start a new programme within a year of the last one ending or being suspended.';
   if (investmentGrade(c.rating) && !c.debtCrisis) return 'Only countries in trouble can borrow from the IMF (a rating of BB or below, or a debt crisis).';
-  const sanctioners = Object.keys(s.sanctions).filter((k) => s.sanctions[k] && k.endsWith(`>${c.id}`)).map((k) => s.countries[k.split('>')[0]]).filter((x) => x && x.gdp > 1500);
+  const sanctioners = Object.keys(s.sanctions).filter((k) => s.sanctions[k] && k.endsWith(`>${c.id}`) && alive(s, k.split('>')[0])).map((k) => s.countries[k.split('>')[0]]).filter((x) => x && x.gdp > 1500);
   if (sanctioners.length >= 2 || c.rep < 15) return 'The IMF\'s biggest shareholders won\'t lend to a country they sanction or shun.';
   const loan = Math.max(c.gdp * 0.1, -c.treasury);
   c.treasury += loan;
@@ -273,6 +281,7 @@ function imf(s, c) {
       p.warnings++;
       if (p.warnings >= 2) {
         c.imf = null;
+        c.imfDone = s.week;
         c.debtCrisis = { since: s.week };
         c.bond += 3;
         news(s, `The IMF suspends its programme for ${c.name}, which broke its conditions.`, 'economy', [c.id]);
@@ -298,10 +307,14 @@ export function intervene(s, c, amount) {
   amount = Number(amount);
   if (!Number.isFinite(amount) || !amount) return 'Choose how much to buy or sell.';
   if (amount > 0 && amount > c.treasury) return 'Not enough reserves.';
+  if (amount < 0 && c.fx <= 25) return 'Our currency is too weak to sell further for reserves.';
   if (Math.abs(amount) > c.gdp * 0.1) return `At most $${Math.round(c.gdp * 0.1)}B at a time.`;
+  if ((c.cooldown?.intervene ?? -1) > s.week) return `The central bank already intervened recently. Wait ${c.cooldown.intervene - s.week} more week${c.cooldown.intervene - s.week === 1 ? '' : 's'}.`;
+  c.cooldown ??= {};
+  c.cooldown.intervene = s.week + 4;
   c.treasury -= amount;
   c.fxAdj += 3 * amount / Math.max(1, c.gdp);
-  c.fx *= 1 + 1.2 * amount / Math.max(1, c.gdp);
+  c.fx = clamp(c.fx * (1 + 1.2 * amount / Math.max(1, c.gdp)), 5, 400);
   if (amount < 0) s.modifiers.push({ id: nextId(s, 'm'), cid: c.id, kind: 'infl', value: Math.min(6, -60 * amount / c.gdp), until: s.week + 26 });
   return null;
 }

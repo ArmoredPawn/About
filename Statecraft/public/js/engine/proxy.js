@@ -46,7 +46,10 @@ export function aidProblem(s, c, { to, rebels, kind, size }) {
   const mine = (s.aid ?? []).filter((p) => p.from === c.id);
   if (mine.length >= 6) return 'We run at most six programmes at once. End one first.';
   if (mine.some((p) => (rebels ? p.rebels === rebels : p.to === to && !p.rebels) && p.kind === kind)) return 'We already send that. End the programme to change it.';
-  if (kind === 'volunteers' && c.troops - AID_SIZES[size].troops < 20) return 'We can\'t spare that many soldiers.';
+  if (kind === 'volunteers') {
+    const inArmies = Object.values(s.armies ?? {}).filter((a) => a.owner === c.id).reduce((t, a) => t + a.troops, 0);
+    if (c.troops - inArmies < AID_SIZES[size].troops) return 'We can\'t spare that many soldiers outside our armies.';
+  }
   return null;
 }
 
@@ -94,7 +97,6 @@ function publicise(s, p, exposed) {
     }
     // Helping the victim of an invasion is admired; arming rebels against a government is not
     if (p.rebels) c.rep = Math.max(0, c.rep - 3);
-    else if (s.wars.some((w) => w.b === p.to && w.goal !== 'defence')) c.rep = Math.min(100, c.rep + 2);
   }
   p.exposed = exposed;
   p.covert = false;
@@ -110,9 +112,21 @@ export function stopAid(s, c, { id }) {
 function end(s, p, why) {
   s.aid = s.aid.filter((x) => x !== p);
   const c = s.countries[p.from];
-  // Volunteers come home, those who survived
+  // Volunteers come home, those who survived: take them back from whoever they fought for so none are created
   if (p.troops && c && alive(s, c.id)) {
-    const back = Math.round(p.troops * 0.7);
+    let back = Math.round(p.troops * 0.7);
+    if (p.rebels) {
+      const rv = s.regions[p.rebels]?.revolt;
+      back = rv ? Math.min(back, Math.max(0, rv.rebels)) : back;
+      if (rv) rv.rebels = Math.max(0, rv.rebels - back);
+    } else if (p.to) {
+      const rec = nation(s, p.to);
+      if (rec) {
+        const inArmies = Object.values(s.armies ?? {}).filter((a) => a.owner === p.to).reduce((t, a) => t + a.troops, 0);
+        back = Math.min(back, Math.max(0, rec.troops - inArmies));
+        rec.troops = Math.max(0, rec.troops - back);
+      }
+    }
     c.troops += back;
     if (back) alert(s, c.id, `${troopsLabel(back)} volunteers are home from fighting for ${recipientName(s, p)}.`, 'info');
   }
@@ -147,11 +161,13 @@ export function aidTick(s) {
 function deliver(s, c, p) {
   const z = AID_SIZES[p.size];
   const cost = p.covert ? COVERT_COST : 1;
+  let delivered = false;
   if (p.kind === 'money') {
     const amount = Math.min(z.money * cost, Math.max(0, c.treasury));
     if (amount <= 0) return;
     c.treasury -= amount;
     const got = amount / cost;
+    delivered = got > 0;
     p.sent.money += got;
     if (p.rebels) s.regions[p.rebels].revolt.rebels += got * 12;
     else {
@@ -160,9 +176,14 @@ function deliver(s, c, p) {
       else t.troops += got * 8; // a minor nation turns money into soldiers
     }
   } else if (p.kind === 'weapons') {
-    const tanks = Math.min(z.tanks, Math.max(0, Math.floor(c.tanks * 0.02)));
-    const aircraft = Math.min(z.aircraft, Math.max(0, Math.floor(c.aircraft * 0.02)));
+    const inArmies = Object.values(s.armies ?? {}).filter((a) => a.owner === c.id).reduce((t, a) => t + a.tanks, 0);
+    const freeTanks = Math.max(0, c.tanks - inArmies);
+    const committedAircraft = [...(c.airOps ?? []), ...(c.airlifts ?? [])].reduce((t, o) => t + (o.aircraft ?? 0), 0);
+    const aircraftFree = Math.max(0, c.aircraft - committedAircraft);
+    const tanks = Math.min(z.tanks, Math.max(0, Math.floor(c.tanks * 0.02)), Math.floor(freeTanks));
+    const aircraft = Math.min(z.aircraft, Math.max(0, Math.floor(c.aircraft * 0.02)), Math.floor(aircraftFree));
     const missiles = Math.min(z.missiles, Math.max(0, Math.floor(c.missiles * 0.05)));
+    delivered = tanks + aircraft + missiles > 0;
     c.tanks -= tanks; c.aircraft -= aircraft; c.missiles -= missiles;
     if (p.covert) c.treasury -= (tanks * 0.004 + aircraft * 0.03) * (COVERT_COST - 1);
     p.sent.tanks += tanks; p.sent.aircraft += aircraft; p.sent.missiles += missiles;
@@ -177,9 +198,12 @@ function deliver(s, c, p) {
     }
   } else if (p.kind === 'volunteers') {
     // They fight and some fall; losses come off the volunteers who will come home
+    delivered = p.troops > 0;
     const lost = p.troops * 0.005;
     p.troops = Math.max(0, p.troops - lost);
   }
+  // Standing rises from sustained, delivered support, not from repeatedly starting tiny programmes.
+  if (delivered && p.to && s.wars.some((w) => w.b === p.to && w.goal !== 'defence')) c.rep = Math.min(100, c.rep + 0.02 * (p.size + 1));
 }
 
 /* ---------- What each leader knows ---------- */

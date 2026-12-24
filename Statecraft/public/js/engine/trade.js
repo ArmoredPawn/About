@@ -201,15 +201,15 @@ function promisedBy(s, id, r) {
     for (const t of s.treaties ?? []) {
       if (t.kind !== 'deal' || t.done) continue;
       const k = `${t.a}>${t.res}`;
-      const p = promisedCache.map.get(k) ?? { rate: 0, room: 0, exclusive: false };
+      const p = promisedCache.map.get(k) ?? { rate: 0, room: 0, exclusive: false, exclusiveTo: null };
       const weeks = periodOf(t.every);
       if (weeks) p.rate += t.qty / weeks;
       p.room += t.qty ?? 0;
-      if (t.exclusive) p.exclusive = true;
+      if (t.exclusive) { p.exclusive = true; p.exclusiveTo = t.b; }
       promisedCache.map.set(k, p);
     }
   }
-  return promisedCache.map.get(`${id}>${r}`) ?? { rate: 0, room: 0, exclusive: false };
+  return promisedCache.map.get(`${id}>${r}`) ?? { rate: 0, room: 0, exclusive: false, exclusiveTo: null };
 }
 
 // Whether a seller and a buyer can trade, and on what terms. If not: { ok: false, why }. If so: { ok, markup (what
@@ -452,6 +452,8 @@ function aiBids(s) {
 // What taking an ask costs this buyer per unit, and on what terms; null if they can't trade (or one side won't go
 // around sanctions)
 function askQuote(s, a, buyerId, buyerCovert) {
+  const promise = promisedBy(s, a.by, a.res);
+  if (promise.exclusive && promise.exclusiveTo !== buyerId) return null;
   const t = pairTerms(s, a.by, buyerId, a.res);
   if (!t.ok || (t.covert && !(a.covert && buyerCovert))) return null;
   return { t, to: askPrice(a, t) };
@@ -460,7 +462,9 @@ function askQuote(s, a, buyerId, buyerCovert) {
 // How much an ask can deliver now: a leader's only what is in reserve, and so is a computer-run trader's sale with a
 // purpose (its routine asks are what it can spare, worked out each week)
 function available(s, a) {
-  return human(s, a.by) || a.motive || isArms(a.res) ? Math.min(a.qty, held(s, a.by, a.res)) : a.qty;
+  // Standing computer asks can outlive the stock snapshot they were based on. Never promise goods that have
+  // since been consumed, regardless of who placed the ask.
+  return Math.min(a.qty, held(s, a.by, a.res));
 }
 
 // The trades that would fill a bid, the cheapest to its buyer first. `only`: one country's public asks, or one
@@ -716,6 +720,8 @@ export function tradeNow(s, c, { side, res, qty, order, private: quiet = false, 
 export function sellToWorld(s, c, { res, qty }) {
   if (isArms(res)) return 'The world market doesn\'t buy weapons: sell them to a country that bids for them.';
   if (!RESOURCES.includes(res)) return 'Pick a resource.';
+  const promise = promisedBy(s, c.id, res);
+  if (promise.exclusive) return `We promised ${RESOURCE_INFO[res].name.toLowerCase()} exclusively to ${nameOf(s, promise.exclusiveTo)}.`;
   qty = Math.min(Number(qty), c.stock[res] ?? 0);
   if (!(qty > 0)) return 'You have none of that in reserve.';
   const value = qty * unitValue(s, res) * WORLD_BID;
@@ -1204,6 +1210,7 @@ function shipmentReach(s, c, sh) {
 // Why this leader can't stop a cargo, or null if they can try. At sea it takes a fleet sent to meet it.
 export function interceptProblem(s, c, sh) {
   if (!sh || sh.done) return 'That shipment has arrived or been stopped.';
+  if ((sh.covert || sh.secret) && !sh.exposed && !cargoHooks.canSeeCargo?.(s, c.id, sh)) return 'We have no report of that cargo.';
   if (sh.seller === c.id || sh.buyer === c.id) return 'That is your own trade.';
   if (allied(s, c.id, sh.buyer) || allied(s, c.id, sh.seller)) return 'You can\'t seize an ally\'s cargo.';
   if (sh.mode === 'sea' && !Object.values(s.fleets ?? {}).some((f) => f.owner === c.id) && !(c.ships + (c.destroyers ?? 0) + c.carriers >= 1)) return 'You need warships to go after it.';
@@ -1254,7 +1261,7 @@ function stop(s, sh, by, how, where, at = null) {
   if (seized) putGoods(s, by, sh.res, sh.qty, sh.edge);
   const verb = seized ? 'seized' : 'sank';
   logTrade(s, sh, seized ? 'seized' : 'sunk', by, where);
-  news(s, `${nameOf(s, by)} ${verb} a cargo of ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}.`, 'trade', [by, sh.seller, sh.buyer]);
+  if (!(sh.secret || sh.covert) || sh.exposed) news(s, `${nameOf(s, by)} ${verb} a cargo of ${what} from ${nameOf(s, sh.seller)} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}.`, 'trade', [by, sh.seller, sh.buyer]);
   alert(s, sh.seller, `${nameOf(s, by)} ${verb} your shipment of ${what} to ${nameOf(s, sh.buyer)}${where ? ` ${where}` : ''}. The cargo is lost.`, 'bad', sea);
   alert(s, sh.buyer, `${nameOf(s, by)} ${verb} the shipment of ${what} from ${nameOf(s, sh.seller)} to us${where ? ` ${where}` : ''}.${sh.deal ? '' : ' Our payment was refunded.'}`, 'bad', sea);
   alert(s, by, seized
@@ -1289,6 +1296,7 @@ export function setToll(s, c, key, rate) {
   rate = Number(rate);
   if (!TOLLS.includes(rate)) return 'Pick a toll.';
   const st = s.chokepoints[key];
+  if (st.toll && st.toll.by !== c.id) return `Only ${nameOf(s, st.toll.by)} can change or remove its toll.`;
   const before = st.toll?.rate ?? 0;
   st.toll = rate ? { by: c.id, rate, since: st.toll?.by === c.id ? st.toll.since ?? s.week : s.week } : null;
   if (rate > before) {
@@ -1306,6 +1314,7 @@ export function setStraitPolicy(s, c, key, policy) {
   if (!straitHolders(s, key).includes(c.id)) return `You don't hold the shores of the ${cp.name}.`;
   if (!STRAIT_POLICIES[policy]) return 'Pick a policy.';
   const st = s.chokepoints[key];
+  if (st.policy && st.policy.by !== c.id) return `Only ${nameOf(s, st.policy.by)} can change or remove its policy.`;
   st.policy = policy === 'pass' ? null : { by: c.id, kind: policy };
   if (policy !== 'pass') news(s, `${c.name} threatens ships of its enemies in the ${cp.name}.`, 'war', [c.id]);
   return null;
@@ -1328,12 +1337,24 @@ export function patrolBlocks(s, key, nationId) {
 
 export function tradeTick(s) {
   s.shipments ??= [];
+  const alreadySailing = new Set(s.shipments);
   // The deal convoys that dock this week (agreements.js reads them to tell a delivery from a loss)
   s.dealArrivals = [];
   for (const st of Object.values(s.chokepoints)) st.patrols ??= {};
   exchangeTick(s);
   for (const sh of s.shipments) {
     if (sh.done) continue;
+    if (!alive(s, sh.seller) || !alive(s, sh.buyer)) {
+      if (!sh.deal && s.countries[sh.buyer]) {
+        s.countries[sh.buyer].treasury += sh.cost;
+        book(s, sh.buyer, 'refund', sh.cost);
+      }
+      sh.done = true;
+      logTrade(s, sh, 'cancelled');
+      continue;
+    }
+    // An exchange fill made during this phase has not spent any time in transit yet.
+    if (!alreadySailing.has(sh)) continue;
     sh.left -= 1;
     const where = (cp) => `in the ${CHOKEPOINTS[cp].name}`;
     // Orders to hunt it
@@ -1356,6 +1377,16 @@ export function tradeTick(s) {
         if ((sanctioning(s, t, sh.buyer) || sanctioning(s, t, sh.seller)) && chance(s, sh.covert ? 0.08 : 0.4)) { stop(s, sh, t, 'seize', 'at customs'); break; }
       }
     } else {
+      // A strait closed after this cargo set out still blocks it when it reaches the route.
+      for (const cp of sh.straits) {
+        const st = s.chokepoints[cp];
+        const by = st?.closedBy;
+        if (by && ![sh.buyer, sh.seller].includes(by) && !allied(s, by, sh.buyer) && !allied(s, by, sh.seller)) {
+          stop(s, sh, by, 'seize', where(cp));
+          break;
+        }
+      }
+      if (sh.done) continue;
       // Blockading fleets and patrols meet the cargo where it actually is (shipping.js); the guns on a strait's
       // shores are another matter
       for (const cp of sh.straits) {
@@ -1427,7 +1458,10 @@ function deliver(s, sh) {
   if (seller) seller[isArms(sh.res) && !seller.human ? 'milFunds' : 'treasury'] += paid;
   sh.done = true;
   logTrade(s, sh, 'delivered');
-  if (s.countries[sh.buyer]?.human) alert(s, sh.buyer, `Delivered: ${lotText(sh.res, sh.qty)} from ${nameOf(s, sh.seller)}.${NAVAL.includes(sh.res) ? ' They are in port, ready to join a fleet.' : ''}`, 'good');
+  if (s.countries[sh.buyer]?.human) {
+    const sellerName = (sh.secret || sh.covert) && !sh.exposed ? 'an anonymous seller' : nameOf(s, sh.seller);
+    alert(s, sh.buyer, `Delivered: ${lotText(sh.res, sh.qty)} from ${sellerName}.${NAVAL.includes(sh.res) ? ' They are in port, ready to join a fleet.' : ''}`, 'good');
+  }
 }
 
 function straitsTick(s) {

@@ -99,7 +99,12 @@ export function researchTick(s, c) {
   const done = c.research.filter((p) => p.left <= 0);
   c.research = c.research.filter((p) => p.left > 0);
   for (const p of done) {
-    if (c.tech[p.field] >= p.level) continue;
+    if (c.tech[p.field] >= p.level) {
+      // Background research got there first: refund the project cost so the money isn't wasted
+      c.treasury += p.cost;
+      alert(s, c.id, `${TECH_FIELDS[p.field].name} already reached level ${p.level}; the ${money(p.cost)} project cost was refunded.`, 'info');
+      continue;
+    }
     c.tech[p.field] = p.level;
     c.progress[p.field] = 0;
     alert(s, c.id, `Breakthrough: ${TECH_FIELDS[p.field].name} reached level ${p.level}. ${TECH_FIELDS[p.field].note}.`, 'good');

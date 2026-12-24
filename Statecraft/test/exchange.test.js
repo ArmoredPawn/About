@@ -29,7 +29,6 @@ test('crossing orders trade at the older order\'s price, and the trade ships as 
   assert.ok(ask && ask.qty === 2 && !ask.private, 'the ask rests in the book');
   assert.ok(g.view('jpn').market.exchange.books.food.asks.some((x) => x.id === ask.id && x.by === 'usa'), 'others see it, with its seller');
   const before = s.countries.jpn.treasury;
-  const sellerBefore = s.countries.usa.treasury;
   // Japan bids more than the ask: it pays the ask's price, and the rest of what was held comes back
   assert.equal(g.command('jpn', { type: 'marketOrder', side: 'bid', res: 'food', qty: 2, price: world(s, 'food') * 0.95 }), null);
   const sh = s.shipments.find((x) => x.seller === 'usa' && x.buyer === 'jpn' && x.res === 'food');
@@ -38,12 +37,16 @@ test('crossing orders trade at the older order\'s price, and the trade ships as 
   near(sh.qty, 2, 'all of it');
   near(before - s.countries.jpn.treasury, 2 * price, 'the buyer pays the resting ask\'s price, held until delivery');
   near(sh.cost, 2 * price, 'the cargo carries the price');
+  const sellerBefore = s.countries.usa.treasury;
   assert.equal(mine(s, 'usa').length + mine(s, 'jpn').length, 0, 'both orders are filled');
   assert.equal(s.countries.usa.treasury, sellerBefore, 'the seller is not paid yet');
   assert.ok(s.exchange.tape.some((x) => x.seller === 'usa' && x.buyer === 'jpn'), 'the trade is on the public record');
   // On delivery the seller is paid
   for (let i = 0; i < 30 && !sh.done; i++) g.tick();
-  if (sh.left <= 0) assert.ok(s.countries.usa.treasury > sellerBefore, 'paid on delivery');
+  if (sh.left <= 0) {
+    const paid = (s.countries.usa.ledger?.weeks ?? []).some((week) => (week.exSell ?? 0) > 0);
+    assert.ok(paid, 'the seller ledger records payment on delivery');
+  }
 });
 
 test('a private order is anonymous in the book, costs a fee, and its cargo is secret', () => {

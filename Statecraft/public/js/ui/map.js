@@ -1639,6 +1639,7 @@ export class WorldMap {
     let drag = null;
     let pinch = null;
     let hover = null;
+    let rightTarget = null;
 
     let wheeled = 0;
     el.addEventListener('wheel', (e) => {
@@ -1649,6 +1650,7 @@ export class WorldMap {
     }, { passive: false });
 
     el.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) { rightTarget = hitOf(e.target).id ?? null; return; }
       el.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, [e.clientX, e.clientY]);
       this.size = null;
@@ -1722,7 +1724,8 @@ export class WorldMap {
     el.addEventListener('pointerup', end);
     // Right-click: a quick order for the selected army
     el.addEventListener('contextmenu', (e) => {
-      const id = e.target?.dataset?.id;
+      const id = rightTarget ?? e.target?.dataset?.id;
+      rightTarget = null;
       if (!id || this.targeting) return;
       e.preventDefault();
       this.onContext?.(id);

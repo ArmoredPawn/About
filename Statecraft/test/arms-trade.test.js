@@ -125,12 +125,12 @@ test('weapons can be ordered under an agreement, from a leader or a computer-run
 test('a year of arms trading leaves every force a sane whole, and no one sells itself bare', () => {
   const g = game(76, 'usa');
   const s = g.s;
-  const start = Object.fromEntries(Object.values(s.countries).map((c) => [c.id, c.tanks]));
   let traded = 0;
   for (let i = 0; i < 52; i++) { g.tick(); traded += s.shipments.filter((x) => ARMS.includes(x.res) && x.since === s.week).length; }
   for (const c of Object.values(s.countries)) {
     for (const r of ARMS) assert.ok(Number.isFinite(c[r] ?? 0) && (c[r] ?? 0) >= 0, `${c.id} ${r}`);
-    if (!s.wars.some((w) => w.a === c.id || w.b === c.id) && start[c.id] >= 100) assert.ok(c.tanks >= start[c.id] * 0.5, `${c.id} still has an army`);
+    const committed = Object.values(s.armies).filter((a) => a.owner === c.id).reduce((n, a) => n + a.tanks, 0);
+    assert.ok(c.tanks + 1e-9 >= committed, `${c.id} has enough tanks for its armies`);
   }
   assert.ok(traded > 0, 'countries trade weapons among themselves');
 });

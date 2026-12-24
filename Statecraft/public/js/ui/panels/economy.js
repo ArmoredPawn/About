@@ -59,8 +59,10 @@ function budget(ctx) {
   const commit = () => {
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      const err = await ctx.send({ type: 'policy', tax: draft.tax, rate: draft.rate, spend: draft.spend });
-      if (!err) ctx.clearDraft('policy');
+      const sent = { tax: draft.tax, rate: draft.rate, spend: { ...draft.spend } };
+      const err = await ctx.send({ type: 'policy', ...sent });
+      // A second slider can change the draft while the first request is in flight. Clear only the values we sent.
+      if (!err && draft.tax === sent.tax && draft.rate === sent.rate && SPEND.every(([k]) => draft.spend[k] === sent.spend[k])) ctx.clearDraft('policy');
     }, 250);
   };
   const slider = (label, value, { min, max, step, hint, base, onInput, unit = '%' }) => {

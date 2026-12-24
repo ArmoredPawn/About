@@ -312,7 +312,19 @@ export function marketTick(s) {
         short = dem > 0 ? clamp(-stock / dem, 0, 1) : 0;
         stock = 0;
       }
-      n.stock[r] = Math.min(stock, Math.max(dem, 0.01) * 26 + (promised.get(`${n.id}>${r}`)?.room ?? 0) * 1.5);
+      const cap = Math.max(dem, 0.01) * 26 + (promised.get(`${n.id}>${r}`)?.room ?? 0) * 1.5;
+      // Storage is capped at 26 weeks, but warn once before surplus is discarded.
+      n.storageWarned ??= {};
+      if (stock > cap) {
+        if (!n.storageWarned[r] && s.countries[n.id]) {
+          alert(s, n.id, `${RESOURCE_INFO[r].name} storage is full (26 weeks): excess stock is being discarded. Export some or stop stockpiling.`, 'warn');
+          n.storageWarned[r] = true;
+        }
+        n.stock[r] = cap;
+      } else {
+        n.stock[r] = stock;
+        delete n.storageWarned[r];
+      }
       n.short[r] = short;
       // The forces get their fuel first: the civilian economy is squeezed (by up to 40%) before the tanks run dry
       if (r === 'oil' && s.countries[n.id]) {
@@ -353,6 +365,14 @@ export function straitDrag(s, c) {
 /* ---------- Countries, week by week ---------- */
 
 export function economyTick(s, world) {
+  for (const reg of Object.values(s.regions)) {
+    if ((reg.fallout?.until ?? -1) > s.week) {
+      // Fallout: no one goes back, and what little is left keeps shrinking (once a week, not once per country)
+      reg.gdp *= 0.997;
+      reg.pop *= 0.998;
+      for (const r of Object.values(reg.res)) r[0] = 0;
+    }
+  }
   for (const c of Object.values(s.countries)) {
     if (!alive(s, c.id)) continue;
     const mods = s.modifiers.filter((m) => m.cid === c.id || m.cid === 'all');
@@ -361,12 +381,8 @@ export function economyTick(s, world) {
     c.straitDrag = drag;
     const g = growthRate(s, c, world, mods, drag);
     for (const reg of Object.values(s.regions)) {
-      if ((reg.fallout?.until ?? -1) > s.week) {
-        // Fallout: no one goes back, and what little is left keeps shrinking
-        reg.gdp *= 0.997;
-        reg.pop *= 0.998;
-        for (const r of Object.values(reg.res)) r[0] = 0;
-      } else if (reg.owner === c.id && reg.ctrl === c.id) {
+      if ((reg.fallout?.until ?? -1) > s.week) continue;
+      if (reg.owner === c.id && reg.ctrl === c.id) {
         reg.gdp *= 1 + g / 5200;
         reg.pop *= 1 + c.popGrowth / 5200 - (c.short.food > 0.25 ? c.short.food * 0.001 : 0);
       } else if (reg.owner === c.id) {
@@ -508,7 +524,7 @@ function budget(s, c) {
     if (t.kind === 'loan' && t.b === c.id) { c.treasury -= t.payment; s.countries[t.a] && (s.countries[t.a].treasury += t.payment); }
     if (t.kind === 'reparations' && t.a === c.id) { c.treasury -= t.payment; s.countries[t.b] && (s.countries[t.b].treasury += t.payment); }
   }
-  c.treasury += revenue - civil - interest;
+  c.treasury += revenue - civil - defence - interest;
   if (c.treasury < 0) {
     c.debt += -c.treasury;
     c.treasury = 0;
@@ -560,7 +576,7 @@ function mobilisation(s, c) {
   if (step > 0) step = Math.min(step, Math.max(0, c.reserves));
   if (step < 0) {
     const inArmies = Object.values(s.armies).filter((a) => a.owner === c.id).reduce((t, a) => t + a.troops, 0);
-    step = Math.max(step, -(c.troops - inArmies));
+    step = Math.max(step, -Math.max(0, c.troops - inArmies));
   }
   c.mobTroops += step;
   c.troops += step;
@@ -654,7 +670,7 @@ function projects(s, c) {
   c.projects = c.projects.filter((p) => p.left > 0);
   for (const p of done) {
     const reg = s.regions[p.region];
-    if (!reg || reg.owner !== c.id) continue;
+    if (!reg || (p.kind === 'fort' ? reg.ctrl !== c.id : reg.owner !== c.id)) continue;
     if (p.kind === 'develop' && reg.res[p.res]) {
       reg.res[p.res][0] = reg.res[p.res][1];
       alert(s, c.id, `${RESOURCE_INFO[p.res].name} development in ${regionName(p.region)} is complete.`, 'good');
@@ -680,7 +696,7 @@ function nuclearProgramme(s, c) {
   c.treasury -= cost;
   const fuel = (c.short.uran ?? 0) < 0.5 && (c.stock.uran ?? 0) > 0.001 ? 1 : 0.25;
   p.progress += 0.003 * (1 + c.tech.nuclear / 6) * fuel;
-  c.rep -= 0.12;
+  c.rep = Math.max(0, c.rep - 0.12);
   if (p.progress >= 1) {
     c.nukes = 5;
     p.on = false;

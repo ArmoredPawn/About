@@ -430,6 +430,18 @@ export function equipArmy(s, c, a, kind) {
   return null;
 }
 
+function loseTroops(c, n) { if (c && n > 0) c.troops = Math.max(0, c.troops - n); }
+function loseTanks(c, n) { if (c && n > 0) c.tanks = Math.max(0, c.tanks - n); }
+// Keep committed aircraft within the country's surviving fleet
+export function trimAircraft(c) {
+  if (!c) return;
+  let left = Math.max(0, Math.floor(c.aircraft ?? 0));
+  for (const o of c.airOps ?? []) { const keep = Math.min(o.aircraft, left); o.aircraft = keep; left -= keep; }
+  c.airOps = (c.airOps ?? []).filter((o) => o.aircraft > 0);
+  for (const o of c.airlifts ?? []) { const keep = Math.min(o.aircraft, left); o.aircraft = keep; left -= keep; }
+  c.airlifts = (c.airlifts ?? []).filter((o) => o.aircraft > 0);
+}
+
 // Once a week: men freeze or collapse in the heat, up to 2% a week, and engines fail; computer-run countries buy
 // the gear when their armies need it
 function weatherTick(s, a, c) {
@@ -442,8 +454,10 @@ function weatherTick(s, a, c) {
   if (e.exposure < 0.02) { if (e.exposure <= 0) a.climateWarned = null; return; }
   const lost = a.troops * 0.02 * e.exposure;
   a.troops -= lost;
-  c.troops = Math.max(0, c.troops - lost);
-  a.tanks *= 1 - 0.01 * e.exposure;
+  loseTroops(c, lost);
+  const lostTanks = a.tanks * 0.01 * e.exposure;
+  a.tanks -= lostTanks;
+  loseTanks(c, lostTanks);
   a.climateLost = (a.climateLost ?? 0) + lost;
   bury(s, a.owner, lost * 0.5);
   if (e.exposure >= 0.15 && a.climateWarned !== e.kind) {
@@ -888,6 +902,8 @@ export function previewPath(s, owner, from, order) {
 export function disbandArmy(s, c, army) {
   if (!army || army.owner !== c.id) return 'That army is not yours.';
   if (army.sea) return 'An army at sea cannot disband.';
+  if (army.pocket && !army.pocketSea) return `${army.name} is surrounded and cannot disband: break out or surrender.`;
+  if (!friendlyGround(s, c.id, s.regions[army.region]?.ctrl)) return `${army.name} can only disband on friendly ground.`;
   delete s.armies[army.id];
   return null;
 }
@@ -913,6 +929,11 @@ export function mergeArmies(s, c, ids) {
   if (list.length < 2) return 'Pick two or more of your armies.';
   if (new Set(list.map((a) => a.region)).size > 1) return 'Armies must be in the same province to merge.';
   const [keep, ...rest] = list;
+  for (const a of rest) {
+    if (dist(a.x, a.y, keep.x, keep.y) > CONTACT * 1.5 || (a.pocket ?? null) !== (keep.pocket ?? null)) {
+      return `${a.name} is too far from ${keep.name} (or cut off in a different pocket) to merge.`;
+    }
+  }
   for (const a of rest) {
     keep.full = (keep.full ?? keep.troops) + (a.full ?? a.troops);
     keep.wounded = (keep.wounded ?? 0) + (a.wounded ?? 0);
@@ -969,16 +990,22 @@ export function missileStrike(s, c, target, count, aim = 'industry') {
     let killed = Math.min(hits * 0.12 * accuracy, 0.25 * (armies.reduce((t, a) => t + a.troops, 0) + 20));
     const total = armies.reduce((t, a) => t + a.troops, 0);
     let shock = 0;
+    let totalLost = 0;
     for (const a of armies) {
       const share = total ? a.troops / total : 0;
       const extra = a.troops * Math.min(25, hits * 0.4 * accuracy) / 400;
-      const lost = killed * 0.8 * share + extra;
-      a.troops = Math.max(1, a.troops - lost);
-      wound(a, lost);
+      const want = killed * 0.8 * share + extra;
+      const before = a.troops;
+      a.troops = Math.max(1, a.troops - want);
+      const actual = before - a.troops;
+      loseTroops(nation(s, a.owner), actual);
+      wound(a, actual);
       shock += extra;
+      totalLost += actual;
     }
-    killed += shock;
-    if (holder) holder.troops = Math.max(0, holder.troops - killed);
+    const garLost = Math.min(Math.max(0, (holder?.troops ?? 0) - Object.values(s.armies).filter((a) => a.owner === reg.ctrl).reduce((t, a) => t + a.troops, 0)), killed * 0.2);
+    if (holder && garLost > 0) loseTroops(holder, garLost);
+    killed = totalLost + garLost;
     bury(s, reg.ctrl, killed);
     result = `about ${troopsLabel(killed)} troops killed or wounded${armies.length ? ` in ${armies.map((a) => a.name).join(', ')}` : ' in the garrison'}`;
   } else if (aim === 'forts') {
@@ -989,7 +1016,7 @@ export function missileStrike(s, c, target, count, aim = 'industry') {
     result = before ? (levels ? `fortifications down from level ${before} to ${reg.fort}` : 'the fortifications held') : 'there were no fortifications to hit';
   } else if (aim === 'airbase') {
     const destroyed = def ? Math.min(Math.round(hits * 0.35 * accuracy), Math.round(def.aircraft * 0.1)) : 0;
-    if (def) def.aircraft = Math.max(0, def.aircraft - destroyed);
+    if (def) { def.aircraft = Math.max(0, def.aircraft - destroyed); trimAircraft(def); }
     result = def ? `${destroyed} enemy aircraft destroyed on the ground` : 'no air force to hit';
   } else {
     const dmg = Math.min(0.35, hits * 0.0024 * accuracy);
@@ -1052,10 +1079,20 @@ export function nuclearStrike(s, c, target, retaliation = false) {
   reg.battle = null;
   if (s.countries[reg.owner]) s.countries[reg.owner].refugees = (s.countries[reg.owner].refugees ?? 0) + reg.pop * 0.4;
   for (const a of Object.values(s.armies)) {
-    if (a.region === target) { a.troops *= 0.25; a.tanks *= 0.25; }
+    if (a.region === target) {
+      const lostM = a.troops * 0.75;
+      const lostT = a.tanks * 0.75;
+      a.troops -= lostM;
+      a.tanks -= lostT;
+      loseTroops(nation(s, a.owner), lostM);
+      loseTanks(nation(s, a.owner), lostT);
+    }
   }
   const n = nation(s, victim);
-  if (n) n.troops *= 0.94;
+  if (n) {
+    const inArmies = Object.values(s.armies).filter((a) => a.owner === victim).reduce((t, a) => t + a.troops, 0);
+    loseTroops(n, Math.min(n.troops * 0.06, Math.max(0, n.troops - inArmies)));
+  }
   c.rep = 0;
   for (const other of Object.values(s.countries)) {
     if (other.id !== c.id) addRel(s, c.id, other.id, -70);
@@ -1085,8 +1122,8 @@ function answerNuclearStrike(s, attacker, victim) {
     }
     if (!atWar(s, id, attacker)) s.wars.push({ id: nextId(s, 'w'), a: id, b: attacker, since: s.week, goal: 'retaliation', lossA: 0, lossB: 0 });
     const targets = Object.values(s.regions).filter((r) => r.owner === attacker && r.ctrl === attacker).sort((a, b) => b.gdp - a.gdp);
-    if (targets[0]) nuclearStrike(s, c, targets[0].id, true);
-    return;
+    const hit = targets.find((r) => !rangeProblem(s, c, r.id, 'nuke'));
+    if (hit && !nuclearStrike(s, c, hit.id, true)) return;
   }
 }
 
@@ -1195,6 +1232,12 @@ export function placeArmy(a, x, y) {
   if (r) a.region = r;
 }
 
+export function placeArmyAt(a, regionId) {
+  const cell = provinceCell(regionId);
+  if (cell >= 0) placeArmy(a, ...cellXY(cell));
+  else a.region = regionId;
+}
+
 const intends = (a) => (a.op?.kind === 'advance' || a.op?.kind === 'attack') && !a.sea;
 const hostile = (s, a, b) => a.owner !== b.owner && atWar(s, a.owner, b.owner);
 
@@ -1229,11 +1272,16 @@ export function militaryStep(s, dt) {
   for (const b of Object.values(s.battles)) {
     const r = fight(s, b, gar, dt);
     if (!r) continue;
-    // Winning, the attackers push the line back where they press; their army follows it up
-    for (const a of r.attackers) {
-      if (!s.armies[a.id] || !(r.push > 0)) continue;
-      const t = targets.get(a.id) ?? targetsOf(s, a);
-      if (t) pressFront(s, a, t, r.push * dt, front);
+    // Winning, the attackers push the line back where they press; losing, the defenders counter-push them back
+    if (r.push > 0) {
+      for (const a of r.attackers) {
+        if (!s.armies[a.id]) continue;
+        const t = targets.get(a.id) ?? targetsOf(s, a);
+        if (t) pressFront(s, a, t, r.push * dt, front);
+      }
+    } else if (r.push < 0 && r.def && s.armies[r.def.id]) {
+      const bt = targetsOf(s, r.def);
+      if (bt) pressFront(s, r.def, bt, -r.push * dt, front);
     }
   }
   // An attack no enemy army stands in the way of rolls on at marching pace, slowed by the garrison and home guard
@@ -1274,6 +1322,7 @@ export function militaryTick(s) {
     const c = s.countries[a.owner];
     if (!c || !alive(s, a.owner)) { delete s.armies[a.id]; continue; }
     if (a.sea) continue;
+    trimAircraft(c);
     // The wounded come back to the ranks: faster with a logistician, a doctrine that looks after its men, radios
     // that keep units in touch, and good supply; slowly in the middle of a battle, and not at all from a pocket.
     // Some never come back.
@@ -1288,21 +1337,35 @@ export function militaryTick(s) {
     }
     // Unpaid (neither defence funds nor reserves cover their pay), men desert: the more of the bill unpaid, the
     // more of them (up to 3% a week)
-    if ((c.readiness ?? 1) < 1) a.troops *= 1 - 0.03 * (1 - c.readiness);
+    if ((c.readiness ?? 1) < 1) {
+      const lost = a.troops * 0.03 * (1 - c.readiness);
+      a.troops -= lost;
+      loseTroops(c, lost);
+    }
     // Short of supply, it doesn't fight worse: it loses men (the sick, the hungry, the stragglers), up to about 5% a
     // week with nothing getting through; a little short (90% or more) costs nothing. An army cut off from its fuel,
     // food or munitions lives on what it carries and then starves (runningOut), and a surrounded one bleeds by the
     // pocket's clock: those losses are counted there.
     const cutOff = (a.pocket && !a.pocketSea) || Object.keys(a.out ?? {}).length > 0;
-    if (a.supply < 0.9 && !cutOff) a.troops *= 1 - 0.05 * (0.9 - a.supply) / 0.9;
+    if (a.supply < 0.9 && !cutOff) {
+      const lost = a.troops * 0.05 * (0.9 - a.supply) / 0.9;
+      a.troops -= lost;
+      loseTroops(c, lost);
+    }
     // Out of fuel, tanks are abandoned where they stand
     const fuel = fuelCut(c);
-    if (fuel > 0) a.tanks *= 1 - 0.12 * fuel;
+    if (fuel > 0) {
+      const lostT = a.tanks * 0.12 * fuel;
+      a.tanks -= lostT;
+      loseTanks(c, lostT);
+    }
     // Winter and heat
     weatherTick(s, a, c);
     // Radiation sickness in a contaminated province
     if (inFallout(s, s.regions[a.region])) {
-      a.troops *= 0.96;
+      const lost = a.troops * 0.04;
+      a.troops -= lost;
+      loseTroops(c, lost);
       if (!a.irradiated) { a.irradiated = true; briefing(s, a.owner, `${a.name} is in a contaminated zone: radiation sickness is spreading through the ranks. Move it out.`, 'bad'); }
     } else a.irradiated = false;
   }
@@ -1377,9 +1440,11 @@ function sail(s, a, c, dt) {
     if (theirs > 0) {
       const share = 0.06 * dt * theirs / (theirs + mine + 1);
       const men = a.troops * share;
+      const lostT = a.tanks * share;
       a.troops -= men;
-      a.tanks *= 1 - share;
-      c.troops = Math.max(0, c.troops - men);
+      a.tanks -= lostT;
+      loseTroops(c, men);
+      loseTanks(c, lostT);
       bury(s, a.owner, men);
       if (a.troops < 1) destroyArmy(s, a, 'was sunk at sea');
     }
@@ -1465,9 +1530,15 @@ function march(s, a, c, dt, gar) {
       a.op.at = [e.x, e.y];
     }
   }
-  // At the port it was marching to: aboard, and away
+  // At the port it was marching to: aboard, and away (only if it actually reached the port)
   if (!a.path.length && a.op.voyage) {
-    embark(s, a, c, a.op.voyage);
+    const port = PORTS[a.op.voyage.from];
+    if (port && dist(a.x, a.y, port[0], port[1]) <= CONTACT * 1.5) {
+      embark(s, a, c, a.op.voyage);
+      return;
+    }
+    a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
+    a.status = `Halted before reaching port near ${regionName(a.region)}`;
     return;
   }
   if (!a.path.length) {
@@ -1509,6 +1580,7 @@ function moveAlong(s, a, budget) {
       const foe = Object.values(s.armies).find((b) => !b.sea && b.x != null && hostile(s, a, b) && dist(nx, ny, b.x, b.y) < CONTACT * 0.8);
       if (foe) {
         a.path = [];
+        a.op = { kind: 'hold', target: a.region, at: [a.x, a.y], aggr: a.op.aggr };
         a.status = `Halted: ${nameOf(s, foe.owner)}'s army is in the way`;
         return;
       }
@@ -1546,10 +1618,11 @@ function moveAlong(s, a, budget) {
   }
 }
 
-// An army in a battle that is going its way follows the line up as it moves
+// An army in a battle follows the line up if attacking, or slowly pulls back if ordered to retreat
 function followUp(s, a, dt) {
-  if (!intends(a) || !a.path?.length) return;
-  moveAlong(s, a, (marchSpeed(s, a) / 20) * dt * 0.5);
+  if (!a.path?.length) return;
+  if (intends(a)) moveAlong(s, a, (marchSpeed(s, a) / 20) * dt * 0.5);
+  else if (a.op?.kind === 'move') moveAlong(s, a, (marchSpeed(s, a) / 20) * dt * 0.45);
 }
 
 /* ---------- The front line ---------- */
@@ -1896,6 +1969,11 @@ function fight(s, b, gar, dt) {
   }
   attack *= 1 + 0.3 * airEdge;
   attack *= 1 + matchup(s, lead, holder);
+  // Surprise: infiltration tactics or attacking through terrain defenders thought impassable (e.g. the Ardennes)
+  if ((fa.surprise ?? 0) > 0 || surpriseFeature(regionId)) {
+    const ambush = (fa.surprise ?? 0) * 0.25 + (surpriseFeature(regionId) && !b.started ? 0.15 : 0);
+    if (ambush > 0) attack *= 1 + ambush;
+  }
   if (reg.cas && reg.cas.until > s.week && onSameSide(s, reg.cas.side, lead)) attack *= 1 + 0.25 * Math.min(1, reg.cas.power) * (1 + (dfx(s, reg.cas.side).cas ?? 0));
 
   // Pincers: armies closing in from two sides at once
@@ -1987,8 +2065,13 @@ function fight(s, b, gar, dt) {
     const style = AGGRESSION[a.op.aggr ?? 'balanced'].losses * (a.gen.trait === 'aggressive' ? 1.2 : a.gen.trait === 'cautious' ? 0.75 : 1) * Math.max(0.5, 1 + (dfx(s, a.owner).attackLoss ?? 0));
     const rate = Math.min(0.9, attackRate * style * ((a.landing ?? -1) > s.week ? 1.8 : 1));
     const lost = a.troops * rate;
+    const lostT = a.tanks * Math.min(0.9, rate * 1.4);
     a.troops -= lost;
-    a.tanks *= 1 - Math.min(0.9, rate * 1.4);
+    a.tanks -= lostT;
+    const an = s.countries[a.owner];
+    loseTroops(an, lost);
+    loseTanks(an, lostT);
+    bury(s, a.owner, lost);
     wound(a, lost);
     attackLoss += lost;
   }
@@ -1998,26 +2081,23 @@ function fight(s, b, gar, dt) {
   for (const x of defenders) {
     const share = x === d ? 1 : 0.5;
     const lost = x.troops * Math.min(0.9, defRate * share * (x.gen.trait === 'defensive' ? 0.85 : 1) * Math.max(0.5, 1 + (dfx(s, x.owner).defendLoss ?? 0)));
+    const lostT = x.tanks * Math.min(0.9, defRate * 1.3 * share);
     x.troops -= lost;
+    x.tanks -= lostT;
     const xn = nation(s, x.owner);
-    if (xn) xn.troops = Math.max(0, xn.troops - lost);
-    x.tanks *= 1 - Math.min(0.9, defRate * 1.3 * share);
+    loseTroops(xn, lost);
+    loseTanks(xn, lostT);
     wound(x, lost);
     defendLoss += lost;
   }
   const hn = nation(s, holder);
-  if (garTroops > 0 && hn) { const gl = garTroops * Math.min(0.9, defRate); hn.troops = Math.max(0, hn.troops - gl); defendLoss += gl; }
+  if (garTroops > 0 && hn) { const gl = garTroops * Math.min(0.9, defRate); loseTroops(hn, gl); defendLoss += gl; }
   if (militia > 0) { const ml = militia * Math.min(0.9, defRate * 1.6); reg.militiaLost = (reg.militiaLost ?? 0) + ml; defendLoss += ml; }
-  for (const a of attackers) {
-    const n = s.countries[a.owner];
-    n.troops = Math.max(0, n.troops - attackLoss * (a.troops / Math.max(1, attackTroops)));
-  }
   record(s, lead, attackLoss);
   record(s, holder, defendLoss);
   for (const side of sides) noteFighting(s.countries[side], 'attack', dt / sides.length, ratio >= 1);
   noteFighting(s.countries[holder], 'defend', dt, ratio < 1);
   if (reg.cas && reg.cas.until > s.week) noteFighting(s.countries[reg.cas.side], 'air', dt * 0.5, true);
-  for (const a of attackers) bury(s, a.owner, attackLoss * (a.troops / Math.max(1, attackTroops)));
   bury(s, holder, defendLoss);
   reg.pop *= 1 - 0.0008 * dt * Math.min(2, ratio) * (street ? 1.6 : 1);
   const war = warBetween(s, lead, holder);
@@ -2055,7 +2135,7 @@ function fight(s, b, gar, dt) {
     for (const a of attackers) if (s.armies[a.id]) { a.gen.wins = (a.gen.wins ?? 0) + 1; gainExperience(s, [a], 1, { role: 'attack' }); }
   }
   // How far the line gives way, in map pixels (the ground of each cell it crosses slows it again there)
-  return { attackers: attackers.filter((a) => s.armies[a.id]), push: push * terrain.move };
+  return { attackers: attackers.filter((a) => s.armies[a.id]), def: s.armies[d.id] ? d : null, push: push * terrain.move };
 }
 
 // The odds at which a defending army breaks (see fight)
@@ -2063,7 +2143,8 @@ const ROUT = 8;
 function overwhelmed(s, d, by, regionId, ratio) {
   const men = d.troops;
   const c = s.countries[d.owner];
-  if (c) c.troops = Math.max(0, c.troops - men);
+  loseTroops(c, men);
+  loseTanks(c, d.tanks);
   record(s, d.owner, men);
   bury(s, d.owner, men);
   const war = warBetween(s, by, d.owner);
@@ -2203,7 +2284,11 @@ function promote(s, a, g) {
 
 function destroyArmy(s, a, how) {
   if (!s.armies[a.id]) return;
+  const c = s.countries[a.owner];
+  loseTroops(c, a.troops);
+  loseTanks(c, a.tanks);
   delete s.armies[a.id];
+  if (c?.airlifts) c.airlifts = c.airlifts.filter((x) => x.army !== a.id);
   alert(s, a.owner, `${a.name} (${a.gen.name}) ${how}.`, 'bad');
   news(s, `${nameOf(s, a.owner)}'s ${a.name} ${how}.`, 'war', [a.owner]);
 }
@@ -2369,9 +2454,13 @@ function runningOut(s, c, mine) {
     const starving = Object.values(a.out).filter((w) => s.week - w >= GRACE_WEEKS).length;
     if (!starving) continue;
     if (Object.values(a.out).some((w) => s.week - w === GRACE_WEEKS)) briefing(s, c.id, `${a.name} has used up what it carried: it is losing men and tanks every week until supplies get through.`, 'bad', { army: a.id });
+    const beforeM = a.troops;
     a.troops = Math.max(1, a.troops * (1 - 0.075 * starving));
-    a.tanks *= 1 - 0.05 * starving;
+    const lostT = a.tanks * (0.05 * starving);
+    a.tanks -= lostT;
     if (a.out.food != null && s.week - a.out.food >= GRACE_WEEKS) a.troops = Math.max(1, a.troops * 0.98);
+    loseTroops(c, beforeM - a.troops);
+    loseTanks(c, lostT);
   }
 }
 
@@ -2395,7 +2484,8 @@ function rebuildSupplyLine(s, c, a) {
   c.treasury -= cost - fromFunds;
   a.line.cut = null;
   delete a.line.broke;
-  a.out = {};
+  // Keep nationwide shortages on the starvation clock; only clear cut-line entries when the country has supply
+  if (a.out) for (const r of ARMY_RES) if (!outOf(c, r)) delete a.out[r];
   briefing(s, c.id, `Engineers have rebuilt ${a.name}'s supply line (${money(cost)} from the military budget).`, 'good', { army: a.id });
 }
 
@@ -2532,13 +2622,21 @@ function airAndSea(s) {
         const armies = Object.values(s.armies).filter((a) => a.region === op.region && !a.sea && onSameSide(s, a.owner, reg.ctrl));
         // Men killed, wounded and scattered under the bombs
         for (const a of armies) {
+          const before = a.troops;
           const killed = a.troops * 0.0235 * power;
           a.troops = Math.max(1, a.troops - killed);
-          wound(a, killed);
-          week.killed += killed;
+          const actual = before - a.troops;
+          loseTroops(nation(s, a.owner), actual);
+          wound(a, actual);
+          week.killed += actual;
         }
         const g = garrisons(s).get(op.region);
-        if (g && def) { const killed = g.troops * 0.004 * power; def.troops = Math.max(0, def.troops - killed); week.killed += killed; }
+        if (g && def) {
+          const inArmies = Object.values(s.armies).filter((a) => a.owner === reg.ctrl).reduce((t, a) => t + a.troops, 0);
+          const killed = Math.min(g.troops * 0.004 * power, Math.max(0, def.troops - inArmies));
+          loseTroops(def, killed);
+          week.killed += killed;
+        }
         bury(s, reg.ctrl, week.killed);
         reg.cas = { side: c.id, power, until: s.week + 2 };
       } else if (op.mission === 'interdict') {
@@ -2558,7 +2656,7 @@ function airAndSea(s) {
       week.lost = lost;
       op.aircraft -= lost;
       c.aircraft = Math.max(0, c.aircraft - lost);
-      if (def && defAir > 0) def.aircraft = Math.max(0, def.aircraft - Math.round(def.aircraft * 0.002 * eff));
+      if (def && defAir > 0) { def.aircraft = Math.max(0, def.aircraft - Math.round(def.aircraft * 0.002 * eff)); trimAircraft(def); }
       op.last = { ...week, eff: Math.round(eff * 100) / 100, week: s.week, weather: Math.round(weather * 100) / 100 };
       for (const k of ['killed', 'dmg', 'lost']) op.total[k] = (op.total[k] ?? 0) + week[k];
       op.total.weeks++;
@@ -2722,9 +2820,11 @@ function pocketTick(s) {
     // The men it had when the ring closed
     a.pocketFrom ??= a.troops;
     const lost = a.troops * 0.08 * bite;
+    const lostT = a.tanks * 0.12 * bite;
     a.troops -= lost;
-    a.tanks *= 1 - 0.12 * bite;
-    if (c) c.troops = Math.max(0, c.troops - lost);
+    a.tanks -= lostT;
+    loseTroops(c, lost);
+    loseTanks(c, lostT);
     bury(s, a.owner, lost * 0.5);
     const left = a.troops / Math.max(1, a.pocketFrom);
     if (a.pocketWeeks === 1 || a.pocketWeeks % 3 === 0) {
@@ -2760,7 +2860,7 @@ function surrender(s, a, forced = false) {
   const c = s.countries[a.owner];
   const near = Object.values(s.armies).filter((b) => !b.sea && hostile(s, a, b)).sort((x, y) => dist(x.x, x.y, a.x, a.y) - dist(y.x, y.y, a.x, a.y))[0];
   const taker = near?.owner ?? [...enemiesOf(s, a.owner)][0];
-  if (c) c.troops = Math.max(0, c.troops - a.troops);
+  if (c) { loseTroops(c, a.troops); loseTanks(c, a.tanks); }
   news(s, `${nameOf(s, a.owner)}'s ${a.name} surrenders ${forced ? 'in the pocket ' : ''}near ${regionName(a.region)}: about ${troopsLabel(approx(a.troops))} troops go into captivity${taker ? ` with ${nameOf(s, taker)}` : ''}.`, 'war', [a.owner, ...(taker ? [taker] : [])]);
   briefing(s, a.owner, `${a.name} (${a.gen.name}) has surrendered near ${regionName(a.region)}. About ${troopsLabel(approx(a.troops))} of our soldiers are prisoners.`, 'bad', { region: a.region, front: true });
   if (taker) briefing(s, taker, `${nameOf(s, a.owner)}'s ${a.name} has surrendered to us near ${regionName(a.region)}: about ${troopsLabel(approx(a.troops))} prisoners.`, 'good', { region: a.region, front: true });

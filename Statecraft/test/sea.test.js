@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { Game } from '../public/js/engine/game.js';
 import { createArmy, transportSpeed, BOARDING } from '../public/js/engine/military.js';
 import { startWar } from '../public/js/engine/diplomacy.js';
-import { fleetSpeed } from '../public/js/engine/navy.js';
+import { fleetSpeed, PORTS, routeLength, seaRoute } from '../public/js/engine/navy.js';
 import { holderAt, cellAt } from '../public/js/engine/land.js';
 
 function game(seed = 3, leader = 'mys') {
@@ -31,6 +31,14 @@ function voyage(g, a, weeks = 12) {
   }
   return { sailed, landed: null };
 }
+
+test('the Suez Canal connects the Mediterranean to the Red Sea', () => {
+  const from = PORTS['egy-al'];
+  const to = PORTS['sau-hj'];
+  const route = seaRoute(from, to);
+  assert.ok(route, 'there is a navigable route');
+  assert.ok(routeLength(from, route) < 120, 'ships cross the canal instead of sailing around Africa');
+});
 
 test('an army sent to our own ground across the sea takes ship by itself and lands there', () => {
   const g = game();

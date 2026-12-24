@@ -237,9 +237,9 @@ export function doctrineTick(s) {
         d.mastery[pick] = Math.min(1, (d.mastery[pick] ?? 0) + Math.min(0.05, weeks * (lost ? 0.03 : 0.018)));
         changed = true;
       };
-      grow(d.picks.offence, f.attack, f.attackLost > f.attackWon);
+      grow(d.picks.offence, f.attack, (f.attackLost ?? 0) > (f.attackWon ?? 0));
       grow(d.picks.command, (f.attack ?? 0) + (f.defend ?? 0), false);
-      grow(d.picks.defence, f.defend, f.defendLost > f.defendWon);
+      grow(d.picks.defence, f.defend, (f.defendLost ?? 0) > (f.defendWon ?? 0));
       grow(d.picks.air, f.air, false);
       grow(d.picks.supply, (f.attack ?? 0) * 0.5, false);
       c.fought = null;

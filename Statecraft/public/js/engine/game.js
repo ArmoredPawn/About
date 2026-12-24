@@ -84,6 +84,10 @@ export class Game {
     const s = this.s;
     if (s.over) return;
     s.week++;
+    // Carry the unfinished fraction of last week into the march phase, and reset the clock so nowWeeks() doesn't
+    // run a week ahead during the earlier phases
+    const remaining = Math.max(0, 1 - (s.stepped ?? 0));
+    s.stepped = 0;
     // Anything that went wrong since the last week (a command, a real-time step) is put right before it can spread
     this.heal();
     let world;
@@ -101,8 +105,8 @@ export class Game {
       ['climate', () => climateTick(s)],
       ['space', () => spaceTick(s)],
       // Whatever part of the week the real-time steps didn't cover (all of it, without a running clock)
-      ['march', () => militaryStep(s, Math.max(0, 1 - (s.stepped ?? 0)))],
-      ['military', () => { s.stepped = 0; militaryTick(s); }],
+      ['march', () => militaryStep(s, remaining)],
+      ['military', () => militaryTick(s)],
       ['doctrine', () => doctrineTick(s)],
       ['government', () => governmentTick(s, garrisons(s))],
       ['peoples', () => peoplesTick(s, garrisons(s))],
