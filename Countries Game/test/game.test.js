@@ -69,8 +69,14 @@ test('ambiguous names return every candidate', () => {
   assert.deepEqual(resolveCountry('Korea'), ['KR', 'KP']);
 });
 
-test('the bank has at least 150 rounds, all valid', () => {
-  assert.ok(BANK.length >= 150, `only ${BANK.length} rounds`);
+test('every theme has 500 generated rounds', async () => {
+  for (const { id } of BANK_THEMES) {
+    const { default: rows } = await import(`../public/js/bank/data/${id}.js`);
+    assert.equal(rows.length, 500, id);
+  }
+});
+
+test('every bank round is valid and fits the display limits', () => {
   for (const round of BANK) {
     const label = `${round.direction} ${round.title}`;
     assert.ok(['top', 'bottom'].includes(round.direction), label);
@@ -82,6 +88,9 @@ test('the bank has at least 150 rounds, all valid', () => {
       assert.ok(value, `${label}: ${country} has no value`);
     }
     const result = finalizeRound(round, round.direction);
+    // finalizeRound clips long text, so nothing in the bank may need clipping.
+    for (const key of ['title', 'description', 'source']) assert.equal(result[key], round[key], `${label}: ${key} too long`);
+    result.answers.forEach((a, i) => assert.equal(a.value, round.answers[i][1], `${label}: value too long`));
     assert.equal(result.answers.length, 10, label);
     // Names should be written the way the game displays them, so a typo in
     // the data can't silently fuzzy-match a different country.
@@ -175,6 +184,13 @@ test('deck deals every eligible round once before repeating', () => {
   assert.equal(deckProgress(filters, seen).seen, 1);
 });
 
+test('the category picker lists every theme', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  const shown = [...html.matchAll(/name="theme" value="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(shown, ['all', ...BANK_THEMES.map((t) => t.id)]);
+});
+
 test('deck filters by theme and direction', () => {
   const seen = new Set();
   for (let i = 0; i < 30; i++) {
@@ -182,11 +198,12 @@ test('deck filters by theme and direction', () => {
     assert.equal(round.direction, 'bottom');
     assert.equal(round.theme, 'regions');
   }
-  // Sport has no bottom-10 rounds, so the direction filter is relaxed.
-  const { pool, relaxed } = eligibleRounds({ dir: 'bottom', theme: 'sport' });
+  // When a theme has no bottom-10 rounds, the direction filter is relaxed.
+  const topOnly = BANK.filter((r) => r.direction === 'top');
+  const { pool, relaxed } = eligibleRounds({ dir: 'bottom', theme: 'sport' }, topOnly);
   assert.equal(relaxed, true);
   assert.ok(pool.length > 0 && pool.every((r) => r.theme === 'sport'));
-  assert.equal(drawRound({ dir: 'bottom', theme: 'sport' }, new Set()).relaxed, true);
+  assert.equal(drawRound({ dir: 'bottom', theme: 'sport' }, new Set(), null, topOnly).relaxed, true);
 });
 
 test('resetDeck only forgets rounds in the current selection', () => {

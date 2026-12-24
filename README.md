@@ -2,7 +2,7 @@
 
 A personal home page (projects, leadership, hobbies and contact) that also links to side projects, including six games:
 
-- Ranked: the Countries Game (`Countries Game/`)
+- The Countries Game (`Countries Game/`)
 - Europe at War, 1939–1945 (`WW2 map/`)
 - Test Your Pitch, an ear-training game (`Ear Trainer/`)
 - Deep Dive, a trivia game where rarer answers score more (`Outlier/`)
