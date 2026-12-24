@@ -15,6 +15,9 @@ export class Game {
     this.localBoat = null;
     this.remoteBoats = new Map(); // playerId -> { id, name, color, model, physics, isLocal: false }
     this.botRacers = [];
+    this.online = false;
+    this.countdownInterval = null;
+    this.podiumTimer = 0;
 
     this.input = {
       up: false,
@@ -42,7 +45,20 @@ export class Game {
   }
 
   setupInputListeners() {
+    const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+    // While racing, keys only drive the boat (Space must not also press the last button clicked)
+    const claimKey = (e) => {
+      const driving = (this.state === 'starting' || this.state === 'racing') && !this.hasFinished;
+      if (driving && GAME_KEYS.includes(e.code)) e.preventDefault();
+    };
+
+    // Keys released while the window is in the background never send a keyup
+    window.addEventListener('blur', () => {
+      for (const key of Object.keys(this.input)) this.input[key] = false;
+    });
+
     window.addEventListener('keydown', (e) => {
+      claimKey(e);
       sounds.ensureContext();
       if (['ArrowUp', 'KeyW'].includes(e.code)) this.input.up = true;
       if (['ArrowDown', 'KeyS'].includes(e.code)) this.input.down = true;
@@ -54,6 +70,7 @@ export class Game {
     });
 
     window.addEventListener('keyup', (e) => {
+      claimKey(e);
       if (['ArrowUp', 'KeyW'].includes(e.code)) this.input.up = false;
       if (['ArrowDown', 'KeyS'].includes(e.code)) this.input.down = false;
       if (['ArrowLeft', 'KeyA'].includes(e.code)) this.input.left = false;
@@ -64,9 +81,13 @@ export class Game {
     });
   }
 
-  initRace(trackId, obstacleDensity, laps, botCount, seed, players, localPlayerId) {
+  initRace(trackId, obstacleDensity, laps, botCount, seed, players, localPlayerId, online = false) {
     this.state = 'starting';
+    this.online = online;
     this.hasFinished = false;
+    this.bestLap = null;
+    this.lapStart = 0;
+    this.lapsDone = 0;
     this.totalLaps = laps || 2;
     this.raceTimer = 0;
     this.stats = { obstaclesHit: 0, boostsUsed: 0, maxSpeed: 0 };
@@ -109,6 +130,8 @@ export class Game {
         y: startPos.y,
         angle: startPos.angle,
       }),
+      stats: this.stats,
+      finishTime: null,
       isLocal: true,
     };
 
@@ -128,24 +151,27 @@ export class Game {
             y: pos.y,
             angle: pos.angle,
           }),
+          stats: null, // arrives when they finish
+          finishTime: null,
           isLocal: false,
         });
       }
     });
 
-    // Add AI bot racers if requested
-    const startBotIndex = players.length;
-    if (botCount > 0) {
-      this.botRacers = createBots(botCount, this.track, startBotIndex);
+    // Add AI bot racers if requested, on the grid slots left free
+    const bots = Math.min(botCount, this.track.starterGrid.length - players.length);
+    if (bots > 0) {
+      this.botRacers = createBots(bots, this.track, players.length);
     }
   }
 
   startCountdown(targetStartTime) {
+    clearInterval(this.countdownInterval);
     this.raceStartTime = targetStartTime;
     this.state = 'starting';
 
     let lastBeepSec = 4;
-    const interval = setInterval(() => {
+    this.countdownInterval = setInterval(() => {
       const remainingMs = this.raceStartTime - Date.now();
       const sec = Math.ceil(remainingMs / 1000);
 
@@ -155,11 +181,41 @@ export class Game {
       }
 
       if (remainingMs <= 0) {
-        clearInterval(interval);
-        this.state = 'racing';
-        sounds.playCountdownBeep(true);
+        this.beginRacing();
       }
     }, 100);
+  }
+
+  beginRacing() {
+    if (this.state !== 'starting') return;
+    clearInterval(this.countdownInterval);
+    this.raceStartTime = Date.now();
+    this.state = 'racing';
+    sounds.playCountdownBeep(true);
+  }
+
+  // Leaves the race: back to the menu or lobby
+  stop() {
+    clearInterval(this.countdownInterval);
+    this.state = 'idle';
+    sounds.stopEngine();
+  }
+
+  // In a room only the host drives the bots; everyone else is sent their positions
+  simulatesBots() {
+    return !this.online || this.network.isHost;
+  }
+
+  // Every boat, best placed first: finishers by time, then the rest by distance raced
+  standings() {
+    const boats = [this.localBoat, ...this.remoteBoats.values(), ...this.botRacers];
+    return boats.sort((a, b) => {
+      const aDone = a.finishTime != null;
+      const bDone = b.finishTime != null;
+      if (aDone && bDone) return a.finishTime - b.finishTime;
+      if (aDone !== bDone) return aDone ? -1 : 1;
+      return b.physics.progress - a.physics.progress;
+    });
   }
 
   update(now) {
@@ -180,18 +236,21 @@ export class Game {
       const rem = Math.max(0, (this.raceStartTime - Date.now()) / 1000);
       this.countdownTimeRemaining = rem;
     } else if (this.state === 'racing') {
-      this.raceTimer += dt;
+      // Online everyone races the same clock, even if a slow or hidden tab drops frames
+      if (this.online) this.raceTimer = (Date.now() - this.raceStartTime) / 1000;
+      else this.raceTimer += dt;
 
       // Local player input & physics
       let throttle = 0;
-      if (this.input.up) throttle += 1;
-      if (this.input.down) throttle -= 0.8;
+      const input = this.hasFinished ? {} : this.input; // coast once over the finish line
+      if (input.up) throttle += 1;
+      if (input.down) throttle -= 0.8;
 
       let steer = 0;
-      if (this.input.left) steer -= 1;
-      if (this.input.right) steer += 1;
+      if (input.left) steer -= 1;
+      if (input.right) steer += 1;
 
-      const boostRequest = this.input.boost;
+      const boostRequest = Boolean(input.boost);
       if (boostRequest && this.localBoat.physics.boostGauge > 10 && !this.localBoat.physics.isBoosting) {
         sounds.playBoost();
         this.stats.boostsUsed++;
@@ -201,7 +260,7 @@ export class Game {
       this.localBoat.physics.update(dt, this.track);
 
       // Track max speed
-      if (this.localBoat.physics.speed > this.stats.maxSpeed) {
+      if (!this.hasFinished && this.localBoat.physics.speed > this.stats.maxSpeed) {
         this.stats.maxSpeed = Math.round(this.localBoat.physics.speed);
       }
 
@@ -229,8 +288,9 @@ export class Game {
       this.handleObstacleCollisions(this.localBoat.physics, 'local', dt);
 
       // Update AI bots
-      this.botRacers.forEach(bot => {
+      if (this.simulatesBots()) this.botRacers.forEach(bot => {
         bot.update(dt, this.track.obstacles);
+        if (bot.finishTime == null) bot.stats.maxSpeed = Math.max(bot.stats.maxSpeed, Math.round(bot.physics.speed));
         this.handleObstacleCollisions(bot.physics, bot.id, dt);
         this.renderer.addWakePoint(
           bot.physics.x,
@@ -249,26 +309,15 @@ export class Game {
 
       // Broadcast position to network
       this.network.syncBoat({
-        x: this.localBoat.physics.x,
-        y: this.localBoat.physics.y,
-        vx: this.localBoat.physics.vx,
-        vy: this.localBoat.physics.vy,
-        z: this.localBoat.physics.z,
-        angle: this.localBoat.physics.angle,
-        speed: this.localBoat.physics.speed,
-        drift: this.localBoat.physics.isDrifting,
-        boost: this.localBoat.physics.isBoosting,
-        lap: this.localBoat.physics.lap,
-        checkpoint: this.localBoat.physics.currentCp,
-        progress: this.localBoat.physics.progress,
+        ...this.packBoat(this.localBoat.physics),
+        bots: this.online && this.simulatesBots()
+          ? this.botRacers.map(b => ({ ...this.packBoat(b.physics), finishTime: b.finishTime, stats: b.stats }))
+          : undefined,
       });
     }
 
     // Collect all boats for rendering & leaderboard
-    const allBoats = [this.localBoat, ...this.remoteBoats.values(), ...this.botRacers];
-
-    // Sort by race progress (highest progress = 1st place)
-    allBoats.sort((a, b) => b.physics.progress - a.physics.progress);
+    const allBoats = this.standings();
 
     // Render frame
     const isCountdown = this.state === 'starting';
@@ -277,10 +326,23 @@ export class Game {
     // Update HUD & UI
     this.ui.updateHUD(this.localBoat, allBoats, this.raceTimer, this.totalLaps, this.state, this.countdownTimeRemaining);
     this.renderer.renderMinimap(this.ui.minimapCanvas, this.track, allBoats, this.localBoat.id);
+
+    // The results fill in as the others cross the line
+    if (this.state === 'racing' && this.hasFinished) {
+      this.podiumTimer -= dt;
+      if (this.podiumTimer <= 0) {
+        this.podiumTimer = 0.25;
+        this.ui.updatePodium();
+      }
+    }
   }
 
   handleObstacleCollisions(p, entityId = 'local', dt = 1 / 60) {
     if (!this.track || !this.track.obstacles) return;
+    const racer = entityId === 'local' ? this.localBoat : this.botRacers.find(b => b.id === entityId);
+    const countHit = () => {
+      if (racer?.stats && racer.finishTime == null) racer.stats.obstaclesHit++;
+    };
 
     for (const obs of this.track.obstacles) {
       if (!obs.active) continue;
@@ -300,8 +362,8 @@ export class Game {
           const minDist = obs.radius + p.specs.hullWidth / 2;
           if (dist < minDist) {
             // Elastic ricochet
-            const nx = dx / dist;
-            const ny = dy / dist;
+            const nx = dx / (dist || 1);
+            const ny = dy / (dist || 1);
             p.x = obs.x + nx * minDist;
             p.y = obs.y + ny * minDist;
 
@@ -309,11 +371,11 @@ export class Game {
             if (dot < 0) {
               p.vx = (p.vx - 1.6 * dot * nx) * 0.65;
               p.vy = (p.vy - 1.6 * dot * ny) * 0.65;
+              countHit();
               if (entityId === 'local') {
                 sounds.playRockHit();
                 p.screenShake = 12;
                 this.renderer.createSplash(p.x, p.y, 16, 120);
-                this.stats.obstaclesHit++;
               }
             }
           }
@@ -351,10 +413,8 @@ export class Game {
             sounds.playRockHit();
             p.vx *= 0.85;
             p.vy *= 0.85;
-            if (entityId === 'local') {
-              this.stats.obstaclesHit++;
-              this.network.sendObstacleEvent(obs.id, 'crate_smash');
-            }
+            countHit();
+            this.network.sendObstacleEvent(obs.id, 'crate_smash');
           }
           break;
         }
@@ -366,10 +426,8 @@ export class Game {
             this.renderer.createExplosion(obs.x, obs.y);
             sounds.playExplosion();
             p.applyExplosion(obs.x, obs.y, 180);
-            if (entityId === 'local') {
-              this.stats.obstaclesHit++;
-              this.network.sendObstacleEvent(obs.id, 'mine_detonate', { x: obs.x, y: obs.y });
-            }
+            countHit();
+            this.network.sendObstacleEvent(obs.id, 'mine_detonate', { x: obs.x, y: obs.y });
           }
           break;
         }
@@ -421,10 +479,10 @@ export class Game {
             if (dot < 0) {
               p.vx = (p.vx - 1.3 * dot * nx) * 0.8;
               p.vy = (p.vy - 1.3 * dot * ny) * 0.8;
+              countHit();
               if (entityId === 'local') {
                 sounds.playBump();
                 this.renderer.createSplash(p.x, p.y, 10, 90);
-                this.stats.obstaclesHit++;
               }
             }
           }
@@ -456,7 +514,8 @@ export class Game {
           const toObsX = p.x - obs.x;
           const toObsY = p.y - obs.y;
           const distPad = Math.hypot(toObsX, toObsY);
-          if (distPad < 35 && !p.isAirborne) {
+          // Fires once per pass, not again on every frame spent over the pad
+          if (distPad < 35 && !p.isAirborne && p.boostTimer < 2) {
             p.triggerBoost(2.5);
             sounds.playBoost();
             this.renderer.createSplash(p.x, p.y, 20, 160, 'rgba(0, 245, 212, 0.8)');
@@ -474,8 +533,9 @@ export class Game {
         case 'tentacle': {
           const minDist = obs.radius + p.specs.hullWidth / 2;
           if (dist < minDist) {
-            p.vx += (dx / dist) * 280;
-            p.vy += (dy / dist) * 280;
+            if (p.spinOutTimer <= 0) countHit();
+            p.vx += (dx / (dist || 1)) * 280;
+            p.vy += (dy / (dist || 1)) * 280;
             p.spinOutTimer = 0.5;
             sounds.playRockHit();
             this.renderer.createSplash(p.x, p.y, 20, 140);
@@ -537,16 +597,42 @@ export class Game {
   }
 
   checkRaceFinish() {
+    if (this.simulatesBots()) {
+      for (const bot of this.botRacers) {
+        if (bot.finishTime == null && bot.physics.lap > this.totalLaps) bot.finishTime = this.raceTimer;
+      }
+    }
+
     if (this.hasFinished) return;
 
-    if (this.localBoat.physics.lap > this.totalLaps) {
-      this.hasFinished = true;
-      sounds.playCheer();
-
-      const totalTimeFormatted = this.formatTime(this.raceTimer);
-      this.network.finishRace(totalTimeFormatted, totalTimeFormatted, this.stats);
-      this.ui.showRaceFinished(this.stats, totalTimeFormatted);
+    const lapsDone = this.localBoat.physics.lap - 1;
+    if (lapsDone > this.lapsDone) {
+      const lapTime = this.raceTimer - this.lapStart;
+      this.bestLap = this.bestLap == null ? lapTime : Math.min(this.bestLap, lapTime);
+      this.lapStart = this.raceTimer;
+      this.lapsDone = lapsDone;
     }
+
+    if (lapsDone >= this.totalLaps) {
+      this.hasFinished = true;
+      this.localBoat.finishTime = this.raceTimer;
+      sounds.playCheer();
+      this.network.finishRace(this.raceTimer, this.bestLap, this.stats);
+      this.ui.showRaceFinished();
+    }
+  }
+
+  // Another player's official time and stats, from the server
+  recordFinish(entry) {
+    const boat = this.remoteBoats.get(entry.id);
+    if (!boat) return;
+    boat.finishTime = Number.isFinite(entry.totalTime) ? entry.totalTime : this.raceTimer;
+    boat.stats = entry.stats;
+  }
+
+  // A racer who leaves mid-race is taken off the course; a finisher keeps their result
+  removeRemoteBoat(playerId) {
+    if (this.remoteBoats.get(playerId)?.finishTime == null) this.remoteBoats.delete(playerId);
   }
 
   formatTime(seconds) {
@@ -560,19 +646,53 @@ export class Game {
     const boat = this.remoteBoats.get(playerId);
     if (!boat) return;
 
+    this.applySync(boat.physics, state);
+
+    // The host's updates also carry the bots
+    if (Array.isArray(state.bots) && !this.simulatesBots()) {
+      state.bots.forEach((botState, i) => {
+        const bot = this.botRacers[i];
+        if (!bot) return;
+        this.applySync(bot.physics, botState);
+        bot.finishTime = botState.finishTime;
+        bot.stats = botState.stats;
+      });
+    }
+  }
+
+  packBoat(p) {
+    return {
+      x: p.x,
+      y: p.y,
+      vx: p.vx,
+      vy: p.vy,
+      z: p.z,
+      angle: p.angle,
+      speed: p.speed,
+      drift: p.isDrifting,
+      boost: p.isBoosting,
+      lap: p.lap,
+      checkpoint: p.currentCp,
+      cpPassed: p.cpPassed,
+      progress: p.progress,
+    };
+  }
+
+  applySync(p, state) {
     // Smooth interpolation to avoid teleporting
-    const p = boat.physics;
     p.x += (state.x - p.x) * 0.45;
     p.y += (state.y - p.y) * 0.45;
     p.vx = state.vx;
     p.vy = state.vy;
     p.z = state.z || 0;
+    p.isAirborne = p.z > 0;
     p.angle = state.angle;
     p.speed = state.speed;
     p.isDrifting = state.drift;
     p.isBoosting = state.boost;
     p.lap = state.lap;
     p.currentCp = state.checkpoint;
+    p.cpPassed = state.cpPassed;
     p.progress = state.progress;
 
     // Remote wake points
@@ -585,11 +705,11 @@ export class Game {
     if (!obs) return;
 
     if (event.action === 'mine_detonate') {
-      obs.detonate();
+      if (!obs.detonate()) return;
       this.renderer.createExplosion(obs.x, obs.y);
       sounds.playExplosion();
     } else if (event.action === 'crate_smash') {
-      obs.smash();
+      if (!obs.smash()) return;
       this.renderer.createCrateSplinters(obs.x, obs.y);
       sounds.playRockHit();
     }

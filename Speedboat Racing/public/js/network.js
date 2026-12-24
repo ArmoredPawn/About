@@ -41,6 +41,8 @@ export class NetworkClient {
     this.onPlayerFinished = () => {};
     this.onRaceFinished = () => {};
     this.onRoomReset = () => {};
+    this.onPlayerLeft = () => {};
+    this.onDisconnected = () => {};
     this.onChat = () => {};
     this.onError = () => {};
     this.onWaking = () => {};
@@ -120,7 +122,9 @@ export class NetworkClient {
           }
         };
         ws.onclose = () => {
-          if (this.ws === ws) this.connected = false;
+          if (this.ws !== ws) return;
+          this.connected = false;
+          if (this.roomCode) this.onDisconnected();
         };
         this.onConnected(true);
         resolve(true);
@@ -298,6 +302,10 @@ export class NetworkClient {
         break;
       case 'race_finished':
         this.onRaceFinished(msg.results);
+        break;
+      case 'player_left':
+        this.isHost = msg.roomState.hostId === this.playerId; // the host may have been the one who left
+        this.onPlayerLeft(msg.playerId, msg.name, msg.roomState);
         break;
       case 'room_reset':
         this.onRoomReset(msg.roomState);

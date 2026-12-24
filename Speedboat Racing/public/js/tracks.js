@@ -253,6 +253,7 @@ export function buildTrack(trackId, obstacleDensity = 'mayhem', seed = 42) {
       angle,
       dist,
       cumDist: totalLength,
+      s: nearestPathIndex(path, curr.x, curr.y) * path.step, // distance along the course
       nx: Math.cos(normalAngle),
       ny: Math.sin(normalAngle),
       width: base.trackWidth,
@@ -390,6 +391,7 @@ function generateObstacles(track, path, density, rng) {
         patrolAngle: pos.angle + Math.PI / 2,
         patrolDist: halfWidth * 0.6,
         patrolSpeed: 1.3,
+        phase: s % (Math.PI * 2), // same for every player in a room
         radius: 28,
       }));
       features.push(s);

@@ -107,6 +107,12 @@ function generatePlayerId() {
   return 'p_' + Math.random().toString(36).substring(2, 9);
 }
 
+// Colours and stats are shown on other players' pages, so only well-formed ones are passed on
+const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(c) ? c : '#00e5ff');
+const cleanStats = (s) => Object.fromEntries(
+  ['obstaclesHit', 'boostsUsed', 'maxSpeed'].map(k => [k, Math.max(0, Number(s?.[k]) || 0)]),
+);
+
 class Room {
   constructor(code, hostId, hostName, hostColor, hostModel, options = {}) {
     this.code = code;
@@ -135,7 +141,7 @@ class Room {
     const player = {
       id: playerId,
       name: (name || 'Racer ' + (this.players.size + 1)).trim().slice(0, 16),
-      color: color || '#00e5ff',
+      color: cleanColor(color),
       model: model || 'viper',
       ready: isHost, // Host is ready by default
       isHost,
@@ -156,6 +162,7 @@ class Room {
     this.players.delete(playerId);
 
     if (this.players.size === 0) {
+      this.state = 'lobby';
       // Clean up room after 2 minutes of being empty
       this.emptyTimeout = setTimeout(() => {
         ROOMS.delete(this.code);
@@ -171,6 +178,14 @@ class Room {
         nextHost.isHost = true;
       }
     }
+  }
+
+  // The race is over once every player still here has finished
+  checkAllFinished() {
+    if (this.state !== 'racing' || this.players.size === 0) return;
+    if (!Array.from(this.players.values()).every(p => p.finished)) return;
+    this.state = 'finished';
+    this.broadcast({ type: 'race_finished', results: this.results });
   }
 
   getPublicState() {
@@ -243,6 +258,7 @@ function handleMessage(ws, msg) {
     if (!code || code.length < 3 || ROOMS.has(code)) {
       code = generateRoomCode();
     }
+    handleDisconnect(ws); // leaves any room this player was already in
     const playerId = generatePlayerId();
     const room = new Room(code, playerId, msg.name, msg.color, msg.model, msg.options || {});
     ROOMS.set(code, room);
@@ -271,7 +287,7 @@ function handleMessage(ws, msg) {
       return;
     }
 
-    if (room.state === 'racing') {
+    if (room.state === 'racing' || room.state === 'starting') {
       ws.send(JSON.stringify({ type: 'error', message: `Race in room "${code}" is already in progress!` }));
       return;
     }
@@ -281,8 +297,11 @@ function handleMessage(ws, msg) {
       return;
     }
 
+    handleDisconnect(ws); // leaves any room this player was already in
     const playerId = generatePlayerId();
-    const player = room.addPlayer(playerId, msg.name, msg.color, msg.model, ws, false);
+    const isHost = room.players.size === 0; // everyone had left: the first one back runs the room
+    if (isHost) room.hostId = playerId;
+    room.addPlayer(playerId, msg.name, msg.color, msg.model, ws, isHost);
     ws.currentRoomCode = code;
     ws.playerId = playerId;
 
@@ -290,7 +309,7 @@ function handleMessage(ws, msg) {
       type: 'room_joined',
       code,
       playerId,
-      isHost: false,
+      isHost,
       roomState: room.getPublicState(),
     }));
 
@@ -321,7 +340,7 @@ function handleMessage(ws, msg) {
 
   if (type === 'update_player') {
     if (msg.name) player.name = msg.name.trim().slice(0, 16);
-    if (msg.color) player.color = msg.color;
+    if (msg.color) player.color = cleanColor(msg.color);
     if (msg.model) player.model = msg.model;
     if (msg.ready !== undefined) player.ready = Boolean(msg.ready);
 
@@ -352,6 +371,7 @@ function handleMessage(ws, msg) {
     room.broadcast({
       type: 'race_starting',
       startTime: room.startTime,
+      countdownMs,
       seed: room.seed,
       trackId: room.trackId,
       laps: room.laps,
@@ -387,29 +407,30 @@ function handleMessage(ws, msg) {
       obstacleId: msg.obstacleId,
       action: msg.action,
       data: msg.data,
-    });
+    }, ws);
     return;
   }
 
   if (type === 'finish_race') {
-    if (player.finished) return;
+    if (player.finished || room.state !== 'racing') return;
     player.finished = true;
-    player.finishTime = msg.totalTime;
-    player.bestLap = msg.bestLap;
-    if (msg.stats) player.stats = msg.stats;
+    player.finishTime = Number(msg.totalTime) || (Date.now() - room.startTime) / 1000; // seconds
+    player.bestLap = Number(msg.bestLap) || null;
+    player.stats = cleanStats(msg.stats);
 
-    const rank = room.results.length + 1;
     const resultEntry = {
-      rank,
+      rank: 0,
       id: player.id,
       name: player.name,
       color: player.color,
       model: player.model,
-      totalTime: player.totalTime,
+      totalTime: player.finishTime,
       bestLap: player.bestLap,
       stats: player.stats,
     };
     room.results.push(resultEntry);
+    room.results.sort((a, b) => a.totalTime - b.totalTime);
+    room.results.forEach((r, i) => { r.rank = i + 1; });
 
     room.broadcast({
       type: 'player_finished',
@@ -418,14 +439,7 @@ function handleMessage(ws, msg) {
     });
 
     // If all real players finished, mark race as finished
-    const allFinished = Array.from(room.players.values()).every(p => p.finished);
-    if (allFinished) {
-      room.state = 'finished';
-      room.broadcast({
-        type: 'race_finished',
-        results: room.results,
-      });
-    }
+    room.checkAllFinished();
     return;
   }
 
@@ -477,6 +491,7 @@ function handleDisconnect(ws) {
       name,
       roomState: room.getPublicState(),
     });
+    room.checkAllFinished();
   }
 }
 

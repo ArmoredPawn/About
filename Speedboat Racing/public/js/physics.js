@@ -1,4 +1,5 @@
 // Speedboat physics and hydrodynamic simulation for Hydro Rush
+import { nearestPathIndex } from './tracks.js';
 
 export const BOAT_MODELS = {
   viper: {
@@ -92,12 +93,9 @@ export class BoatPhysics {
 
     // Race progress
     this.lap = 1;
-    this.currentCp = 0;
-    this.progress = 0;
-    this.finished = false;
-    this.finishTime = 0;
-    this.lapTimes = [];
-    this.currentLapStartTime = 0;
+    this.currentCp = 0; // the checkpoint being headed for (0 is the start/finish line)
+    this.cpPassed = 0;
+    this.progress = 0; // distance raced along the course; negative on the grid behind the start line
 
     // Wake generator state
     this.wakeEmitTimer = 0;
@@ -237,47 +235,33 @@ export class BoatPhysics {
   }
 
   updateRaceProgress(track) {
-    const checkpoints = track.checkpoints;
-    const numCp = checkpoints.length;
-    const targetCp = checkpoints[this.currentCp];
+    const { checkpoints, path } = track;
+    const target = checkpoints[this.currentCp];
+    const isLine = this.currentCp === 0;
 
-    // Distance to current target checkpoint
-    const dx = this.x - targetCp.x;
-    const dy = this.y - targetCp.y;
-    const distToCp = Math.hypot(dx, dy);
+    // Passed the target checkpoint? The start/finish line has to be crossed, the others only reached.
+    const dx = this.x - target.x;
+    const dy = this.y - target.y;
+    const dist = Math.hypot(dx, dy);
+    const angle = isLine && track.startLine ? track.startLine.angle : target.angle;
+    const crossed = dx * Math.cos(angle) + dy * Math.sin(angle) > 0 && dist < 350;
 
-    // Check if passed target checkpoint (dot product with segment direction)
-    const forwardX = Math.cos(targetCp.angle);
-    const forwardY = Math.sin(targetCp.angle);
-    const proj = dx * forwardX + dy * forwardY;
-
-    if (distToCp < targetCp.width * 0.9 || (proj > 0 && distToCp < 350)) {
-      // Advanced checkpoint!
-      const prevCp = this.currentCp;
-      this.currentCp = (this.currentCp + 1) % numCp;
-
-      // Completed a lap if wrapped around to checkpoint 0
-      if (prevCp === numCp - 1 && this.currentCp === 0) {
-        this.lap++;
-      }
+    if (crossed || (!isLine && dist < target.width * 0.9)) {
+      // Crossing the line completes a lap, except the first time, just off the grid
+      if (isLine && this.cpPassed > 0) this.lap++;
+      this.cpPassed++;
+      this.currentCp = (this.currentCp + 1) % checkpoints.length;
     }
 
-    // Continuous progress metric for ranking
-    const currCpObj = checkpoints[this.currentCp];
-    const nextCpIndex = (this.currentCp + 1) % numCp;
-    const nextCpObj = checkpoints[nextCpIndex];
-
-    const segDx = nextCpObj.x - currCpObj.x;
-    const segDy = nextCpObj.y - currCpObj.y;
-    const segLenSq = segDx * segDx + segDy * segDy;
-
-    let segT = 0;
-    if (segLenSq > 0) {
-      segT = ((this.x - currCpObj.x) * segDx + (this.y - currCpObj.y) * segDy) / segLenSq;
-      segT = Math.max(0, Math.min(1, segT));
-    }
-
-    this.progress = (this.lap - 1) * numCp + this.currentCp + segT;
+    // Distance raced = the target's distance minus what is left to get there
+    const next = checkpoints[this.currentCp];
+    const lapsToNext = this.currentCp === 0 && this.cpPassed > 0 ? this.lap : this.lap - 1;
+    const near = path.points[nearestPathIndex(path, this.x, this.y)];
+    const s = near.s + (this.x - near.x) * Math.cos(near.angle) + (this.y - near.y) * Math.sin(near.angle);
+    let left = (next.s - s) % path.length;
+    if (left < -0.1 * path.length) left += path.length;
+    if (left > 0.9 * path.length) left -= path.length;
+    this.progress = lapsToNext * path.length + next.s - left;
   }
 
   launchRamp(power = 1.0) {

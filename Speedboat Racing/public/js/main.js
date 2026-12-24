@@ -5,6 +5,9 @@ import { Game } from './game.js';
 import { BOAT_MODELS } from './physics.js';
 import { sounds } from './audio.js';
 
+// Speed shown to the player, from the physics engine's units
+const KNOTS_PER_UNIT = 0.15;
+
 class App {
   constructor() {
     this.canvas = document.getElementById('bg-canvas');
@@ -28,6 +31,7 @@ class App {
     this.isReady = false;
 
     this.initUI();
+    this.updateModelStatBars(this.playerProfile.model);
     this.initNetworkCallbacks();
     this.startPreviewRenderLoop();
     this.checkUrlRoomParam();
@@ -158,15 +162,13 @@ class App {
     // Copy Room Code & Link
     document.getElementById('btn-copy-code').addEventListener('click', () => {
       if (!this.network.roomCode) return;
-      navigator.clipboard.writeText(this.network.roomCode);
-      this.showToast('Room code copied to clipboard!');
+      this.copyText(this.network.roomCode, 'Room code copied to clipboard!');
     });
 
     document.getElementById('btn-copy-link').addEventListener('click', () => {
       if (!this.network.roomCode) return;
       const url = `${window.location.origin}${window.location.pathname}?room=${this.network.roomCode}`;
-      navigator.clipboard.writeText(url);
-      this.showToast('Invite link copied to clipboard!');
+      this.copyText(url, 'Invite link copied to clipboard!');
     });
 
     // Host Settings Dropdowns
@@ -217,11 +219,13 @@ class App {
       } else if (this.network.isHost) {
         this.network.playAgain();
       } else {
+        this.game.stop();
         this.showScreen('screen-lobby');
       }
     });
 
     document.getElementById('btn-return-lobby').addEventListener('click', () => {
+      this.game.stop();
       if (this.isSinglePlayer) {
         this.showScreen('screen-title');
       } else {
@@ -315,6 +319,16 @@ class App {
     }
   }
 
+  // The clipboard is blocked on plain-http pages (such as a home network address): show the text instead
+  async copyText(text, message) {
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast(message);
+    } catch {
+      window.prompt('Copy this:', text);
+    }
+  }
+
   showToast(message, ms = 2500) {
     const toast = document.createElement('div');
     toast.style.position = 'fixed';
@@ -359,13 +373,30 @@ class App {
         data.botCount !== undefined ? data.botCount : this.roomState.botCount,
         data.seed,
         this.roomState.players,
-        this.network.playerId
+        this.network.playerId,
+        true
       );
-      this.game.startCountdown(data.startTime);
+      // Count down on this computer's own clock, which may not agree with the server's
+      this.game.startCountdown(data.countdownMs ? Date.now() + data.countdownMs : data.startTime);
     };
 
     this.network.onRaceStarted = () => {
-      this.game.state = 'racing';
+      this.game.beginRacing();
+    };
+
+    this.network.onPlayerFinished = (entry) => {
+      this.game.recordFinish(entry);
+    };
+
+    this.network.onPlayerLeft = (playerId, name, state) => {
+      this.game.removeRemoteBoat(playerId);
+      this.roomState = state;
+      this.updateLobbyView(state);
+      this.showToast(`${name} left the room`);
+    };
+
+    this.network.onDisconnected = () => {
+      this.showToast('Lost connection to the multiplayer server. Reload the page to rejoin.', 8000);
     };
 
     this.network.onBoatSync = (playerId, state) => {
@@ -377,6 +408,7 @@ class App {
     };
 
     this.network.onRoomReset = (state) => {
+      this.game.stop();
       this.roomState = state;
       this.updateLobbyView(state);
       this.showScreen('screen-lobby');
@@ -402,11 +434,16 @@ class App {
     const settingsBar = document.getElementById('host-settings-bar');
     const startBtn = document.getElementById('btn-start-race');
 
+    document.getElementById('select-track').value = state.trackId;
+    document.getElementById('select-density').value = state.obstacleDensity;
+    document.getElementById('select-laps').value = state.laps;
+    document.getElementById('select-bots').value = state.botCount;
+
+    const me = state.players.find(p => p.id === this.network.playerId);
+    this.isReady = Boolean(me?.ready);
+    document.getElementById('ready-status-text').textContent = this.isReady ? 'Unready' : 'Ready Up';
+
     if (!isHost) {
-      document.getElementById('select-track').value = state.trackId;
-      document.getElementById('select-density').value = state.obstacleDensity;
-      document.getElementById('select-laps').value = state.laps;
-      document.getElementById('select-bots').value = state.botCount;
       document.getElementById('select-track').disabled = true;
       document.getElementById('select-density').disabled = true;
       document.getElementById('select-laps').disabled = true;
@@ -433,7 +470,7 @@ class App {
 
       card.innerHTML = `
         ${isHostTag}
-        <div class="racer-avatar-preview" style="background: ${p.color}; color: #030712;">
+        <div class="racer-avatar-preview" style="background: ${this.escapeHtml(p.color)}; color: #030712;">
           🚤
         </div>
         <div class="racer-name">${this.escapeHtml(p.name)}</div>
@@ -453,10 +490,7 @@ class App {
     const localRankIndex = allBoats.findIndex(b => b.id === localBoat.id);
     const rank = localRankIndex >= 0 ? localRankIndex + 1 : 1;
 
-    const rankSuffixes = ['th', 'st', 'nd', 'rd'];
-    const suffix = (rank % 10 <= 3 && rank % 100 - rank % 10 !== 10) ? rankSuffixes[rank % 10] : 'th';
-
-    document.getElementById('hud-rank').textContent = `${rank}${suffix}`;
+    document.getElementById('hud-rank').textContent = this.ordinal(rank);
     document.getElementById('hud-total-racers').textContent = `/ ${allBoats.length}`;
 
     const currentLap = Math.min(totalLaps, localBoat.physics.lap);
@@ -466,7 +500,7 @@ class App {
     document.getElementById('hud-timer').textContent = this.game.formatTime(timer);
 
     // Speed & Boost
-    const knots = Math.round(localBoat.physics.speed * 0.15);
+    const knots = Math.round(localBoat.physics.speed * KNOTS_PER_UNIT);
     document.getElementById('hud-speed').textContent = knots;
     document.getElementById('hud-boost-fill').style.width = `${localBoat.physics.boostGauge}%`;
 
@@ -489,38 +523,49 @@ class App {
     // Mini Leaderboard List
     const lbList = document.getElementById('hud-lb-list');
     lbList.innerHTML = '';
-    allBoats.slice(0, 5).forEach((b, i) => {
+    // The top five, or the top four and you if you are further back
+    const shown = rank <= 5 ? allBoats.slice(0, 5) : [...allBoats.slice(0, 4), localBoat];
+    shown.forEach((b) => {
       const item = document.createElement('div');
       item.className = `hud-lb-item ${b.id === localBoat.id ? 'is-local' : ''}`;
       item.innerHTML = `
-        <span>${i + 1}. ${this.escapeHtml(b.name)}</span>
-        <span style="font-size: 11px; opacity: 0.8;">Lap ${Math.min(totalLaps, b.physics.lap)}</span>
+        <span>${allBoats.indexOf(b) + 1}. ${this.escapeHtml(b.name)}</span>
+        <span style="font-size: 11px; opacity: 0.8;">${b.finishTime != null ? 'Finished' : `Lap ${Math.min(totalLaps, b.physics.lap)}`}</span>
       `;
       lbList.appendChild(item);
     });
   }
 
-  showRaceFinished(stats, totalTimeFormatted) {
+  ordinal(n) {
+    const suffixes = ['th', 'st', 'nd', 'rd'];
+    const isTeen = n % 100 >= 11 && n % 100 <= 13;
+    return `${n}${(!isTeen && suffixes[n % 10]) || 'th'}`;
+  }
+
+  showRaceFinished() {
     this.showScreen('screen-podium');
+    this.updatePodium();
+  }
+
+  updatePodium() {
 
     const tbody = document.getElementById('podium-table-body');
     tbody.innerHTML = '';
 
-    const allBoats = [this.game.localBoat, ...this.game.remoteBoats.values(), ...this.game.botRacers];
-    allBoats.sort((a, b) => b.physics.progress - a.physics.progress);
-
-    allBoats.forEach((b, idx) => {
+    this.game.standings().forEach((b, idx) => {
       const tr = document.createElement('tr');
       if (idx === 0) tr.className = 'podium-row-1';
 
-      const rankBadge = idx === 0 ? '<span class="badge-gold">🥇 1st</span>' : `${idx + 1}th`;
-      const timeStr = b.isLocal ? totalTimeFormatted : `+${(idx * 1.8).toFixed(2)}s`;
-      const maxSpd = b.isLocal ? `${stats.maxSpeed} knots` : '---';
-      const obsHit = b.isLocal ? stats.obstaclesHit : Math.floor(Math.random() * 4);
+      const finished = b.finishTime != null;
+      const rankBadge = idx === 0 ? '<span class="badge-gold">🥇 1st</span>' : this.ordinal(idx + 1);
+      const timeStr = finished ? this.game.formatTime(b.finishTime) : 'Still racing…';
+      const stats = finished ? b.stats : null;
+      const maxSpd = stats ? `${Math.round(Number(stats.maxSpeed) * KNOTS_PER_UNIT) || 0} knots` : '---';
+      const obsHit = stats ? Number(stats.obstaclesHit) || 0 : '---';
 
       tr.innerHTML = `
         <td>${rankBadge}</td>
-        <td style="font-weight: 700; color: ${b.color};">${this.escapeHtml(b.name)}</td>
+        <td style="font-weight: 700; color: ${this.escapeHtml(b.color)};">${this.escapeHtml(b.name)}</td>
         <td>${b.physics.specs.name}</td>
         <td>${timeStr}</td>
         <td>${maxSpd}</td>

@@ -29,6 +29,8 @@ export class BotRacer {
     this.color = color;
     this.model = model;
     this.isBot = true;
+    this.finishTime = null;
+    this.stats = { obstaclesHit: 0, boostsUsed: 0, maxSpeed: 0 };
 
     this.physics = new BoatPhysics({
       model,

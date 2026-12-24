@@ -55,7 +55,7 @@ export class Renderer {
 
     window.addEventListener('resize', () => this.resize());
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'KeyC') {
+      if (e.code === 'KeyC' && !e.repeat && e.target?.tagName !== 'INPUT') {
         this.toggleCamera();
       }
     });
@@ -597,12 +597,13 @@ export class Renderer {
     return group;
   }
 
-  createSplash(x, y, count = 25, speed = 12) {
+  createSplash(x, y, count = 25, speed = 12, color = 0xffffff) {
+    const tint = new THREE.Color(typeof color === 'string' ? color.replace(/rgba\((.+),[^,]+\)/, 'rgb($1)') : color);
     for (let i = 0; i < count; i++) {
       const angle = Math.random() * Math.PI * 2;
       const spd = (0.4 + Math.random() * 0.8) * speed * S;
       const geo = new THREE.SphereGeometry(0.12 + Math.random() * 0.18, 4, 4);
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.8 });
+      const mat = new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity: 0.8 });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(x * S, 0.8, y * S);
       this.scene.add(mesh);
@@ -737,7 +738,7 @@ export class Renderer {
       p.mesh.scale.setScalar(1 + progress * 0.5);
 
       if (p.life >= p.maxLife || p.mesh.position.y < 0) {
-        this.scene.remove(p.mesh);
+        this.disposeObject(p.mesh);
         this.particles.splice(i, 1);
       }
     }
@@ -751,7 +752,7 @@ export class Renderer {
       w.mesh.material.opacity = (1 - progress) * 0.4;
 
       if (w.life >= w.maxLife) {
-        this.scene.remove(w.mesh);
+        this.disposeObject(w.mesh);
         this.wakeMeshes.splice(i, 1);
       }
     }
@@ -792,6 +793,13 @@ export class Renderer {
           mesh.userData.ringMesh.rotation.z += 0.05;
         }
       }
+    }
+
+    // Take away the boats of racers who have left
+    for (const [id, mesh] of this.boatMeshes) {
+      if (allBoats.some(b => b.id === id)) continue;
+      this.disposeObject(mesh);
+      this.boatMeshes.delete(id);
     }
 
     // Synchronize 3D Boats

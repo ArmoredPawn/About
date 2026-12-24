@@ -36,7 +36,11 @@ class SoundEngine {
   toggleMute() {
     this.muted = !this.muted;
     if (this.engineGain) {
-      this.engineGain.gain.setValueAtTime(this.muted ? 0 : 0.08, this.ctx.currentTime);
+      // Silences the water too; the race turns both back up when unmuted
+      for (const { gain } of [this.engineGain, this.wakeGain]) {
+        gain.cancelScheduledValues(this.ctx.currentTime);
+        gain.setValueAtTime(0, this.ctx.currentTime);
+      }
     }
     return this.muted;
   }

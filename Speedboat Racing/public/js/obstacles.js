@@ -53,7 +53,7 @@ export class Obstacle {
       this.baseX = data.x;
       this.baseY = data.y;
       this.patrolAngle = data.patrolAngle || 0;
-      this.phase = Math.random() * Math.PI * 2;
+      this.phase = data.phase ?? Math.random() * Math.PI * 2;
     }
   }
 
