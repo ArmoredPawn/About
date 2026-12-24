@@ -44,6 +44,7 @@ const els = {
 
 // ---------- Persistence (best effort: the game works without storage) ----------
 
+// Keys keep the game's original "ranked:" prefix so existing stats survive the rename.
 const store = {
   get(key, fallback) {
     try {
@@ -440,7 +441,7 @@ function endRound() {
 function shareText() {
   const grid = round.answers.map((a) => (found.has(a.code) ? '🟩' : '⬛')).join('');
   const label = round.direction === 'top' ? 'Top 10' : 'Bottom 10';
-  return `Ranked: ${label} ${round.title}\n${found.size}/10 ${grid}\n${location.origin}${location.pathname}`;
+  return `The Countries Game: ${label} ${round.title}\n${found.size}/10 ${grid}\n${location.origin}${location.pathname}`;
 }
 
 async function copyResult() {
