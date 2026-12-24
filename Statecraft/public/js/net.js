@@ -4,6 +4,7 @@
 
 import { CONFIG } from './config.js';
 import { Room, POOLS } from './engine/room.js';
+import { packSave } from './engine/save.js';
 
 // Browsers refuse timer functions called as methods of another object, so wrap them
 const BROWSER_TIMERS = {
@@ -122,7 +123,17 @@ function writeSave() {
   saveTimer = null;
   const text = waitingSave;
   waitingSave = null;
-  if (text != null) try { localStorage.setItem(SAVE_KEY, text); } catch { /* storage full or unavailable */ }
+  if (text != null) store(text);
+}
+// The game still runs when its save doesn't fit (or storage is off), but the player has to know. Told once, and
+// again when saving works again.
+let saveFailed = false;
+function store(text) {
+  let failed = false;
+  try { localStorage.setItem(SAVE_KEY, text); } catch { failed = true; }
+  if (failed === saveFailed) return;
+  saveFailed = failed;
+  latestSolo?.onStatus(failed ? 'save-failed' : 'save-ok');
 }
 if (typeof document !== 'undefined') {
   addEventListener('pagehide', writeSave);
@@ -147,6 +158,7 @@ export class LocalLink {
   // The world runs in a background worker so the map stays smooth; on the page itself if workers are missing
   open({ name, restore, pool }) {
     latestSolo = this;
+    saveFailed = false;
     const state = restore ? loadSolo()?.state ?? null : null;
     this.onStatus('open');
     let worker = null;
@@ -206,10 +218,7 @@ export class LocalLink {
 
   save() {
     if (!this.room?.game || latestSolo !== this) return;
-    try {
-      const s = this.room.game.s;
-      localStorage.setItem(SAVE_KEY, JSON.stringify({ v: SAVE_VERSION, saved: Date.now(), state: { ...s, fresh: [] } }));
-    } catch { /* storage full or unavailable: the game still runs */ }
+    store(packSave(this.room.game.s, SAVE_VERSION));
   }
 
   leave() {

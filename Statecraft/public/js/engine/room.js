@@ -20,6 +20,9 @@ export const stepMs = (speed) => Math.min(1000, (SPEEDS[speed] ?? SPEEDS.normal)
 const CHAT_KEEP = 150;
 const CARETAKER_MS = 120_000; // a disconnected leader's country is run by the computer after this
 const MAX_TEXT = 500;
+const RESEND_MS = 300; // a leader giving orders faster than this gets one new picture for several of them
+// What a player typed. Anything but text counts as nothing: an object can throw when it is made into text.
+export const plainText = (v) => (typeof v === 'string' ? v : '');
 const DEFAULT_TIMERS = {
   set: (fn, ms) => setTimeout(fn, ms),
   clear: (id) => clearTimeout(id),
@@ -41,6 +44,7 @@ export class Room {
     this.paused = false;
     this.game = null;
     this.clock = null;
+    this.stale = new Set(); // players waiting for a new picture of the world
     this.channels = new Map([['world', { id: 'world', kind: 'world', name: 'World', messages: [] }]]);
     this.groupCount = 0;
   }
@@ -109,7 +113,7 @@ export class Room {
     switch (msg.type) {
       case 'settings':
         if (!isHost || this.phase !== 'lobby') return;
-        if (SPEEDS[msg.speed]) this.settings.speed = msg.speed;
+        if (Object.hasOwn(SPEEDS, msg.speed)) this.settings.speed = msg.speed;
         if (POOLS.includes(msg.pool)) this.settings.pool = msg.pool;
         return this.#everyone();
       case 'start':
@@ -220,13 +224,17 @@ export class Room {
     player.conn?.send({ type: 'cmdResult', req: msg.req, error: err });
     this.#syncAllianceChats();
     this.#flush();
-    // The leader sees the result straight away; everyone else gets an update moments later (batched)
-    this.#sendState(player);
-    if (!this.soon) {
+    // The leader sees the result straight away; everyone else gets an update moments later, all the orders of
+    // those moments in one (as does a leader who gives several in quick succession). Working out what each leader
+    // sees is most of the cost of an order, so the more players there are, the longer it waits.
+    for (const p of this.players.values()) this.stale.add(p);
+    if (this.now() - (player.sentAt ?? -Infinity) >= RESEND_MS) this.#sendState(player);
+    if (!this.soon && this.stale.size) {
       this.soon = this.timers.set(() => {
         this.soon = null;
-        for (const p of this.players.values()) if (p !== player) this.#sendState(p);
-      }, 300);
+        for (const p of [...this.stale]) if (this.players.has(p.id)) this.#sendState(p);
+        this.stale.clear();
+      }, Math.max(RESEND_MS, 75 * this.players.size));
     }
   }
 
@@ -260,7 +268,7 @@ export class Room {
   #chat(player, { ch, text, to }) {
     const now = this.now();
     if (now - player.lastChat < 400) return;
-    text = String(text ?? '').replace(/[\p{Cc}]/gu, ' ').trim().slice(0, MAX_TEXT);
+    text = plainText(text).replace(/[\p{Cc}]/gu, ' ').trim().slice(0, MAX_TEXT);
     if (!text) return;
     let channel = this.channels.get(ch);
     if (!channel && to && player.cid) channel = this.#directChannel(player.cid, to);
@@ -293,7 +301,7 @@ export class Room {
 
   #group(player, { name, members }) {
     if (!player.cid || !this.game) return;
-    name = String(name ?? '').replace(/[\p{C}]/gu, '').trim().slice(0, 32);
+    name = plainText(name).replace(/[\p{C}]/gu, '').trim().slice(0, 32);
     if (!name) return player.conn?.send({ type: 'error', message: 'Give the group chat a name.' });
     const list = [...new Set([player.cid, ...(Array.isArray(members) ? members : [])])].filter((cid) => this.#leaderOf(cid));
     if (list.length < 2) return player.conn?.send({ type: 'error', message: 'Add at least one other leader.' });
@@ -390,7 +398,9 @@ export class Room {
   }
 
   #sendState(player) {
+    this.stale.delete(player);
     if (!this.game || !player.conn) return;
+    player.sentAt = this.now();
     const view = this.game.view(player.cid);
     player.conn.send({ ...view, countries: countryChanges(player, this.game, view.countries), countriesDelta: true, paused: this.paused, speed: this.settings.speed, stepMs: stepMs(this.settings.speed), phase: this.phase });
   }

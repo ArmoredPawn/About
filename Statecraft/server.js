@@ -53,7 +53,9 @@ async function serveStatic(res, pathname) {
 }
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://localhost');
+  // An address like "//" is no URL at all, and an error thrown here would take every game down with it
+  let url;
+  try { url = new URL(req.url, 'http://localhost'); } catch { return send(res, 400, 'Bad request'); }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' });
   if (url.pathname === '/healthz') {
     return send(res, 200, JSON.stringify({ ok: true, ...rooms.stats }), {

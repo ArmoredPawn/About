@@ -312,12 +312,21 @@ function connect(kind) {
   app.newsLog = new Map();
   ctx.chat.reset();
   app.solo = kind === 'local';
+  app.saveFailed = false;
   const Link = kind === 'local' ? LocalLink : RemoteLink;
   app.net = new Link(onMessage, onStatus);
   return app.net;
 }
 
 function onStatus(status) {
+  if (status === 'save-failed' || status === 'save-ok') {
+    app.saveFailed = status === 'save-failed';
+    const text = app.saveFailed
+      ? 'This browser\'s storage is full or turned off, so the game is no longer being saved. If you leave, you go back to the last save.'
+      : 'The game is being saved again.';
+    toast(text, app.saveFailed ? 'bad' : 'good');
+    return;
+  }
   const text = {
     connecting: 'Connecting…',
     waking: 'Waking the server up. On the free plan this can take up to a minute…',
@@ -718,7 +727,7 @@ function verdictCard(s, ranks) {
 
 async function leave() {
   if (app.screen === 'game' && !app.state?.over) {
-    const ok = await confirmBox('Leave the game?', app.solo ? 'Your game is saved; continue it from the main menu.' : 'The computer will take over your country.', { ok: 'Leave' });
+    const ok = await confirmBox('Leave the game?', app.solo ? (app.saveFailed ? 'The latest part of your game could not be saved: this browser\'s storage is full or turned off. You would go back to the last save, if there is one.' : 'Your game is saved; continue it from the main menu.') : 'The computer will take over your country.', { ok: 'Leave' });
     if (!ok) return;
   }
   app.net?.leave?.();

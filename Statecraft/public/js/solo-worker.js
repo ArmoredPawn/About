@@ -4,6 +4,7 @@
 // { msg } (the room's messages), { save } (the game, ready for localStorage) and { left: true } out.
 
 import { Room, POOLS } from './engine/room.js';
+import { packSave } from './engine/save.js';
 
 let room = null;
 let player = null;
@@ -12,8 +13,7 @@ let version = 0;
 function save() {
   if (!room?.game) return;
   try {
-    const s = room.game.s;
-    postMessage({ save: JSON.stringify({ v: version, saved: Date.now(), state: { ...s, fresh: [] } }) });
+    postMessage({ save: packSave(room.game.s, version) });
   } catch { /* the game still runs */ }
 }
 
